@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"embed"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -123,8 +124,10 @@ func readExpense(ctx context.Context, q querier, companyID, id string) (expense.
 	}
 	record.Status = expense.Status(status)
 	record.WithholdingRate = tax.Rate(withholdingRate)
-	if record.DocumentDate, err = time.Parse("2006-01-02", documentDate); err != nil {
-		return expense.Expense{}, err
+	if documentDate != "" {
+		if record.DocumentDate, err = time.Parse("2006-01-02", documentDate); err != nil {
+			return expense.Expense{}, err
+		}
 	}
 	if record.CreatedAt, err = time.Parse(time.RFC3339Nano, createdAt); err != nil {
 		return expense.Expense{}, err
@@ -172,54 +175,87 @@ func nullableTime(value sql.NullString) (time.Time, error) {
 	return time.Parse(time.RFC3339Nano, value.String)
 }
 
-func (s *Store) ListExpenses(ctx context.Context, companyID string, filter accounting.ExpenseFilter) ([]expense.Expense, error) {
-	query := `SELECT id FROM expenses WHERE company_id = ?`
+func (s *Store) ListExpenses(ctx context.Context, companyID string, filter accounting.ExpenseFilter) (accounting.ExpensePage, error) {
+	where := ` FROM expenses WHERE company_id = ?`
 	args := []any{companyID}
 	if filter.Status != nil {
-		query += ` AND status = ?`
+		where += ` AND status = ?`
 		args = append(args, string(*filter.Status))
 	}
 	if filter.From != nil {
-		query += ` AND document_date >= ?`
+		where += ` AND document_date >= ?`
 		args = append(args, filter.From.Format("2006-01-02"))
 	}
 	if filter.To != nil {
-		query += ` AND document_date <= ?`
+		where += ` AND document_date <= ?`
 		args = append(args, filter.To.Format("2006-01-02"))
 	}
+	if party := strings.TrimSpace(filter.Party); party != "" {
+		where += ` AND (supplier_id = ? OR supplier_legal_name = ?)`
+		args = append(args, party, party)
+	}
+	if project := strings.TrimSpace(filter.Project); project != "" {
+		where += ` AND project = ?`
+		args = append(args, project)
+	}
 	if search := strings.TrimSpace(filter.Query); search != "" {
-		query += ` AND (supplier_legal_name LIKE ? OR supplier_document_number LIKE ? OR id LIKE ? OR project LIKE ? OR reference LIKE ?)`
+		where += ` AND (supplier_legal_name LIKE ? OR supplier_document_number LIKE ? OR id LIKE ? OR project LIKE ? OR reference LIKE ?)`
 		value := "%" + search + "%"
 		for range 5 {
 			args = append(args, value)
 		}
 	}
-	query += ` ORDER BY document_date DESC, id`
-	rows, err := s.db.QueryContext(ctx, query, args...)
+	page := accounting.ExpensePage{Page: filter.Page, PageSize: filter.PageSize}
+	if page.Page < 1 {
+		page.Page = 1
+	}
+	if page.PageSize < 1 {
+		page.PageSize = 20
+	}
+	if page.PageSize > 100 {
+		page.PageSize = 100
+	}
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*)`+where, args...).Scan(&page.Total); err != nil {
+		return accounting.ExpensePage{}, err
+	}
+	page.TotalPages = (page.Total + page.PageSize - 1) / page.PageSize
+	orders := map[string]string{
+		"document_date_desc": `document_date DESC, id ASC`,
+		"document_date_asc":  `document_date ASC, id ASC`,
+		"supplier_asc":       `supplier_legal_name ASC, id ASC`,
+		"gross_asc":          `gross_satang ASC, id ASC`,
+		"gross_desc":         `gross_satang DESC, id ASC`,
+	}
+	order := orders[filter.Sort]
+	if order == "" {
+		order = orders["document_date_desc"]
+	}
+	queryArgs := append(append([]any(nil), args...), page.PageSize, (page.Page-1)*page.PageSize)
+	rows, err := s.db.QueryContext(ctx, `SELECT id`+where+` ORDER BY `+order+` LIMIT ? OFFSET ?`, queryArgs...)
 	if err != nil {
-		return nil, err
+		return accounting.ExpensePage{}, err
 	}
 	var ids []string
 	for rows.Next() {
 		var id string
 		if err := rows.Scan(&id); err != nil {
 			rows.Close()
-			return nil, err
+			return accounting.ExpensePage{}, err
 		}
 		ids = append(ids, id)
 	}
 	if err := rows.Close(); err != nil {
-		return nil, err
+		return accounting.ExpensePage{}, err
 	}
-	result := make([]expense.Expense, 0, len(ids))
+	page.Expenses = make([]expense.Expense, 0, len(ids))
 	for _, id := range ids {
 		record, err := s.Expense(ctx, companyID, id)
 		if err != nil {
-			return nil, err
+			return accounting.ExpensePage{}, err
 		}
-		result = append(result, record)
+		page.Expenses = append(page.Expenses, record)
 	}
-	return result, nil
+	return page, nil
 }
 
 func (s *Store) ApprovedTotal(ctx context.Context, companyID string, from, to *time.Time) (accounting.ApprovedReport, error) {
@@ -247,7 +283,7 @@ func (s *Store) ApprovedTotal(ctx context.Context, companyID string, from, to *t
 func (s *Store) AuditEvents(ctx context.Context, companyID, expenseID string) ([]accounting.AuditEvent, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT id, company_id, aggregate_type, aggregate_id, action, actor_user_id, agent_id,
 		request_id, reason, before_status, before_version, before_document_number, after_status, after_version,
-		after_document_number, occurred_at FROM audit_events WHERE company_id = ? AND aggregate_id = ? ORDER BY occurred_at, id`, companyID, expenseID)
+		after_document_number, occurred_at, before_json, after_json FROM audit_events WHERE company_id = ? AND aggregate_id = ? ORDER BY occurred_at, id`, companyID, expenseID)
 	if err != nil {
 		return nil, err
 	}
@@ -255,13 +291,23 @@ func (s *Store) AuditEvents(ctx context.Context, companyID, expenseID string) ([
 	var result []accounting.AuditEvent
 	for rows.Next() {
 		var event accounting.AuditEvent
-		var beforeStatus, afterStatus, occurredAt string
+		var beforeStatus, afterStatus, occurredAt, beforeJSON, afterJSON string
 		if err := rows.Scan(&event.ID, &event.CompanyID, &event.AggregateType, &event.AggregateID, &event.Action, &event.ActorUserID, &event.AgentID,
 			&event.RequestID, &event.Reason, &beforeStatus, &event.Before.Version, &event.Before.DocumentNumber,
-			&afterStatus, &event.After.Version, &event.After.DocumentNumber, &occurredAt); err != nil {
+			&afterStatus, &event.After.Version, &event.After.DocumentNumber, &occurredAt, &beforeJSON, &afterJSON); err != nil {
 			return nil, err
 		}
 		event.Before.Status, event.After.Status = expense.Status(beforeStatus), expense.Status(afterStatus)
+		if beforeJSON != "" && beforeJSON != "{}" {
+			if err := json.Unmarshal([]byte(beforeJSON), &event.Before); err != nil {
+				return nil, err
+			}
+		}
+		if afterJSON != "" && afterJSON != "{}" {
+			if err := json.Unmarshal([]byte(afterJSON), &event.After); err != nil {
+				return nil, err
+			}
+		}
 		if event.OccurredAt, err = time.Parse(time.RFC3339Nano, occurredAt); err != nil {
 			return nil, err
 		}
@@ -419,11 +465,19 @@ func registerTx(ctx context.Context, tx *sql.Tx, entry accounting.RegistryEntry)
 }
 
 func auditTx(ctx context.Context, tx *sql.Tx, event accounting.AuditEvent) error {
-	_, err := tx.ExecContext(ctx, `INSERT INTO audit_events (id, company_id, aggregate_type, aggregate_id, action, actor_user_id, agent_id,
-		request_id, reason, before_status, before_version, before_document_number, after_status, after_version, after_document_number, occurred_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, event.ID, event.CompanyID, event.AggregateType, event.AggregateID,
+	beforeJSON, err := json.Marshal(event.Before)
+	if err != nil {
+		return err
+	}
+	afterJSON, err := json.Marshal(event.After)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO audit_events (id, company_id, aggregate_type, aggregate_id, action, actor_user_id, agent_id,
+		request_id, reason, before_status, before_version, before_document_number, after_status, after_version, after_document_number, occurred_at, before_json, after_json)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, event.ID, event.CompanyID, event.AggregateType, event.AggregateID,
 		event.Action, event.ActorUserID, event.AgentID, event.RequestID, event.Reason, event.Before.Status, event.Before.Version,
-		event.Before.DocumentNumber, event.After.Status, event.After.Version, event.After.DocumentNumber, timeString(event.OccurredAt))
+		event.Before.DocumentNumber, event.After.Status, event.After.Version, event.After.DocumentNumber, timeString(event.OccurredAt), beforeJSON, afterJSON)
 	return err
 }
 

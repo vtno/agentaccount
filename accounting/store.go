@@ -27,9 +27,58 @@ type RegistryEntry struct {
 }
 
 type MaterialState struct {
-	Status         expense.Status `json:"status"`
-	Version        uint64         `json:"version"`
-	DocumentNumber string         `json:"document_number"`
+	Status          expense.Status   `json:"status"`
+	Version         uint64           `json:"version"`
+	DocumentNumber  string           `json:"document_number"`
+	DocumentDate    string           `json:"document_date"`
+	Supplier        MaterialSupplier `json:"supplier"`
+	Project         string           `json:"project"`
+	Reference       string           `json:"reference"`
+	Remarks         string           `json:"remarks"`
+	InternalNotes   string           `json:"internal_notes"`
+	WithholdingRate string           `json:"withholding_rate"`
+	RoundingPolicy  string           `json:"rounding_policy"`
+	Lines           []MaterialLine   `json:"lines"`
+	Totals          MaterialTotals   `json:"totals"`
+	CreatedBy       string           `json:"created_by"`
+	SubmittedBy     string           `json:"submitted_by"`
+	ApprovedBy      string           `json:"approved_by"`
+	RejectedBy      string           `json:"rejected_by"`
+	RejectionReason string           `json:"rejection_reason"`
+}
+
+type MaterialSupplier struct {
+	SupplierID string `json:"supplier_id"`
+	LegalName  string `json:"legal_name"`
+	TaxID      string `json:"tax_id"`
+	Branch     string `json:"branch"`
+}
+
+type MaterialLine struct {
+	Number       int    `json:"number"`
+	Description  string `json:"description"`
+	CategoryCode string `json:"category_code"`
+	CategoryName string `json:"category_name"`
+	Quantity     string `json:"quantity"`
+	Unit         string `json:"unit"`
+	UnitPrice    string `json:"unit_price"`
+	Discount     string `json:"discount"`
+	VATTreatment string `json:"vat_treatment"`
+	VATRate      string `json:"vat_rate"`
+	Subtotal     string `json:"subtotal"`
+	TaxableBase  string `json:"taxable_base"`
+	VAT          string `json:"vat"`
+	Gross        string `json:"gross"`
+}
+
+type MaterialTotals struct {
+	Subtotal    string `json:"subtotal"`
+	Discount    string `json:"discount"`
+	TaxableBase string `json:"taxable_base"`
+	VAT         string `json:"vat"`
+	Gross       string `json:"gross"`
+	Withholding string `json:"withholding"`
+	Net         string `json:"net"`
 }
 
 type AuditEvent struct {
@@ -53,10 +102,23 @@ type Idempotency struct {
 }
 
 type ExpenseFilter struct {
-	Status *expense.Status
-	Query  string
-	From   *time.Time
-	To     *time.Time
+	Status   *expense.Status
+	Query    string
+	Party    string
+	Project  string
+	From     *time.Time
+	To       *time.Time
+	Sort     string
+	Page     int
+	PageSize int
+}
+
+type ExpensePage struct {
+	Expenses   []expense.Expense
+	Total      int
+	Page       int
+	PageSize   int
+	TotalPages int
 }
 
 type ApprovedReport struct {
@@ -68,7 +130,7 @@ type ApprovedReport struct {
 
 type ExpenseStore interface {
 	Expense(ctx context.Context, companyID, id string) (expense.Expense, error)
-	ListExpenses(ctx context.Context, companyID string, filter ExpenseFilter) ([]expense.Expense, error)
+	ListExpenses(ctx context.Context, companyID string, filter ExpenseFilter) (ExpensePage, error)
 	ApprovedTotal(ctx context.Context, companyID string, from, to *time.Time) (ApprovedReport, error)
 	AuditEvents(ctx context.Context, companyID, expenseID string) ([]AuditEvent, error)
 	FindIdempotent(ctx context.Context, companyID string, idempotency Idempotency) (expense.Expense, bool, error)
@@ -90,7 +152,33 @@ func RegistryFor(record expense.Expense) RegistryEntry {
 }
 
 func Material(record expense.Expense) MaterialState {
-	return MaterialState{Status: record.Status, Version: record.Version, DocumentNumber: record.SupplierDocumentNumber}
+	totals, _ := record.Totals()
+	lineTotals, _ := record.LineTotals()
+	lines := make([]MaterialLine, len(record.Lines))
+	for i, line := range record.Lines {
+		lines[i] = MaterialLine{
+			Number: line.Number, Description: line.Description, CategoryCode: line.CategoryCode, CategoryName: line.CategoryName,
+			Quantity: line.Quantity.String(), Unit: line.Unit, UnitPrice: line.UnitPrice.String(), Discount: line.Discount.String(),
+			VATTreatment: string(line.VATTreatment), VATRate: line.VATRate.String(), Subtotal: lineTotals[i].Subtotal.String(),
+			TaxableBase: lineTotals[i].Base.String(), VAT: lineTotals[i].VAT.String(), Gross: lineTotals[i].Gross.String(),
+		}
+	}
+	internalNotes := ""
+	if record.InternalNotes != "" {
+		internalNotes = "[redacted]"
+	}
+	documentDate := ""
+	if !record.DocumentDate.IsZero() {
+		documentDate = record.DocumentDate.Format("2006-01-02")
+	}
+	return MaterialState{
+		Status: record.Status, Version: record.Version, DocumentNumber: record.SupplierDocumentNumber, DocumentDate: documentDate,
+		Supplier: MaterialSupplier{SupplierID: record.Supplier.SupplierID, LegalName: record.Supplier.LegalName, TaxID: record.Supplier.TaxID, Branch: record.Supplier.Branch},
+		Project:  record.Project, Reference: record.Reference, Remarks: record.Remarks, InternalNotes: internalNotes,
+		WithholdingRate: record.WithholdingRate.String(), RoundingPolicy: record.RoundingPolicy, Lines: lines,
+		Totals:    MaterialTotals{Subtotal: totals.Subtotal.String(), Discount: totals.Discount.String(), TaxableBase: totals.TaxableBase.String(), VAT: totals.VAT.String(), Gross: totals.Gross.String(), Withholding: totals.Withholding.String(), Net: totals.Net.String()},
+		CreatedBy: record.CreatedBy, SubmittedBy: record.SubmittedBy, ApprovedBy: record.ApprovedBy, RejectedBy: record.RejectedBy, RejectionReason: record.RejectionReason,
+	}
 }
 
 func ActorContext(actor party.Actor) (string, string) {

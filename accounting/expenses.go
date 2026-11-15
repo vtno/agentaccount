@@ -134,9 +134,9 @@ func (s *Expenses) Get(ctx context.Context, actor party.Actor, id string) (expen
 	return s.store.Expense(ctx, actor.CompanyID, id)
 }
 
-func (s *Expenses) List(ctx context.Context, actor party.Actor, filter ExpenseFilter) ([]expense.Expense, error) {
+func (s *Expenses) List(ctx context.Context, actor party.Actor, filter ExpenseFilter) (ExpensePage, error) {
 	if !actor.Authenticated() {
-		return nil, expense.ErrPermission
+		return ExpensePage{}, expense.ErrPermission
 	}
 	return s.store.ListExpenses(ctx, actor.CompanyID, filter)
 }

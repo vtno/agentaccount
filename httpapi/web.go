@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -16,22 +17,29 @@ import (
 const sessionCookie = "kimi_demo_session"
 
 type pageData struct {
-	Actor    party.Actor
-	CSRF     string
-	Error    string
-	Expenses []expenseJSON
-	Expense  expenseJSON
-	Audit    []auditJSON
-	Report   accounting.ApprovedReport
-	Totals   totalsJSON
-	Input    draftJSON
-	Version  uint64
-	Status   string
-	Query    string
-	From     string
-	To       string
-	Key      string
-	Next     string
+	Actor       party.Actor
+	CSRF        string
+	Error       string
+	FieldErrors map[string]string
+	Expenses    []expenseJSON
+	Expense     expenseJSON
+	Audit       []auditJSON
+	Report      accounting.ApprovedReport
+	Totals      totalsJSON
+	Input       draftJSON
+	Version     uint64
+	Status      string
+	Query       string
+	Party       string
+	Project     string
+	From        string
+	To          string
+	Sort        string
+	Pagination  accounting.ExpensePage
+	PrevURL     string
+	NextURL     string
+	Key         string
+	Next        string
 }
 
 func (s *Server) browserSession(r *http.Request) (session, bool) {
@@ -95,7 +103,7 @@ func (s *Server) webList(w http.ResponseWriter, r *http.Request, current session
 		s.render(w, http.StatusBadRequest, "list", pageData{Actor: current.actor, CSRF: current.csrf, Error: err.Error()})
 		return
 	}
-	records, err := s.expenses.List(r.Context(), current.actor, filter)
+	page, err := s.expenses.List(r.Context(), current.actor, filter)
 	if err != nil {
 		s.webError(w, r, current, err)
 		return
@@ -106,22 +114,30 @@ func (s *Server) webList(w http.ResponseWriter, r *http.Request, current session
 		s.webError(w, r, current, err)
 		return
 	}
-	result := make([]expenseJSON, len(records))
-	for i, record := range records {
-		result[i] = fromExpense(record)
+	result := make([]expenseJSON, len(page.Expenses))
+	for i, record := range page.Expenses {
+		result[i] = fromExpense(record, current.actor)
 	}
-	s.render(w, http.StatusOK, "list", pageData{Actor: current.actor, CSRF: current.csrf, Expenses: result, Report: report,
-		Totals: fromTotals(report.Totals), Status: r.URL.Query().Get("status"), Query: r.URL.Query().Get("q"), From: r.URL.Query().Get("from"), To: r.URL.Query().Get("to")})
+	data := pageData{Actor: current.actor, CSRF: current.csrf, Expenses: result, Report: report, Pagination: page,
+		Totals: fromTotals(report.Totals), Status: r.URL.Query().Get("status"), Query: r.URL.Query().Get("q"), Party: filter.Party,
+		Project: filter.Project, From: r.URL.Query().Get("from"), To: r.URL.Query().Get("to"), Sort: filter.Sort}
+	if page.Page > 1 {
+		data.PrevURL = pageURL(r, page.Page-1)
+	}
+	if page.Page < page.TotalPages {
+		data.NextURL = pageURL(r, page.Page+1)
+	}
+	s.render(w, http.StatusOK, "list", data)
 }
 
-func (s *Server) webNew(w http.ResponseWriter, _ *http.Request, current session) {
+func (s *Server) webNew(w http.ResponseWriter, r *http.Request, current session) {
 	if !current.actor.CanPrepare() {
 		http.Error(w, "A preparer role is required to create expenses.", http.StatusForbidden)
 		return
 	}
 	input := draftJSON{DocumentDate: s.now().UTC().Format("2006-01-02"), WithholdingRate: "0.00", Supplier: supplierJSON{SupplierID: "sup-demo", LegalName: "บริษัท สมมุติ จำกัด", TaxID: "0105551111111", Branch: "00000"},
 		Lines: []lineJSON{{Number: 1, CategoryCode: "SOFTWARE", CategoryName: "Software", Quantity: "1", Unit: "item", UnitPrice: "0.00", Discount: "0.00", VATTreatment: "excluded", VATRate: "7.00"}}}
-	s.renderEditor(w, http.StatusOK, current, input, expenseJSON{}, "", nil)
+	s.renderEditor(w, r, http.StatusOK, current, input, expenseJSON{}, "", nil)
 }
 
 func (s *Server) webCreate(w http.ResponseWriter, r *http.Request, current session) {
@@ -131,11 +147,11 @@ func (s *Server) webCreate(w http.ResponseWriter, r *http.Request, current sessi
 		var record expense.Expense
 		record, err = s.expenses.Create(r.Context(), current.actor, draft, r.Form.Get("idempotency_key"))
 		if err == nil {
-			http.Redirect(w, r, "/expenses/"+record.ID, http.StatusSeeOther)
+			redirectWeb(w, r, "/expenses/"+record.ID)
 			return
 		}
 	}
-	s.renderEditor(w, http.StatusBadRequest, current, input, expenseJSON{}, err.Error(), nil)
+	s.renderEditor(w, r, http.StatusBadRequest, current, input, expenseJSON{}, err.Error(), nil)
 }
 
 func (s *Server) webPreview(w http.ResponseWriter, r *http.Request, current session) {
@@ -157,7 +173,7 @@ func (s *Server) webPreview(w http.ResponseWriter, r *http.Request, current sess
 	if err != nil {
 		message = err.Error()
 	}
-	s.renderEditor(w, http.StatusOK, current, input, expenseJSON{ID: r.Form.Get("id"), Version: versionForm(r)}, message, totals)
+	s.renderEditor(w, r, http.StatusOK, current, input, expenseJSON{ID: r.Form.Get("id"), Version: versionForm(r)}, message, totals)
 }
 
 func (s *Server) webExpense(w http.ResponseWriter, r *http.Request, current session, remainder string) {
@@ -175,7 +191,7 @@ func (s *Server) webExpense(w http.ResponseWriter, r *http.Request, current sess
 				s.webError(w, r, current, err)
 				return
 			}
-			s.renderEditor(w, http.StatusOK, current, draftFromExpense(fromExpense(record)), fromExpense(record), "", nil)
+			s.renderEditor(w, r, http.StatusOK, current, draftFromExpense(fromExpense(record, current.actor)), fromExpense(record, current.actor), "", nil)
 		case http.MethodPost:
 			s.webUpdate(w, r, current, id)
 		default:
@@ -205,7 +221,7 @@ func (s *Server) webExpense(w http.ResponseWriter, r *http.Request, current sess
 			s.webDetail(w, r, current, id, err.Error())
 			return
 		}
-		http.Redirect(w, r, "/expenses/"+record.ID, http.StatusSeeOther)
+		redirectWeb(w, r, "/expenses/"+record.ID)
 		return
 	}
 	http.NotFound(w, r)
@@ -222,11 +238,11 @@ func (s *Server) webUpdate(w http.ResponseWriter, r *http.Request, current sessi
 		var record expense.Expense
 		record, err = s.expenses.Update(r.Context(), current.actor, id, version, draft, r.Form.Get("idempotency_key"))
 		if err == nil {
-			http.Redirect(w, r, "/expenses/"+record.ID, http.StatusSeeOther)
+			redirectWeb(w, r, "/expenses/"+record.ID)
 			return
 		}
 	}
-	s.renderEditor(w, http.StatusBadRequest, current, input, expenseJSON{ID: id, Version: version}, err.Error(), nil)
+	s.renderEditor(w, r, http.StatusBadRequest, current, input, expenseJSON{ID: id, Version: version}, err.Error(), nil)
 }
 
 func (s *Server) webDetail(w http.ResponseWriter, r *http.Request, current session, id, message string) {
@@ -241,15 +257,15 @@ func (s *Server) webDetail(w http.ResponseWriter, r *http.Request, current sessi
 		return
 	}
 	status := http.StatusOK
-	if message != "" {
+	if message != "" && !isHTMX(r) {
 		status = http.StatusConflict
 	}
-	s.render(w, status, "detail", pageData{Actor: current.actor, CSRF: current.csrf, Expense: fromExpense(record), Audit: fromAudit(events), Error: message, Key: mustToken()})
+	s.render(w, status, "detail", pageData{Actor: current.actor, CSRF: current.csrf, Expense: fromExpense(record, current.actor), Audit: fromAudit(events), Error: message, Key: mustToken()})
 }
 
-func (s *Server) renderEditor(w http.ResponseWriter, status int, current session, input draftJSON, record expenseJSON, message string, totals *totalsJSON) {
-	for len(input.Lines) < 5 {
-		input.Lines = append(input.Lines, lineJSON{Number: len(input.Lines) + 1, Quantity: "1", Discount: "0.00", VATTreatment: "none", VATRate: "0.00"})
+func (s *Server) renderEditor(w http.ResponseWriter, r *http.Request, status int, current session, input draftJSON, record expenseJSON, message string, totals *totalsJSON) {
+	for len(input.Lines) < 1 {
+		input.Lines = append(input.Lines, lineJSON{Number: len(input.Lines) + 1, Discount: "0.00", VATTreatment: "none", VATRate: "0.00"})
 	}
 	for i := range input.Lines {
 		input.Lines[i].Number = i + 1
@@ -265,11 +281,16 @@ func (s *Server) renderEditor(w http.ResponseWriter, status int, current session
 			}
 		}
 	}
-	data := pageData{Actor: current.actor, CSRF: current.csrf, Input: input, Expense: record, Version: record.Version, Error: message, Key: mustToken()}
+	data := pageData{Actor: current.actor, CSRF: current.csrf, Input: input, Expense: record, Version: record.Version, Error: message, Key: mustToken(), FieldErrors: editorFieldErrors(message)}
 	if totals != nil {
 		data.Totals = *totals
 	}
-	s.render(w, status, "editor", data)
+	templateName := "editor"
+	if isHTMX(r) {
+		templateName = "editor-form"
+		status = http.StatusOK
+	}
+	s.render(w, status, templateName, data)
 }
 
 func (s *Server) render(w http.ResponseWriter, status int, name string, data pageData) {
@@ -297,17 +318,35 @@ func formDraft(r *http.Request) draftJSON {
 		DocumentDate: r.Form.Get("document_date"), SupplierDocumentNumber: r.Form.Get("supplier_document_number"), Project: r.Form.Get("project"),
 		Reference: r.Form.Get("reference"), Remarks: r.Form.Get("remarks"), InternalNotes: r.Form.Get("internal_notes"), WithholdingRate: r.Form.Get("withholding_rate"),
 	}
-	for i := range 5 {
+	indices := map[int]bool{}
+	for name := range r.Form {
+		if !strings.HasPrefix(name, "line_") {
+			continue
+		}
+		indexText, _, _ := strings.Cut(strings.TrimPrefix(name, "line_"), "_")
+		if index, err := strconv.Atoi(indexText); err == nil && index >= 0 {
+			indices[index] = true
+		}
+	}
+	ordered := make([]int, 0, len(indices))
+	for index := range indices {
+		ordered = append(ordered, index)
+	}
+	sort.Ints(ordered)
+	for _, i := range ordered {
 		prefix := "line_" + strconv.Itoa(i) + "_"
 		description := strings.TrimSpace(r.Form.Get(prefix + "description"))
 		category := r.Form.Get(prefix + "category")
-		if description == "" && category == "" && r.Form.Get(prefix+"unit_price") == "" {
+		quantity := r.Form.Get(prefix + "quantity")
+		unit := r.Form.Get(prefix + "unit")
+		unitPrice := r.Form.Get(prefix + "unit_price")
+		if r.Form.Get(prefix+"present") == "" && description == "" && category == "" && quantity == "" && unit == "" && unitPrice == "" {
 			continue
 		}
 		categoryCode, categoryName, _ := strings.Cut(category, "|")
-		input.Lines = append(input.Lines, lineJSON{Number: i + 1, Description: description, CategoryCode: categoryCode, CategoryName: categoryName,
-			Quantity: r.Form.Get(prefix + "quantity"), Unit: r.Form.Get(prefix + "unit"), UnitPrice: r.Form.Get(prefix + "unit_price"),
-			Discount: r.Form.Get(prefix + "discount"), VATTreatment: r.Form.Get(prefix + "vat_treatment"), VATRate: r.Form.Get(prefix + "vat_rate")})
+		input.Lines = append(input.Lines, lineJSON{Number: len(input.Lines) + 1, Description: description, CategoryCode: categoryCode, CategoryName: categoryName,
+			Quantity: quantity, Unit: unit, UnitPrice: unitPrice, Discount: r.Form.Get(prefix + "discount"),
+			VATTreatment: r.Form.Get(prefix + "vat_treatment"), VATRate: r.Form.Get(prefix + "vat_rate")})
 	}
 	return input
 }
@@ -329,4 +368,10 @@ func mustToken() string {
 		panic(fmt.Sprintf("generate form token: %v", err))
 	}
 	return value
+}
+
+func pageURL(r *http.Request, page int) string {
+	query := r.URL.Query()
+	query.Set("page", strconv.Itoa(page))
+	return "/expenses?" + query.Encode()
 }

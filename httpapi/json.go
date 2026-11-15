@@ -125,13 +125,20 @@ func toDraft(input draftJSON) (expense.Draft, error) {
 		Reference: input.Reference, Remarks: input.Remarks, InternalNotes: input.InternalNotes, WithholdingRate: withholdingRate,
 	}
 	for i, inputLine := range input.Lines {
-		quantity, err := money.ParseDecimal(inputLine.Quantity)
-		if err != nil {
-			return expense.Draft{}, fmt.Errorf("lines[%d].quantity: %w", i, err)
+		quantity := money.Decimal{}
+		var err error
+		if inputLine.Quantity != "" {
+			quantity, err = money.ParseDecimal(inputLine.Quantity)
+			if err != nil {
+				return expense.Draft{}, fmt.Errorf("lines[%d].quantity: %w", i, err)
+			}
 		}
-		unitPrice, err := money.Parse(inputLine.UnitPrice)
-		if err != nil {
-			return expense.Draft{}, fmt.Errorf("lines[%d].unit_price: %w", i, err)
+		unitPrice := money.THB(0)
+		if inputLine.UnitPrice != "" {
+			unitPrice, err = money.Parse(inputLine.UnitPrice)
+			if err != nil {
+				return expense.Draft{}, fmt.Errorf("lines[%d].unit_price: %w", i, err)
+			}
 		}
 		discount := money.THB(0)
 		if inputLine.Discount != "" {
@@ -140,9 +147,12 @@ func toDraft(input draftJSON) (expense.Draft, error) {
 				return expense.Draft{}, fmt.Errorf("lines[%d].discount: %w", i, err)
 			}
 		}
-		vatRate, err := tax.ParseRate(inputLine.VATRate)
-		if err != nil {
-			return expense.Draft{}, fmt.Errorf("lines[%d].vat_rate: %w", i, err)
+		vatRate := tax.Rate(0)
+		if inputLine.VATRate != "" {
+			vatRate, err = tax.ParseRate(inputLine.VATRate)
+			if err != nil {
+				return expense.Draft{}, fmt.Errorf("lines[%d].vat_rate: %w", i, err)
+			}
 		}
 		result.Lines = append(result.Lines, expense.Line{Number: inputLine.Number, Description: inputLine.Description, CategoryCode: inputLine.CategoryCode,
 			CategoryName: inputLine.CategoryName, Quantity: quantity, Unit: inputLine.Unit, UnitPrice: unitPrice, Discount: discount,
@@ -151,7 +161,7 @@ func toDraft(input draftJSON) (expense.Draft, error) {
 	return result, nil
 }
 
-func fromExpense(record expense.Expense) expenseJSON {
+func fromExpense(record expense.Expense, actor party.Actor) expenseJSON {
 	lineTotals, _ := record.LineTotals()
 	totals, _ := record.Totals()
 	lines := make([]lineJSON, len(record.Lines))
@@ -164,13 +174,13 @@ func fromExpense(record expense.Expense) expenseJSON {
 	return expenseJSON{
 		ID: record.ID, Version: record.Version, Status: string(record.Status),
 		Supplier:     supplierJSON{SupplierID: record.Supplier.SupplierID, LegalName: record.Supplier.LegalName, TaxID: record.Supplier.TaxID, Branch: record.Supplier.Branch, Address: record.Supplier.Address},
-		DocumentDate: record.DocumentDate.Format("2006-01-02"), SupplierDocumentNumber: record.SupplierDocumentNumber,
+		DocumentDate: localDate(record.DocumentDate), SupplierDocumentNumber: record.SupplierDocumentNumber,
 		Project: record.Project, Reference: record.Reference, Remarks: record.Remarks, InternalNotes: record.InternalNotes,
 		WithholdingRate: record.WithholdingRate.String(), RoundingPolicy: record.RoundingPolicy, Lines: lines, Totals: fromTotals(totals),
 		CreatedBy: record.CreatedBy, CreatedAt: timestamp(record.CreatedAt), UpdatedAt: timestamp(record.UpdatedAt),
 		SubmittedBy: record.SubmittedBy, SubmittedAt: timestamp(record.SubmittedAt), ApprovedBy: record.ApprovedBy, ApprovedAt: timestamp(record.ApprovedAt),
 		RejectedBy: record.RejectedBy, RejectedAt: timestamp(record.RejectedAt), RejectionReason: record.RejectionReason,
-		WebURL: "/expenses/" + record.ID, NextActions: nextActions(record),
+		WebURL: "/expenses/" + record.ID, NextActions: nextActions(record, actor),
 	}
 }
 
@@ -178,22 +188,37 @@ func fromTotals(totals expense.Totals) totalsJSON {
 	return totalsJSON{Subtotal: totals.Subtotal.String(), Discount: totals.Discount.String(), TaxableBase: totals.TaxableBase.String(), VAT: totals.VAT.String(), Gross: totals.Gross.String(), Withholding: totals.Withholding.String(), Net: totals.Net.String(), Currency: "THB"}
 }
 
-func nextActions(record expense.Expense) []actionJSON {
-	var result []actionJSON
+func nextActions(record expense.Expense, actor party.Actor) []actionJSON {
+	result := []actionJSON{}
 	add := func(action, method, suffix string) {
 		result = append(result, actionJSON{Action: action, Method: method, Href: "/api/v1/expenses/" + record.ID + suffix, ExpectedVersion: record.Version})
 	}
 	switch record.Status {
 	case expense.StatusDraft:
-		add("update", "PATCH", "")
-		add("submit", "POST", "/submit")
+		if actor.CanPrepare() {
+			add("update", "PATCH", "")
+			add("submit", "POST", "/submit")
+		}
 	case expense.StatusRejected:
-		add("update", "PATCH", "")
+		if actor.CanPrepare() {
+			add("update", "PATCH", "")
+		}
 	case expense.StatusSubmitted:
-		add("approve", "POST", "/approve")
-		add("reject", "POST", "/reject")
+		if actor.CanApprove() {
+			if actor.UserID != record.SubmittedBy && actor.UserID != record.CreatedBy {
+				add("approve", "POST", "/approve")
+			}
+			add("reject", "POST", "/reject")
+		}
 	}
 	return result
+}
+
+func localDate(value time.Time) string {
+	if value.IsZero() {
+		return ""
+	}
+	return value.Format("2006-01-02")
 }
 
 func timestamp(value time.Time) string {

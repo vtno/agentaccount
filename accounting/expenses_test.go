@@ -46,14 +46,14 @@ func (s *fakeStore) Expense(_ context.Context, companyID, id string) (expense.Ex
 	}
 	return record.Clone(), nil
 }
-func (s *fakeStore) ListExpenses(_ context.Context, companyID string, _ accounting.ExpenseFilter) ([]expense.Expense, error) {
+func (s *fakeStore) ListExpenses(_ context.Context, companyID string, filter accounting.ExpenseFilter) (accounting.ExpensePage, error) {
 	var result []expense.Expense
 	for _, record := range s.records {
 		if record.CompanyID == companyID {
 			result = append(result, record.Clone())
 		}
 	}
-	return result, nil
+	return accounting.ExpensePage{Expenses: result, Total: len(result), Page: filter.Page, PageSize: filter.PageSize}, nil
 }
 func (s *fakeStore) ApprovedTotal(_ context.Context, companyID string, _, _ *time.Time) (accounting.ApprovedReport, error) {
 	var report accounting.ApprovedReport

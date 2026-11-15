@@ -96,7 +96,7 @@ func TestRoundTripRegistryAuditAndCompanyIsolation(t *testing.T) {
 		t.Fatalf("cross-company get = %v", err)
 	}
 	otherRecords, err := store.ListExpenses(context.Background(), "company-b", accounting.ExpenseFilter{})
-	if err != nil || len(otherRecords) != 0 {
+	if err != nil || len(otherRecords.Expenses) != 0 {
 		t.Fatalf("cross-company list = %+v, %v", otherRecords, err)
 	}
 }

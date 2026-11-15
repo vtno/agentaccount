@@ -10,7 +10,7 @@ import (
 	"agentaccount/accounting"
 )
 
-//go:embed templates/*.html static/app.css
+//go:embed templates/*.html static/*
 var assets embed.FS
 
 type Server struct {
@@ -45,6 +45,7 @@ func (s *Server) Handler() http.Handler {
 		_, _ = w.Write([]byte("ok\n"))
 	})
 	mux.HandleFunc("GET /static/app.css", s.staticCSS)
+	mux.HandleFunc("GET /static/htmx.min.js", s.staticHTMX)
 	mux.HandleFunc("GET /login", s.loginPage)
 	mux.HandleFunc("POST /login", s.login)
 	mux.HandleFunc("POST /logout", s.logout)
@@ -60,11 +61,18 @@ func (s *Server) staticCSS(w http.ResponseWriter, _ *http.Request) {
 	_, _ = w.Write(content)
 }
 
+func (s *Server) staticHTMX(w http.ResponseWriter, _ *http.Request) {
+	content, _ := assets.ReadFile("static/htmx-2.0.4.min.js")
+	w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	_, _ = w.Write(content)
+}
+
 func securityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "same-origin")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self'; img-src 'self' data:; base-uri 'self'; frame-ancestors 'none'; form-action 'self'")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; base-uri 'self'; frame-ancestors 'none'; form-action 'self'")
 		next.ServeHTTP(w, r)
 	})
 }
@@ -93,6 +101,10 @@ func (s *Server) web(w http.ResponseWriter, r *http.Request) {
 		s.webCreate(w, r, current)
 	case path == "/expenses/preview" && r.Method == http.MethodPost:
 		s.webPreview(w, r, current)
+	case path == "/expenses/lines/add" && r.Method == http.MethodPost:
+		s.webAddLine(w, r, current)
+	case path == "/expenses/lines/remove" && r.Method == http.MethodPost:
+		s.webRemoveLine(w, r, current)
 	case strings.HasPrefix(path, "/expenses/"):
 		s.webExpense(w, r, current, strings.TrimPrefix(path, "/expenses/"))
 	default:

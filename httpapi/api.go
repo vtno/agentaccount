@@ -60,7 +60,7 @@ func (s *Server) apiCreate(w http.ResponseWriter, r *http.Request, actor party.A
 		var record expense.Expense
 		record, err = s.expenses.Create(r.Context(), actor, draft, r.Header.Get("Idempotency-Key"))
 		if err == nil {
-			writeJSON(w, http.StatusCreated, map[string]any{"expense": fromExpense(record)})
+			writeJSON(w, http.StatusCreated, map[string]any{"expense": fromExpense(record, actor)})
 			return
 		}
 	}
@@ -73,16 +73,17 @@ func (s *Server) apiList(w http.ResponseWriter, r *http.Request, actor party.Act
 		writeError(w, r, http.StatusBadRequest, "validation_failed", err.Error(), nil)
 		return
 	}
-	records, err := s.expenses.List(r.Context(), actor, filter)
+	page, err := s.expenses.List(r.Context(), actor, filter)
 	if err != nil {
 		s.writeServiceError(w, r, actor, "", err)
 		return
 	}
-	result := make([]expenseJSON, len(records))
-	for i, record := range records {
-		result[i] = fromExpense(record)
+	result := make([]expenseJSON, len(page.Expenses))
+	for i, record := range page.Expenses {
+		result[i] = fromExpense(record, actor)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"expenses": result, "count": len(result)})
+	writeJSON(w, http.StatusOK, map[string]any{"expenses": result, "count": len(result), "total": page.Total,
+		"page": page.Page, "page_size": page.PageSize, "total_pages": page.TotalPages, "sort": filter.Sort})
 }
 
 func (s *Server) apiExpense(w http.ResponseWriter, r *http.Request, actor party.Actor, remainder string) {
@@ -100,7 +101,7 @@ func (s *Server) apiExpense(w http.ResponseWriter, r *http.Request, actor party.
 				s.writeServiceError(w, r, actor, id, err)
 				return
 			}
-			writeJSON(w, http.StatusOK, map[string]any{"expense": fromExpense(record)})
+			writeJSON(w, http.StatusOK, map[string]any{"expense": fromExpense(record, actor)})
 		case http.MethodPatch:
 			s.apiUpdate(w, r, actor, id)
 		default:
@@ -142,7 +143,7 @@ func (s *Server) apiExpense(w http.ResponseWriter, r *http.Request, actor party.
 		s.writeServiceError(w, r, actor, id, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"expense": fromExpense(record)})
+	writeJSON(w, http.StatusOK, map[string]any{"expense": fromExpense(record, actor)})
 }
 
 func (s *Server) apiUpdate(w http.ResponseWriter, r *http.Request, actor party.Actor, id string) {
@@ -159,7 +160,7 @@ func (s *Server) apiUpdate(w http.ResponseWriter, r *http.Request, actor party.A
 		var record expense.Expense
 		record, err = s.expenses.Update(r.Context(), actor, id, input.ExpectedVersion, draft, r.Header.Get("Idempotency-Key"))
 		if err == nil {
-			writeJSON(w, http.StatusOK, map[string]any{"expense": fromExpense(record)})
+			writeJSON(w, http.StatusOK, map[string]any{"expense": fromExpense(record, actor)})
 			return
 		}
 	}
@@ -256,7 +257,26 @@ func parseFilter(r *http.Request) (accounting.ExpenseFilter, error) {
 	if err != nil {
 		return accounting.ExpenseFilter{}, err
 	}
-	filter := accounting.ExpenseFilter{Query: r.URL.Query().Get("q"), From: from, To: to}
+	filter := accounting.ExpenseFilter{Query: r.URL.Query().Get("q"), Party: r.URL.Query().Get("party"), Project: r.URL.Query().Get("project"), From: from, To: to, Sort: r.URL.Query().Get("sort"), Page: 1, PageSize: 20}
+	if filter.Sort == "" {
+		filter.Sort = "document_date_desc"
+	}
+	validSorts := map[string]bool{"document_date_desc": true, "document_date_asc": true, "supplier_asc": true, "gross_asc": true, "gross_desc": true}
+	if !validSorts[filter.Sort] {
+		return accounting.ExpenseFilter{}, errors.New("sort must be document_date_desc, document_date_asc, supplier_asc, gross_asc, or gross_desc")
+	}
+	for name, destination := range map[string]*int{"page": &filter.Page, "page_size": &filter.PageSize} {
+		if value := r.URL.Query().Get(name); value != "" {
+			parsed, err := strconv.Atoi(value)
+			if err != nil || parsed < 1 {
+				return accounting.ExpenseFilter{}, fmt.Errorf("%s must be a positive integer", name)
+			}
+			*destination = parsed
+		}
+	}
+	if filter.PageSize > 100 {
+		return accounting.ExpenseFilter{}, errors.New("page_size must not exceed 100")
+	}
 	if value := r.URL.Query().Get("status"); value != "" {
 		status := expense.Status(value)
 		if !status.Valid() {

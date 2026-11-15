@@ -53,6 +53,11 @@ type LineTotals struct {
 	Gross    money.Money
 }
 
+func (l Line) Complete() bool {
+	return l.Number > 0 && strings.TrimSpace(l.Description) != "" && strings.TrimSpace(l.CategoryCode) != "" &&
+		strings.TrimSpace(l.CategoryName) != "" && l.Quantity.Sign() > 0 && strings.TrimSpace(l.Unit) != "" && l.VATTreatment.Valid()
+}
+
 func (l Line) Calculate() (LineTotals, error) {
 	if err := l.validate(); err != nil {
 		return LineTotals{}, err
@@ -72,12 +77,25 @@ func (l Line) Calculate() (LineTotals, error) {
 	return LineTotals{Subtotal: subtotal, Discount: l.Discount, Base: vat.Base, VAT: vat.Tax, Gross: vat.Gross}, nil
 }
 
-func (l Line) validate() error {
-	if l.Number < 1 || strings.TrimSpace(l.Description) == "" || strings.TrimSpace(l.CategoryCode) == "" || strings.TrimSpace(l.CategoryName) == "" {
-		return fmt.Errorf("%w: line number, description, and category are required", ErrInvalid)
+func (l Line) validatePartial() error {
+	if l.Number < 1 || l.Quantity.Sign() < 0 || l.UnitPrice < 0 || l.Discount < 0 {
+		return fmt.Errorf("%w: line %d has a negative number, quantity, price, or discount", ErrInvalid, l.Number)
 	}
-	if l.Quantity.Sign() <= 0 || strings.TrimSpace(l.Unit) == "" || l.UnitPrice < 0 || l.Discount < 0 {
-		return fmt.Errorf("%w: line %d has invalid quantity, unit, price, or discount", ErrInvalid, l.Number)
+	if l.VATTreatment != "" && !l.VATTreatment.Valid() {
+		return fmt.Errorf("%w: line %d VAT treatment is invalid", ErrInvalid, l.Number)
+	}
+	if l.VATRate < 0 || l.VATRate > 10000 {
+		return fmt.Errorf("%w: line %d VAT rate is invalid", ErrInvalid, l.Number)
+	}
+	return nil
+}
+
+func (l Line) validate() error {
+	if !l.Complete() {
+		return fmt.Errorf("%w: line %d requires a number, description, category, positive quantity, unit, and VAT treatment", ErrInvalid, l.Number)
+	}
+	if err := l.validatePartial(); err != nil {
+		return err
 	}
 	subtotal, err := l.UnitPrice.Mul(l.Quantity)
 	if err != nil {
@@ -85,9 +103,6 @@ func (l Line) validate() error {
 	}
 	if l.Discount > subtotal {
 		return fmt.Errorf("%w: line %d discount exceeds subtotal", ErrInvalid, l.Number)
-	}
-	if !l.VATTreatment.Valid() {
-		return fmt.Errorf("%w: line %d VAT treatment is invalid", ErrInvalid, l.Number)
 	}
 	return nil
 }
@@ -193,8 +208,13 @@ func (e *Expense) apply(input Draft) error {
 	candidate.InternalNotes = input.InternalNotes
 	candidate.WithholdingRate = input.WithholdingRate
 	candidate.Lines = cloneLines(input.Lines)
-	if _, err := candidate.Totals(); err != nil {
-		return err
+	for i, line := range candidate.Lines {
+		if line.Number != i+1 {
+			return fmt.Errorf("%w: line numbers must be consecutive from 1", ErrInvalid)
+		}
+		if err := line.validatePartial(); err != nil {
+			return err
+		}
 	}
 	if candidate.WithholdingRate < 0 || candidate.WithholdingRate > 10000 {
 		return fmt.Errorf("%w: withholding rate is invalid", ErrInvalid)
@@ -272,6 +292,14 @@ func (e *Expense) ValidateForSubmission() error {
 	if !e.Supplier.Validate() || e.DocumentDate.IsZero() || strings.TrimSpace(e.SupplierDocumentNumber) == "" {
 		return fmt.Errorf("%w: supplier, document date, and supplier document number are required", ErrInvalid)
 	}
+	if len(e.Lines) == 0 {
+		return fmt.Errorf("%w: at least one line is required", ErrInvalid)
+	}
+	for _, line := range e.Lines {
+		if err := line.validate(); err != nil {
+			return err
+		}
+	}
 	totals, err := e.Totals()
 	if err != nil {
 		return err
@@ -283,13 +311,16 @@ func (e *Expense) ValidateForSubmission() error {
 }
 
 func (e Expense) Totals() (Totals, error) {
-	if len(e.Lines) == 0 {
-		return Totals{}, fmt.Errorf("%w: at least one line is required", ErrInvalid)
-	}
 	var result Totals
 	for i, line := range e.Lines {
 		if line.Number != i+1 {
 			return Totals{}, fmt.Errorf("%w: line numbers must be consecutive from 1", ErrInvalid)
+		}
+		if err := line.validatePartial(); err != nil {
+			return Totals{}, err
+		}
+		if !line.Complete() {
+			continue
 		}
 		lineTotals, err := line.Calculate()
 		if err != nil {
@@ -326,6 +357,9 @@ func (e Expense) Totals() (Totals, error) {
 func (e Expense) LineTotals() ([]LineTotals, error) {
 	result := make([]LineTotals, len(e.Lines))
 	for i, line := range e.Lines {
+		if !line.Complete() {
+			continue
+		}
 		totals, err := line.Calculate()
 		if err != nil {
 			return nil, err
