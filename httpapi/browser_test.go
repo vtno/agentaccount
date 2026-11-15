@@ -3,6 +3,7 @@ package httpapi_test
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"os/exec"
 	"strings"
@@ -17,7 +18,7 @@ func TestRealBrowserHTMXMultiLineWorkflowAndUIStandards(t *testing.T) {
 	if err != nil {
 		t.Skip("real-browser E2E unavailable: chromium executable was not found")
 	}
-	server := NewRealBrowserServer(t)
+	server, filterRequests := newRealBrowserServer(t)
 	options := append(chromedp.DefaultExecAllocatorOptions[:],
 		chromedp.ExecPath(browserPath), chromedp.Flag("headless", true), chromedp.Flag("no-sandbox", true),
 		chromedp.Flag("disable-gpu", true), chromedp.Flag("disable-dev-shm-usage", true), chromedp.Flag("no-first-run", true),
@@ -44,15 +45,21 @@ func TestRealBrowserHTMXMultiLineWorkflowAndUIStandards(t *testing.T) {
 			t.Fatalf("browser step %d at %s: %v\n%s", step, location, err, html)
 		}
 	}
+	setValues := func(script string) { run(chromedp.Evaluate(script, nil)) }
+	click := func(selector string) {
+		t.Helper()
+		setValues(fmt.Sprintf(`document.querySelector(%q).click()`, selector))
+	}
 	login := func(identity string) {
 		t.Helper()
-		run(chromedp.Navigate(server.URL+"/login"), chromedp.WaitVisible("#identity"), chromedp.SetValue("#identity", identity),
-			chromedp.Click("button[type=submit]"), chromedp.WaitVisible("#expense-results"))
+		run(chromedp.Navigate(server.URL+"/login"), chromedp.WaitVisible("#identity"), chromedp.SetValue("#identity", identity))
+		click("button[type=submit]")
+		run(chromedp.WaitVisible("#expense-results"))
 	}
-	setValues := func(script string) { run(chromedp.Evaluate(script, nil)) }
 
 	login("demo-preparer")
-	run(chromedp.Click("a[href='/expenses/new']"), chromedp.WaitVisible("#expense-editor"), chromedp.Poll(`document.readyState === 'complete' && typeof htmx !== 'undefined'`, nil, chromedp.WithPollingTimeout(0)))
+	click("a[href='/expenses/new']")
+	run(chromedp.WaitVisible("#expense-editor"), chromedp.Poll(`document.readyState === 'complete' && typeof htmx !== 'undefined'`, nil, chromedp.WithPollingTimeout(0)))
 	var htmxType, accent string
 	run(chromedp.Evaluate(`typeof htmx`, &htmxType), chromedp.Evaluate(`getComputedStyle(document.documentElement).getPropertyValue('--color-accent').trim()`, &accent))
 	if htmxType != "object" && htmxType != "function" {
@@ -63,11 +70,14 @@ func TestRealBrowserHTMXMultiLineWorkflowAndUIStandards(t *testing.T) {
 	}
 
 	setValues(`document.querySelector('#line_0_quantity').value = '-1';`)
-	run(chromedp.Click("#save-expense"), chromedp.WaitVisible("#error-line_0_quantity"))
+	click("#save-expense")
+	run(chromedp.WaitVisible("#error-line_0_quantity"))
 	setValues(`document.querySelector('#line_0_vat_rate').value = 'bad';`)
-	run(chromedp.Click("#preview-totals"), chromedp.WaitVisible("#error-line_0_vat_rate"))
+	click("#preview-totals")
+	run(chromedp.WaitVisible("#error-line_0_vat_rate"))
 	setValues(`document.querySelector('#line_0_vat_rate').value = '7'; document.querySelector('#withholding_rate').value = 'bad';`)
-	run(chromedp.Click("#preview-totals"), chromedp.WaitVisible("#error-withholding_rate"))
+	click("#preview-totals")
+	run(chromedp.WaitVisible("#error-withholding_rate"))
 	for line := 1; line < 6; line++ {
 		run(chromedp.Evaluate(`document.querySelector('#add-expense-line').click()`, nil), chromedp.WaitVisible(fmt.Sprintf("#line_%d_description", line)))
 	}
@@ -88,13 +98,15 @@ func TestRealBrowserHTMXMultiLineWorkflowAndUIStandards(t *testing.T) {
 			document.querySelector('#line_' + i + '_vat_rate').value = '7';
 		}
 	`)
-	run(chromedp.Click("#preview-totals"), chromedp.WaitVisible("#preview-gross"))
+	click("#preview-totals")
+	run(chromedp.WaitVisible("#preview-gross"))
 	var preview string
 	run(chromedp.Text("#preview-gross", &preview))
 	if preview != "642.00" {
 		t.Fatalf("six-line server preview = %q, want 642.00", preview)
 	}
-	run(chromedp.Click("#save-expense"), chromedp.WaitVisible("#expense-detail"))
+	click("#save-expense")
+	run(chromedp.WaitVisible("#expense-detail"))
 	var detailURL string
 	run(chromedp.Location(&detailURL))
 	if !strings.Contains(detailURL, "/expenses/") {
@@ -105,18 +117,50 @@ func TestRealBrowserHTMXMultiLineWorkflowAndUIStandards(t *testing.T) {
 	if lineCount != 6 {
 		t.Fatalf("saved browser line count = %d, want 6", lineCount)
 	}
-	run(chromedp.Click("#submit-expense"), chromedp.WaitVisible("#error-supplier_document_number"), chromedp.WaitVisible(".nav"))
+	click("#submit-expense")
+	run(chromedp.WaitVisible("#error-supplier_document_number"), chromedp.WaitVisible(".nav"))
 	setValues(`document.querySelector('#supplier_document_number').value = 'BROWSER-001';`)
-	run(chromedp.Click("#save-expense"), chromedp.WaitVisible("#expense-detail"))
-	run(chromedp.Click("#submit-expense"), chromedp.WaitVisible("#expense-detail .status-submitted"))
-	run(chromedp.Click(".nav-footer button[type=submit]"), chromedp.WaitVisible("#identity"))
+	click("#save-expense")
+	run(chromedp.WaitVisible("#expense-detail"))
+	click("#submit-expense")
+	run(chromedp.WaitVisible("#expense-detail .status-submitted"))
+	click(".nav-footer button[type=submit]")
+	run(chromedp.WaitVisible("#identity"))
 	login("demo-approver")
-	run(chromedp.Navigate(detailURL), chromedp.WaitVisible("#approve-expense"), chromedp.Click("#approve-expense"), chromedp.WaitVisible("#expense-detail .status-approved"))
-	run(chromedp.Click(".nav-links a[href='/expenses']"), chromedp.WaitVisible("#expense-results"))
+	run(chromedp.Navigate(detailURL), chromedp.WaitVisible("#approve-expense"))
+	click("#approve-expense")
+	run(chromedp.WaitVisible("#expense-detail .status-approved"))
+	click(".nav-links a[href='/expenses']")
+	run(chromedp.WaitVisible("#expense-results"))
+	waitForFilter := func(party, selector string) {
+		t.Helper()
+		select {
+		case completedParty := <-filterRequests:
+			if completedParty != party {
+				t.Fatalf("completed filter request party = %q, want %q", completedParty, party)
+			}
+		case <-browser.Done():
+			t.Fatalf("browser ended before %q filter completed: %v", party, browser.Err())
+		}
+		run(chromedp.WaitVisible(selector))
+		var location, input, results string
+		run(chromedp.Location(&location), chromedp.Value("#party", &input), chromedp.Text("#expense-results", &results))
+		if !strings.Contains(location, "party="+party) || input != party {
+			t.Fatalf("filter state mismatch: location=%q input=%q, want party %q", location, input, party)
+		}
+		if party == "no-such-party" && !strings.Contains(results, "No matching expenses") {
+			t.Fatalf("empty filter result not rendered: %q", results)
+		}
+		if party == "sup-browser" && !strings.Contains(results, "BROWSER-001") {
+			t.Fatalf("restored supplier result not rendered: %q", results)
+		}
+	}
 	setValues(`document.querySelector('#party').value = 'no-such-party';`)
-	run(chromedp.Click(".filters button[type=submit]"), chromedp.WaitVisible("#expense-results .empty"))
+	click(".filters button[type=submit]")
+	waitForFilter("no-such-party", "#expense-results .empty")
 	setValues(`document.querySelector('#party').value = 'sup-browser';`)
-	run(chromedp.Click(".filters button[type=submit]"), chromedp.WaitVisible("#expense-results tbody tr"))
+	click(".filters button[type=submit]")
+	waitForFilter("sup-browser", "#expense-results tbody tr")
 
 	run(chromedp.EmulateViewport(390, 844))
 	var tooSmall []string
@@ -131,7 +175,18 @@ func TestRealBrowserHTMXMultiLineWorkflowAndUIStandards(t *testing.T) {
 	}
 }
 
-func NewRealBrowserServer(t *testing.T) *httptest.Server {
+func newRealBrowserServer(t *testing.T) (*httptest.Server, <-chan string) {
 	t.Helper()
-	return httptest.NewServer(testServer(t))
+	requests := make(chan string, 10)
+	handler := testServer(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		handler.ServeHTTP(w, r)
+		if r.Method == http.MethodGet && r.URL.Path == "/expenses" {
+			if party := r.URL.Query().Get("party"); party != "" {
+				requests <- party
+			}
+		}
+	}))
+	t.Cleanup(server.Close)
+	return server, requests
 }
