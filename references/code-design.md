@@ -1,205 +1,289 @@
-# Hexagonal Architecture and Code Design
+# Go Code Design: Granular Domains Around a Global Registry
 
-This document defines the engineering boundaries for [the product specification](../SPEC.md). Choose concrete languages and frameworks before implementation; the dependency rules and verification requirements are stack-independent.
+This document defines the implementation approach for [the product specification](../SPEC.md). The implementation language is Go.
 
-## 1. Architectural goal
+## 1. Design decision
 
-Use **hexagonal architecture (ports and adapters)** so accounting rules can be tested without a browser, database, PDF library, OCR provider, or agent framework. The domain defines what a valid financial operation means. Application use cases coordinate it. Adapters translate external protocols and services.
+Build a **modular monolith with business-domain packages**. `accounting` is the company-wide registry and cross-domain coordination package; it is not a container for every business rule.
 
-The web UI and agent MUST call the same application use cases. Neither may implement a second version of financial rules or bypass authorization.
+Use hexagonal architecture through code dependencies rather than a technical folder hierarchy:
 
-## 2. Module layout
+- Domain packages own their models, invariants, calculations, and local use cases.
+- Each package defines small ports for the external capabilities it consumes.
+- `accounting` maintains the global catalog of business records and coordinates operations spanning domains.
+- Adapters import domain packages and satisfy their ports.
+- Domain packages do not import adapters, HTTP frameworks, database drivers, PDF libraries, OCR SDKs, or UI code.
+- `main` constructs adapters and injects them into the use cases.
 
-Adapt names to the selected stack while preserving these boundaries:
+Do not create separate `domain`, `application`, `ports/in`, `ports/out`, `adapters/inbound`, and `adapters/outbound` trees. Go packages express the boundaries directly.
+
+## 2. Domain map
+
+Start with these business capabilities:
 
 ```text
-src/
-  domain/
-    model/                 # Aggregates, value objects, states, snapshots
-    services/              # Document math, balances, allocation invariants
-    policies/              # Transition and relationship rules
-    errors/
-  application/
-    ports/in/              # Use-case interfaces and commands/queries
-    ports/out/             # Repository, storage, PDF, OCR, clock, ID ports
-    use-cases/             # Transactional application operations
-    queries/               # Dashboard/list/export read models
-    dto/
-  adapters/
-    inbound/
-      http/                # JSON API, authentication, request validation
-      agent/               # Typed agent tools mapped to use cases
-    outbound/
-      persistence/         # Repository implementations and migrations
-      storage/             # Private evidence/object storage
-      pdf/                 # Snapshot-to-PDF renderer
-      ocr/                 # Optional provider behind an OCR port
-      csv/                 # RFC 4180 CSV and package writer
-  composition/             # Dependency wiring and runtime configuration
-web/                       # Browser presentation; calls the public API only
-scripts/
-  check-architecture       # Single executable architecture-check entry point
+go.mod
+money/                  # Exact monetary and quantity values
+tax/                    # VAT, withholding, tax treatments, rounding inputs
+party/                  # Company, customer, supplier, membership identity
+document/               # Shared document model, lines, snapshots, relationships
+sales/                  # Quotations, invoices, receipts, sales adjustments
+purchase/               # Purchase orders and goods receiving
+expense/                # Supplier bills, categories, approval, OCR review
+payment/                # Payments, allocations, settlement, reversals
+accounting/             # Global registry, cross-domain workflows, reporting queries
+cmd/kimi-accounting/
+  main.go
 ```
 
-`shared` is not a dumping ground. Only dependency-free primitives such as a decimal wrapper or result type may be shared; business concepts belong in `domain`.
+Add adapter packages such as `sqlite`, `httpapi`, `agent`, `pdf`, `csvexport`, and `ocr` only when implementing those capabilities. This layout describes package responsibilities, not a required filename convention.
 
-## 3. Dependency rules
+### Package responsibilities and allowed internal imports
 
-The architecture checker MUST enforce at least these rules:
-
-| Module | May import | Must not import |
+| Package | Owns | May import from this module |
 |---|---|---|
-| `domain` | Domain modules and approved decimal/value libraries | Application, adapters, composition, web, framework/database/HTTP/OCR/PDF packages |
-| `application` | Domain and its own ports/DTOs | Concrete adapters, composition, web, framework controllers, provider SDKs |
-| Inbound adapters | Application input ports/DTOs and domain value objects where necessary | Outbound adapters, repositories, provider SDKs |
-| Outbound adapters | Application output ports and domain/application DTOs | Inbound adapters, controllers, web |
-| `web` | Public API client and presentation utilities | Domain internals, repositories, outbound adapters |
-| `composition` | All modules for dependency injection | Business rules |
+| `money` | `Money`, `Quantity`, exact arithmetic, minor-unit conversion | Nothing |
+| `tax` | Tax treatments/rates, VAT and withholding calculations, rounding policy | `money` |
+| `party` | Company/contact identity, roles, addresses, payment terms | Nothing |
+| `document` | Document identity/type/status, lines, totals, snapshots, numbering rules, typed relationships, evidence references | `money`, `tax`, `party` |
+| `sales` | Quotation/invoice/receipt behavior, conversion, sales adjustments | `document`, `money`, `tax`, `party` |
+| `purchase` | Purchase-order behavior and receiving quantities | `document`, `money`, `tax`, `party` |
+| `expense` | Supplier bill behavior, category allocation, approval, OCR suggestions/review | `document`, `money`, `tax`, `party` |
+| `payment` | Incoming/outgoing payments, allocations, withholding settlement, reversals | `document`, `money` |
+| `accounting` | Registry entries, cross-domain authorization/coordination, balances, dashboard and export queries | All domain packages above |
 
-Additional rules:
+These are business packages, not microservices. They share one executable and one transaction boundary where required.
 
-1. Dependencies point inward. Adapters depend on ports; ports never depend on adapters.
-2. One adapter MUST NOT import another. Composition wires collaboration.
-3. Domain entities MUST NOT contain ORM annotations, serialization decorators, HTTP statuses, or UI state.
-4. Agent and HTTP DTOs are validated at the boundary and mapped to explicit commands. Do not pass framework request objects into use cases.
-5. Cross-module access uses declared public entry points; deep imports into another module's internals fail the check.
-6. Generated code, migrations, and third-party vendored files may be narrowly excluded with a documented reason. Broad wildcard exclusions are not acceptable.
+Rules:
 
-## 4. Domain design
+1. A domain package does not import `accounting`; the dependency points toward the registry coordinator.
+2. `sales`, `purchase`, `expense`, and `payment` do not import one another. They interact through document references and `accounting` workflows.
+3. Shared code must represent a real shared business concept. Do not add `util`, `common`, or `shared` packages for unrelated helpers.
+4. Keep package APIs focused. Other packages use exported domain operations rather than mutating exported structs field by field.
+5. Do not create placeholder subpackages for future features. Add a capability package only when it has behavior to own.
 
-### 4.1 Value objects
+## 3. The global accounting registry
 
-Use typed values for `CompanyId`, `DocumentId`, `DocumentNumber`, `Money`, `Quantity`, `TaxRate`, `LocalDate`, and relationship types. `Money` encapsulates decimal arithmetic and rejects implicit binary floating-point input.
+“Global” means **one company-wide catalog of business records**, not a process-global Go variable, singleton, or service locator.
 
-Document totals are calculated by a domain service from lines, discounts, tax treatments, withholding, and a versioned rounding policy. Persist its output in the issued/approved calculation snapshot. UI calculations are previews only and MUST agree with backend fixtures.
+The registry gives the application a consistent way to answer:
 
-### 4.2 Aggregates and invariants
+- What documents, expenses, payments, receiving records, and adjustments exist?
+- What is each record's current status and source revision?
+- How are records related?
+- Which records belong in a dashboard, outstanding-balance view, audit trail, or accountant export?
 
-- A document aggregate owns its lines, snapshots, status, and valid transitions.
-- Payment creation/allocation enforces payment and document limits in one transactional use case.
-- Goods receipt enforces line quantity limits against previously recorded receipts.
-- Number assignment occurs only in the issue use case and uses atomic sequence advancement plus a uniqueness constraint.
-- State methods reject invalid actions with typed domain errors; handlers do not silently repair financial records.
-- Correction and reversal operations create traceable history rather than hard deletion.
+A logical registry entry contains at least:
 
-### 4.3 Application ports
+```go
+type Entry struct {
+    ID            EntryID
+    CompanyID     party.CompanyID
+    RecordType    RecordType
+    RecordID      string
+    DocumentNumber string
+    Status        string
+    OccurredOn    time.Time
+    SourceRevision uint64
+}
+```
 
-Initial input ports include:
+The exact fields can evolve with query requirements. Registry entries contain catalog/search metadata and references, not a second mutable copy of every financial value. Issued snapshots and payment records remain the financial sources of truth.
 
-- Manage contacts, items, projects, categories, and company settings.
-- Create/update drafts, preview totals, issue/void documents, and convert quotations.
-- Submit/approve/reject expenses and record receiving.
-- Record/reverse payments and issue receipts from allocations.
-- Request document PDF, dashboard/list queries, and accountant exports.
-- Start OCR extraction and review suggestions when the bonus adapter is enabled.
+The registry is **not**:
 
-Initial output ports include repositories/unit-of-work, private file storage, PDF renderer, OCR extractor, export writer, clock, ID generator, and audit/event recording. Port DTOs belong to the application and are not provider response types.
+- A double-entry ledger or a claim of accounting compliance.
+- An event-sourcing requirement; ordinary state plus audit events is sufficient.
+- A reason to make reporting eventually consistent.
+- A God object that implements calculations belonging to another domain.
 
-## 5. Use-case transaction rules
+Draft creation, issuance, approval, payment, void/reversal, and other registered mutations update the source record and its registry entry atomically. The initial SQL adapter should use one database transaction for this. Dashboard and export queries can use the registry and read models, but their totals must reconcile with source records.
 
-Each command MUST define its authorization, validation, transaction, idempotency, and audit behavior.
+## 4. Business behavior stays in its domain
 
-1. Authenticate the user and resolve company membership at the inbound boundary.
-2. Authorize the exact action in the application layer. Agent identity adds context; it never grants permission.
-3. Load and lock/versions-check aggregates as needed. Use optimistic version checks for editing and database constraints for final integrity.
-4. Execute domain validation and state transitions.
-5. Commit state, number/payment effects, and audit event atomically.
-6. Perform retry-safe side effects through explicit jobs where atomicity with an external provider is impossible.
+Use meaningful Go types and exact financial arithmetic. Keep finalized THB amounts in integer minor units or an exact decimal type; never use `float64` for financial values.
 
-Issue, payment, and conversion commands accept a company-scoped idempotency key. A repeated key with the same payload returns the original outcome; the same key with a different payload is a conflict.
+Examples of domain ownership:
 
-External OCR and PDF generation MUST NOT hold a financial database transaction open. Save issued snapshots first; generated artifacts are reproducible from those snapshots and a renderer version.
+```go
+// document
+func CalculateTotals(lines []Line, policy tax.RoundingPolicy) (Totals, error)
+func (d *Document) ValidateForIssue() error
 
-## 6. Adapter contracts
+// sales
+func (i *Invoice) Issue(input IssueInput) error
+func NewInvoiceFromQuotation(q Quotation, input ConversionInput) (Invoice, error)
 
-### HTTP
+// expense
+func (e *Expense) Submit(actor party.Actor) error
+func (e *Expense) Approve(actor party.Actor) error
 
-- Expose versioned, typed JSON endpoints and stable error codes.
-- Represent decimals as strings and dates/timestamps unambiguously.
-- Enforce company scope and request-size/media-type limits.
-- Support idempotency keys on consequential commands.
+// payment
+func (p *Payment) Allocate(target document.Ref, amount money.Money) error
+```
 
-### Agent
+These operations validate state and return typed errors. They do not write SQL, render JSON, call a provider, or know about HTTP status codes.
 
-- Expose small, typed tools with the same command/query DTOs as HTTP.
-- Return structured results, validation details, record version, and available next actions.
-- Require the confirmation semantics in [usage.md](usage.md).
+`payment` allocates against a typed `document.Ref`; it does not import `sales` or `expense`. An `accounting` use case loads the target, verifies that its type/status can accept payment, invokes the payment behavior, and registers the result atomically.
+
+## 5. Ports and use cases
+
+### Ports belong to their consumer
+
+Define small interfaces next to the package and use case that needs them. Illustrative ports include:
+
+- `sales.Store`: load/save sales drafts and retrieve source quotations for conversion.
+- `purchase.Store`: persist purchase orders and receiving records.
+- `expense.Store`: persist expense drafts, approval decisions, and OCR review provenance.
+- `payment.Store`: load payment history needed to validate allocations.
+- `document.NumberSource`: allocate company/type document numbers under concurrency.
+- `document.FileStore`: store and open private evidence.
+- `document.PDFRenderer`: render a frozen document snapshot.
+- `expense.OCRExtractor`: turn supplier evidence into untrusted suggestions.
+- `accounting.RegistryStore`: atomically persist a source mutation, registry entry/revision, and audit event.
+- `accounting.ExportReader`: read complete, deterministic report rows for selected filters.
+
+Use core domain types in these contracts. Provider-specific request/response structs never cross a port.
+
+A single SQL adapter type MAY satisfy several small store interfaces. `main` can inject the same SQL store into sales, payment, and registry use cases without creating a generic repository or leaking a SQL transaction handle into domain code.
+
+### Prefer focused use-case types
+
+Avoid one large `Service` containing every dependency. Use cohesive types or functions for workflows such as:
+
+- `sales.IssueInvoice`
+- `sales.ConvertQuotation`
+- `expense.SubmitExpense`
+- `accounting.RecordPayment`
+- `accounting.IssueReceipt`
+- `accounting.CreateExport`
+
+Constructor injection provides exactly the ports each workflow needs:
+
+```go
+type RecordPayment struct {
+    registry RegistryStore
+    payments payment.Store
+}
+
+func NewRecordPayment(registry RegistryStore, payments payment.Store) *RecordPayment
+```
+
+Do not build a global registry of services, a plugin system, a service locator, or a dependency-injection framework. Pass `context.Context` to I/O-bound use cases and port methods. Pure calculations do not need a context.
+
+### Adapters satisfy ports implicitly
+
+Add compile-time assertions next to concrete implementations:
+
+```go
+var _ document.PDFRenderer = (*Renderer)(nil)
+var _ expense.OCRExtractor = (*Extractor)(nil)
+```
+
+The compiler proves interface satisfaction; adapter tests prove behavior. Adapters should not import one another. `main` wires collaborations through core use cases.
+
+## 6. Transaction and consistency rules
+
+Each command defines its authorization, validation, transaction, idempotency, and audit behavior:
+
+1. Authenticate the user and resolve company membership at the inbound adapter.
+2. Authorize the exact action in the core use case. Agent identity adds context; it never grants permission.
+3. Load required records and check source revisions where concurrent edits are possible.
+4. Execute validation and state transitions in the owning domain package.
+5. Through one business-oriented store operation, atomically persist the source mutation, registry update, number/payment effects, and audit event.
+6. Run external PDF/OCR work outside the financial database transaction.
+
+Issue, payment, and conversion commands accept a company-scoped idempotency key. Repeating a key with the same payload returns the original result; reusing it with a different payload returns a conflict.
+
+Database constraints remain the final protection for unique document numbers, registry record identity, idempotency, relationships, and payment limits. A stale edit returns a conflict rather than overwriting another user's work.
+
+Avoid generic `Repository[T]`, CRUD interfaces for every entity, `UnitOfWork`, event buses, and separate DTO hierarchies unless a concrete requirement justifies one.
+
+## 7. Adapter responsibilities
 
 ### Persistence
 
-- Enforce company-scoped unique numbers, idempotency identities, foreign keys, and payment/line consistency constraints where practical.
-- Use migrations and repository contract tests. ORM entities remain inside the persistence adapter.
+Start with the simplest suitable SQL database and `database/sql` unless another choice is justified. Keep SQL, rows, migrations, and driver errors inside the persistence adapter. Use store contract tests against the real database for atomic registration, unique numbering, idempotent payment, company isolation, and concurrency.
 
-### PDF
+### HTTP and agent
 
-- Input is a frozen render model derived from an issued snapshot, plus language/original-copy options.
-- Embed Thai-capable fonts, paginate predictably, and mark drafts clearly.
-- Invoice, receipt, and PO output requirements follow [pdf-document-spec.md](../../pdf-document-spec.md).
+- Translate transport input into domain/use-case commands and return stable, typed errors.
+- Encode money as decimal strings and dates unambiguously.
+- Validate upload media types and request sizes at the edge.
+- Keep authorization and business rules in the core rather than duplicating them in handlers or agent tools.
+- HTTP and agent entry points call the same domain or `accounting` use cases.
+- Follow [usage.md](usage.md) for confirmations and agent behavior.
+
+Transport structs are allowed where JSON or tool schemas need a different representation. Do not create parallel DTOs solely to move data between domain packages.
+
+### PDF and CSV
+
+PDF rendering consumes an issued `document.Snapshot`; it never rereads mutable contacts or recomputes historical totals. Follow [pdf-document-spec.md](../../pdf-document-spec.md).
+
+CSV output uses Go's `encoding/csv` plus the required BOM, CRLF, deterministic ordering, stable schema, exact decimals, and spreadsheet-injection protection. Follow [accounting-export.md](../../accounting-export.md).
 
 ### OCR
 
-- OCR is optional and replaceable. Unsupported provider fields remain null.
-- Normalize provider output into suggestions; never return provider-specific payloads to the domain.
-- Enforce upload/privacy policy and retain provenance. Tests use recorded synthetic fixtures, not live AI output as an oracle.
+Keep OCR behind `expense.OCRExtractor`. Normalize provider responses into suggestions with provenance and optional confidence. Tests use synthetic recorded responses, not live AI output. Provider failure returns a typed unavailable/invalid-result error and leaves manual entry usable.
 
-### CSV
+## 8. Architecture integrity without a structural linter
 
-- Produce UTF-8 with BOM, RFC 4180 quoting, CRLF, ISO dates, exact decimal strings, stable headers, and deterministic rows.
-- Neutralize spreadsheet formula interpretation for untrusted text without altering valid numeric cells.
-- Follow [accounting-export.md](../../accounting-export.md) for granularity and reconciliation.
+Verify **Go package dependencies and behavior**, not folder names.
 
-## 7. Error and concurrency semantics
+### Ordinary Go architecture test
 
-Use a stable error taxonomy: validation failed, unauthenticated, forbidden, not found (without leaking cross-company existence), invalid transition, conflict/stale version, duplicate idempotency payload, provider unavailable, and internal error.
+Add `architecture_test.go` as a normal Go test. Use `go list -json ./...` to build the module's package-import graph and assert the rules in Section 2:
 
-Users and agents receive actionable field details where safe. Internal provider secrets, private paths, stack traces, and confidential attachment content never appear in errors.
+- `money` and `party` have no internal domain dependencies.
+- Domain packages import only their allowed business packages.
+- No domain package imports `accounting`, an adapter, `cmd`, or a provider SDK.
+- `sales`, `purchase`, `expense`, and `payment` do not import one another.
+- Non-standard-library external dependencies are explicitly allowlisted per package, such as an approved decimal package for `money`.
 
-A stale edit returns a conflict and a fresh version/diff opportunity; it MUST NOT silently overwrite another user's work. Concurrent numbering and payments require integration tests against the real database, not only an in-memory repository.
+Keep the allowed-import graph in the test next to a short explanation of each external exception. The test checks import paths and package behavior, not filenames or directory depth, and requires no third-party architecture linter.
 
-## 8. Automated architecture integrity check
+Compile-time port assertions and tests with handwritten in-memory fakes provide the other checks: adapters satisfy contracts, and business use cases run without concrete infrastructure.
 
-Architecture verification is a required project gate, not an optional lint suggestion.
+### Pre-commit hook
 
-### Versioned hook
-
-Once the application toolchain exists, add executable `.githooks/pre-commit` with this behavior:
+Add executable `.githooks/pre-commit`:
 
 ```sh
 #!/bin/sh
 set -eu
-scripts/check-architecture
+go test ./...
 ```
 
-Provide the repository's standard setup command to run:
+Configure the hook locally with:
 
 ```sh
 git config core.hooksPath .githooks
 ```
 
-`scripts/check-architecture` MUST invoke the stack's import-boundary/static architecture tests against the whole current source tree, not only staged files. It exits nonzero on any forbidden dependency or public-entry-point violation. Setup documentation MUST make hook installation a required onboarding step.
+The architecture test runs as part of the normal Go test command; there is no separate `scripts/check-architecture` tool. CI runs the same `go test ./...` command so an uninstalled or bypassed hook cannot skip the check.
 
-### CI and local parity
+## 9. Testing strategy
 
-CI MUST run the same `scripts/check-architecture` command on every pull request and main-branch build. This catches uninstalled hooks and bypassed local checks. The command should also run as part of the normal test task so contributors do not need to remember a separate invocation.
+- **Domain unit tests:** exact money/tax calculations, document totals, sales/expense/payment transitions, receiving quantities, and registry invariants. Use table-driven tests.
+- **Use-case tests:** authorization, idempotency, stale revisions, snapshots, relationships, and atomic port calls with small handwritten fakes.
+- **Registry tests:** unique record identity, source revision/status agreement, relationship queries, and no duplicate sale/expense recognition.
+- **Adapter tests:** real-database contracts, private file access, PDF text/layout, CSV parsing and spreadsheet safety, and deterministic OCR normalization.
+- **Integration tests:** concurrent numbering/payments, source-plus-registry atomicity, cross-company isolation, and export/report reconciliation across pagination.
+- **End-to-end tests:** the acceptance scenarios in `SPEC.md`, including representative HTTP and agent operations.
+- **Architecture test:** package imports, run automatically with `go test ./...` locally and in CI.
 
-Select the concrete import-graph tool after choosing the implementation stack. Configure explicit allowed/denied module paths from Section 3, fail on new unclassified source modules, and keep exclusions minimal and reviewed. A naming-convention check alone is insufficient.
-
-## 9. Verification strategy
-
-- **Domain unit tests:** decimal math, discounts, VAT/withholding, rounding, allocation balances, duplicate recognition, and every valid/invalid state transition.
-- **Application tests:** authorization, transactions, idempotency, optimistic conflicts, snapshot creation, and use-case behavior with fake ports.
-- **Adapter contract tests:** repositories against the real database; private storage authorization; OCR normalization; PDF text/layout fixtures; CSV standards-parser round trips and spreadsheet-injection cases.
-- **Integration tests:** concurrent unique numbering, payment retries, cross-company isolation, and export/report reconciliation across pagination.
-- **End-to-end tests:** the seven acceptance scenarios in `SPEC.md`, through both HTTP and agent entry points for representative operations.
-- **Architecture check:** local hook, normal test task, and CI as described above.
-
-Tests MUST use fictional Thai/English fixtures. Do not commit the confidential examples or depend on a live OCR service for deterministic builds.
+Tests MUST use fictional Thai/English fixtures. Do not commit confidential examples or require live OCR for deterministic builds.
 
 ## 10. Implementation order
 
-1. Select the stack and encode the architecture check before adding business modules.
-2. Build decimal values, document math, state machines, and in-memory application tests.
-3. Add persistence, company isolation, numbering, idempotency, and audit events.
-4. Deliver the sell/buy vertical slices with PDF and CSV through the same use cases.
-5. Add web and agent adapters, then receiving and adjustments required by the target flow.
-6. Add OCR behind its port only after manual entry and review work end to end.
+1. Initialize the Go module. Implement `money` and `tax` with table-driven arithmetic and rounding tests.
+2. Add `party` and `document` identities, lines, snapshots, totals, relationships, and issue validation.
+3. Implement the first domain behaviors in `sales`, `expense`, and `payment`, using handwritten in-memory port fakes.
+4. Define the `accounting` registry and cross-domain issue/payment workflows; test registry/source consistency before adding infrastructure.
+5. Add the package-import architecture test and pre-commit hook.
+6. Implement the SQL adapter and prove atomic registration, unique numbering, payment idempotency, and company isolation.
+7. Deliver invoice and expense vertical slices, followed by PDF and CSV adapters.
+8. Add HTTP and agent entry points over the same use cases, then complete purchasing, receiving, and adjustment workflows.
+9. Add OCR behind `expense.OCRExtractor` after manual entry and review work end to end.
+
+New behavior should first be placed in its owning business package. `accounting` should grow only where company-wide registration, coordination, or reporting genuinely crosses domain boundaries.
