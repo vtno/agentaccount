@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 )
 
@@ -123,21 +124,28 @@ func (c *CLI) list(ctx context.Context, args []string) int {
 	flags.SetOutput(c.Stderr)
 	status := flags.String("status", "", "status filter")
 	query := flags.String("query", "", "search text")
+	party := flags.String("party", "", "supplier ID or exact legal name")
+	project := flags.String("project", "", "project filter")
+	sortOption := flags.String("sort", "document_date_desc", "document_date_desc, document_date_asc, supplier_asc, gross_asc, or gross_desc")
+	page := flags.Int("page", 1, "one-based result page")
+	pageSize := flags.Int("page-size", 20, "results per page (1-100)")
 	from := flags.String("from", "", "first supplier document date (YYYY-MM-DD)")
 	to := flags.String("to", "", "last supplier document date (YYYY-MM-DD)")
 	output := flags.String("output", "json", "output format (json)")
 	if err := flags.Parse(args); err != nil {
 		return 2
 	}
-	if *output != "json" {
+	if *output != "json" || *page < 1 || *pageSize < 1 || *pageSize > 100 {
 		return c.usage()
 	}
 	values := url.Values{}
-	for name, value := range map[string]string{"status": *status, "q": *query, "from": *from, "to": *to} {
+	for name, value := range map[string]string{"status": *status, "q": *query, "party": *party, "project": *project, "sort": *sortOption, "from": *from, "to": *to} {
 		if value != "" {
 			values.Set(name, value)
 		}
 	}
+	values.Set("page", strconv.Itoa(*page))
+	values.Set("page_size", strconv.Itoa(*pageSize))
 	return c.request(ctx, http.MethodGet, "/api/v1/expenses?"+values.Encode(), nil, "")
 }
 

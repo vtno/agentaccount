@@ -60,6 +60,19 @@ func TestListFiltersSortingAndPagination(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertPageIDs(t, page, 1, 1, "exp-list-b")
+	report, err := store.ApprovedTotal(context.Background(), "company-a", accounting.ExpenseFilter{Party: "party-alpha", Project: "Project X"})
+	if err != nil || report.Count != 2 {
+		t.Fatalf("party/project approved total = %+v, %v", report, err)
+	}
+	report, err = store.ApprovedTotal(context.Background(), "company-a", accounting.ExpenseFilter{Query: "Project Y"})
+	if err != nil || report.Count != 1 {
+		t.Fatalf("query approved total = %+v, %v", report, err)
+	}
+	draft := expense.StatusDraft
+	report, err = store.ApprovedTotal(context.Background(), "company-a", accounting.ExpenseFilter{Status: &draft})
+	if err != nil || report.Count != 0 || report.Totals.Gross != 0 {
+		t.Fatalf("draft-filtered approved total = %+v, %v", report, err)
+	}
 }
 
 func assertPageIDs(t *testing.T, page accounting.ExpensePage, total, pages int, ids ...string) {

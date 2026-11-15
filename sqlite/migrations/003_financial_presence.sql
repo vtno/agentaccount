@@ -1,0 +1,2 @@
+ALTER TABLE expense_lines ADD COLUMN unit_price_set INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE expense_lines ADD COLUMN vat_rate_set INTEGER NOT NULL DEFAULT 1;

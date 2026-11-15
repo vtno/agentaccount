@@ -108,8 +108,7 @@ func (s *Server) webList(w http.ResponseWriter, r *http.Request, current session
 		s.webError(w, r, current, err)
 		return
 	}
-	from, to, _ := parseDates(r)
-	report, err := s.expenses.ApprovedTotal(r.Context(), current.actor, from, to)
+	report, err := s.expenses.ApprovedTotal(r.Context(), current.actor, filter)
 	if err != nil {
 		s.webError(w, r, current, err)
 		return
@@ -286,7 +285,7 @@ func (s *Server) renderEditor(w http.ResponseWriter, r *http.Request, status int
 		data.Totals = *totals
 	}
 	templateName := "editor"
-	if isHTMX(r) {
+	if isHTMX(r) && r.Method != http.MethodGet {
 		templateName = "editor-form"
 		status = http.StatusOK
 	}

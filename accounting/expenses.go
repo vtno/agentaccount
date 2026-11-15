@@ -141,11 +141,11 @@ func (s *Expenses) List(ctx context.Context, actor party.Actor, filter ExpenseFi
 	return s.store.ListExpenses(ctx, actor.CompanyID, filter)
 }
 
-func (s *Expenses) ApprovedTotal(ctx context.Context, actor party.Actor, from, to *time.Time) (ApprovedReport, error) {
+func (s *Expenses) ApprovedTotal(ctx context.Context, actor party.Actor, filter ExpenseFilter) (ApprovedReport, error) {
 	if !actor.Authenticated() {
 		return ApprovedReport{}, expense.ErrPermission
 	}
-	return s.store.ApprovedTotal(ctx, actor.CompanyID, from, to)
+	return s.store.ApprovedTotal(ctx, actor.CompanyID, filter)
 }
 
 func (s *Expenses) Audit(ctx context.Context, actor party.Actor, id string) ([]AuditEvent, error) {

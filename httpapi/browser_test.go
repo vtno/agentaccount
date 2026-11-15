@@ -63,10 +63,14 @@ func TestRealBrowserHTMXMultiLineWorkflowAndUIStandards(t *testing.T) {
 	}
 
 	for line := 1; line < 6; line++ {
-		run(chromedp.Click("#add-expense-line"), chromedp.WaitVisible(fmt.Sprintf("#line_%d_description", line)))
+		run(chromedp.Evaluate(`document.querySelector('#add-expense-line').click()`, nil), chromedp.WaitVisible(fmt.Sprintf("#line_%d_description", line)))
 	}
 	setValues(`document.querySelector('#line_0_quantity').value = '-1';`)
 	run(chromedp.Click("#save-expense"), chromedp.WaitVisible("#error-line_0_quantity"))
+	setValues(`document.querySelector('#line_0_vat_rate').value = 'bad';`)
+	run(chromedp.Click("#preview-totals"), chromedp.WaitVisible("#error-line_0_vat_rate"))
+	setValues(`document.querySelector('#line_0_vat_rate').value = '7'; document.querySelector('#withholding_rate').value = 'bad';`)
+	run(chromedp.Click("#preview-totals"), chromedp.WaitVisible("#error-withholding_rate"))
 	setValues(`
 		document.querySelector('#supplier_id').value = 'sup-browser';
 		document.querySelector('#supplier_name').value = 'Browser Supplier บริษัท สมมุติ';

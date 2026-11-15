@@ -40,9 +40,11 @@ type Line struct {
 	Quantity     money.Decimal
 	Unit         string
 	UnitPrice    money.Money
+	UnitPriceSet bool
 	Discount     money.Money
 	VATTreatment tax.VATTreatment
 	VATRate      tax.Rate
+	VATRateSet   bool
 }
 
 type LineTotals struct {
@@ -55,7 +57,8 @@ type LineTotals struct {
 
 func (l Line) Complete() bool {
 	return l.Number > 0 && strings.TrimSpace(l.Description) != "" && strings.TrimSpace(l.CategoryCode) != "" &&
-		strings.TrimSpace(l.CategoryName) != "" && l.Quantity.Sign() > 0 && strings.TrimSpace(l.Unit) != "" && l.VATTreatment.Valid()
+		strings.TrimSpace(l.CategoryName) != "" && l.Quantity.Sign() > 0 && strings.TrimSpace(l.Unit) != "" && l.VATTreatment.Valid() &&
+		(l.UnitPriceSet || l.UnitPrice != 0) && (l.VATRateSet || l.VATRate != 0)
 }
 
 func (l Line) Calculate() (LineTotals, error) {

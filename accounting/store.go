@@ -62,9 +62,11 @@ type MaterialLine struct {
 	Quantity     string `json:"quantity"`
 	Unit         string `json:"unit"`
 	UnitPrice    string `json:"unit_price"`
+	UnitPriceSet bool   `json:"unit_price_set"`
 	Discount     string `json:"discount"`
 	VATTreatment string `json:"vat_treatment"`
 	VATRate      string `json:"vat_rate"`
+	VATRateSet   bool   `json:"vat_rate_set"`
 	Subtotal     string `json:"subtotal"`
 	TaxableBase  string `json:"taxable_base"`
 	VAT          string `json:"vat"`
@@ -131,7 +133,7 @@ type ApprovedReport struct {
 type ExpenseStore interface {
 	Expense(ctx context.Context, companyID, id string) (expense.Expense, error)
 	ListExpenses(ctx context.Context, companyID string, filter ExpenseFilter) (ExpensePage, error)
-	ApprovedTotal(ctx context.Context, companyID string, from, to *time.Time) (ApprovedReport, error)
+	ApprovedTotal(ctx context.Context, companyID string, filter ExpenseFilter) (ApprovedReport, error)
 	AuditEvents(ctx context.Context, companyID, expenseID string) ([]AuditEvent, error)
 	FindIdempotent(ctx context.Context, companyID string, idempotency Idempotency) (expense.Expense, bool, error)
 	CreateExpense(ctx context.Context, record expense.Expense, entry RegistryEntry, event AuditEvent, idempotency Idempotency) (expense.Expense, error)
@@ -158,8 +160,8 @@ func Material(record expense.Expense) MaterialState {
 	for i, line := range record.Lines {
 		lines[i] = MaterialLine{
 			Number: line.Number, Description: line.Description, CategoryCode: line.CategoryCode, CategoryName: line.CategoryName,
-			Quantity: line.Quantity.String(), Unit: line.Unit, UnitPrice: line.UnitPrice.String(), Discount: line.Discount.String(),
-			VATTreatment: string(line.VATTreatment), VATRate: line.VATRate.String(), Subtotal: lineTotals[i].Subtotal.String(),
+			Quantity: line.Quantity.String(), Unit: line.Unit, UnitPrice: line.UnitPrice.String(), UnitPriceSet: line.UnitPriceSet || line.UnitPrice != 0, Discount: line.Discount.String(),
+			VATTreatment: string(line.VATTreatment), VATRate: line.VATRate.String(), VATRateSet: line.VATRateSet || line.VATRate != 0, Subtotal: lineTotals[i].Subtotal.String(),
 			TaxableBase: lineTotals[i].Base.String(), VAT: lineTotals[i].VAT.String(), Gross: lineTotals[i].Gross.String(),
 		}
 	}

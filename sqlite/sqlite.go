@@ -145,7 +145,7 @@ func readExpense(ctx context.Context, q querier, companyID, id string) (expense.
 		return expense.Expense{}, err
 	}
 	rows, err := q.QueryContext(ctx, `SELECT line_number, description, category_code, category_name, quantity, unit,
-		unit_price_satang, discount_satang, vat_treatment, vat_rate_bp FROM expense_lines
+		unit_price_satang, unit_price_set, discount_satang, vat_treatment, vat_rate_bp, vat_rate_set FROM expense_lines
 		WHERE company_id = ? AND expense_id = ? ORDER BY line_number`, companyID, id)
 	if err != nil {
 		return expense.Expense{}, err
@@ -155,7 +155,7 @@ func readExpense(ctx context.Context, q querier, companyID, id string) (expense.
 		var line expense.Line
 		var quantity, treatment string
 		var unitPrice, discount, vatRate int64
-		if err := rows.Scan(&line.Number, &line.Description, &line.CategoryCode, &line.CategoryName, &quantity, &line.Unit, &unitPrice, &discount, &treatment, &vatRate); err != nil {
+		if err := rows.Scan(&line.Number, &line.Description, &line.CategoryCode, &line.CategoryName, &quantity, &line.Unit, &unitPrice, &line.UnitPriceSet, &discount, &treatment, &vatRate, &line.VATRateSet); err != nil {
 			return expense.Expense{}, err
 		}
 		if line.Quantity, err = money.ParseDecimal(quantity); err != nil {
@@ -176,35 +176,7 @@ func nullableTime(value sql.NullString) (time.Time, error) {
 }
 
 func (s *Store) ListExpenses(ctx context.Context, companyID string, filter accounting.ExpenseFilter) (accounting.ExpensePage, error) {
-	where := ` FROM expenses WHERE company_id = ?`
-	args := []any{companyID}
-	if filter.Status != nil {
-		where += ` AND status = ?`
-		args = append(args, string(*filter.Status))
-	}
-	if filter.From != nil {
-		where += ` AND document_date >= ?`
-		args = append(args, filter.From.Format("2006-01-02"))
-	}
-	if filter.To != nil {
-		where += ` AND document_date <= ?`
-		args = append(args, filter.To.Format("2006-01-02"))
-	}
-	if party := strings.TrimSpace(filter.Party); party != "" {
-		where += ` AND (supplier_id = ? OR supplier_legal_name = ?)`
-		args = append(args, party, party)
-	}
-	if project := strings.TrimSpace(filter.Project); project != "" {
-		where += ` AND project = ?`
-		args = append(args, project)
-	}
-	if search := strings.TrimSpace(filter.Query); search != "" {
-		where += ` AND (supplier_legal_name LIKE ? OR supplier_document_number LIKE ? OR id LIKE ? OR project LIKE ? OR reference LIKE ?)`
-		value := "%" + search + "%"
-		for range 5 {
-			args = append(args, value)
-		}
-	}
+	where, args := expenseFilterWhere(companyID, filter, false)
 	page := accounting.ExpensePage{Page: filter.Page, PageSize: filter.PageSize}
 	if page.Page < 1 {
 		page.Page = 1
@@ -258,26 +230,57 @@ func (s *Store) ListExpenses(ctx context.Context, companyID string, filter accou
 	return page, nil
 }
 
-func (s *Store) ApprovedTotal(ctx context.Context, companyID string, from, to *time.Time) (accounting.ApprovedReport, error) {
+func (s *Store) ApprovedTotal(ctx context.Context, companyID string, filter accounting.ExpenseFilter) (accounting.ApprovedReport, error) {
+	where, args := expenseFilterWhere(companyID, filter, true)
 	query := `SELECT COUNT(*), COALESCE(SUM(subtotal_satang), 0), COALESCE(SUM(discount_satang), 0),
 		COALESCE(SUM(taxable_base_satang), 0), COALESCE(SUM(vat_satang), 0), COALESCE(SUM(gross_satang), 0),
-		COALESCE(SUM(withholding_satang), 0), COALESCE(SUM(net_satang), 0) FROM expenses WHERE company_id = ? AND status = 'approved'`
-	args := []any{companyID}
-	if from != nil {
-		query += ` AND document_date >= ?`
-		args = append(args, from.Format("2006-01-02"))
-	}
-	if to != nil {
-		query += ` AND document_date <= ?`
-		args = append(args, to.Format("2006-01-02"))
-	}
-	report := accounting.ApprovedReport{From: from, To: to}
+		COALESCE(SUM(withholding_satang), 0), COALESCE(SUM(net_satang), 0)` + where
+	report := accounting.ApprovedReport{From: filter.From, To: filter.To}
 	var subtotal, discount, base, vat, gross, withholding, net int64
 	if err := s.db.QueryRowContext(ctx, query, args...).Scan(&report.Count, &subtotal, &discount, &base, &vat, &gross, &withholding, &net); err != nil {
 		return accounting.ApprovedReport{}, err
 	}
 	report.Totals = expense.Totals{Subtotal: money.THB(subtotal), Discount: money.THB(discount), TaxableBase: money.THB(base), VAT: money.THB(vat), Gross: money.THB(gross), Withholding: money.THB(withholding), Net: money.THB(net)}
 	return report, nil
+}
+
+func expenseFilterWhere(companyID string, filter accounting.ExpenseFilter, approvedOnly bool) (string, []any) {
+	where := ` FROM expenses WHERE company_id = ?`
+	args := []any{companyID}
+	if approvedOnly {
+		if filter.Status != nil && *filter.Status != expense.StatusApproved {
+			where += ` AND 1 = 0`
+		} else {
+			where += ` AND status = 'approved'`
+		}
+	} else if filter.Status != nil {
+		where += ` AND status = ?`
+		args = append(args, string(*filter.Status))
+	}
+	if filter.From != nil {
+		where += ` AND document_date >= ?`
+		args = append(args, filter.From.Format("2006-01-02"))
+	}
+	if filter.To != nil {
+		where += ` AND document_date <= ?`
+		args = append(args, filter.To.Format("2006-01-02"))
+	}
+	if party := strings.TrimSpace(filter.Party); party != "" {
+		where += ` AND (supplier_id = ? OR supplier_legal_name = ?)`
+		args = append(args, party, party)
+	}
+	if project := strings.TrimSpace(filter.Project); project != "" {
+		where += ` AND project = ?`
+		args = append(args, project)
+	}
+	if search := strings.TrimSpace(filter.Query); search != "" {
+		where += ` AND (supplier_legal_name LIKE ? OR supplier_document_number LIKE ? OR id LIKE ? OR project LIKE ? OR reference LIKE ?)`
+		value := "%" + search + "%"
+		for range 5 {
+			args = append(args, value)
+		}
+	}
+	return where, args
 }
 
 func (s *Store) AuditEvents(ctx context.Context, companyID, expenseID string) ([]accounting.AuditEvent, error) {
@@ -445,10 +448,10 @@ func insertLines(ctx context.Context, tx *sql.Tx, record expense.Expense) error 
 	for i, line := range record.Lines {
 		totals := lineTotals[i]
 		if _, err := tx.ExecContext(ctx, `INSERT INTO expense_lines (company_id, expense_id, line_number, description, category_code,
-			category_name, quantity, unit, unit_price_satang, discount_satang, vat_treatment, vat_rate_bp, subtotal_satang,
-			base_satang, vat_satang, gross_satang) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			category_name, quantity, unit, unit_price_satang, unit_price_set, discount_satang, vat_treatment, vat_rate_bp, vat_rate_set, subtotal_satang,
+			base_satang, vat_satang, gross_satang) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			record.CompanyID, record.ID, line.Number, line.Description, line.CategoryCode, line.CategoryName, line.Quantity.String(),
-			line.Unit, line.UnitPrice.Satang(), line.Discount.Satang(), line.VATTreatment, line.VATRate.BasisPoints(),
+			line.Unit, line.UnitPrice.Satang(), line.UnitPriceSet || line.UnitPrice != 0, line.Discount.Satang(), line.VATTreatment, line.VATRate.BasisPoints(), line.VATRateSet || line.VATRate != 0,
 			totals.Subtotal.Satang(), totals.Base.Satang(), totals.VAT.Satang(), totals.Gross.Satang()); err != nil {
 			return err
 		}

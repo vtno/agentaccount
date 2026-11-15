@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"agentaccount/accounting"
@@ -27,9 +28,11 @@ type lineJSON struct {
 	Quantity     string `json:"quantity"`
 	Unit         string `json:"unit"`
 	UnitPrice    string `json:"unit_price"`
+	UnitPriceSet bool   `json:"unit_price_set"`
 	Discount     string `json:"discount"`
 	VATTreatment string `json:"vat_treatment"`
 	VATRate      string `json:"vat_rate"`
+	VATRateSet   bool   `json:"vat_rate_set"`
 	Subtotal     string `json:"subtotal,omitempty"`
 	TaxableBase  string `json:"taxable_base,omitempty"`
 	VAT          string `json:"vat,omitempty"`
@@ -116,7 +119,7 @@ func toDraft(input draftJSON) (expense.Draft, error) {
 	if input.WithholdingRate != "" {
 		withholdingRate, err = tax.ParseRate(input.WithholdingRate)
 		if err != nil {
-			return expense.Draft{}, err
+			return expense.Draft{}, fmt.Errorf("withholding_rate: %w", err)
 		}
 	}
 	result := expense.Draft{
@@ -134,7 +137,8 @@ func toDraft(input draftJSON) (expense.Draft, error) {
 			}
 		}
 		unitPrice := money.THB(0)
-		if inputLine.UnitPrice != "" {
+		unitPriceSet := strings.TrimSpace(inputLine.UnitPrice) != ""
+		if unitPriceSet {
 			unitPrice, err = money.Parse(inputLine.UnitPrice)
 			if err != nil {
 				return expense.Draft{}, fmt.Errorf("lines[%d].unit_price: %w", i, err)
@@ -148,15 +152,16 @@ func toDraft(input draftJSON) (expense.Draft, error) {
 			}
 		}
 		vatRate := tax.Rate(0)
-		if inputLine.VATRate != "" {
+		vatRateSet := strings.TrimSpace(inputLine.VATRate) != ""
+		if vatRateSet {
 			vatRate, err = tax.ParseRate(inputLine.VATRate)
 			if err != nil {
 				return expense.Draft{}, fmt.Errorf("lines[%d].vat_rate: %w", i, err)
 			}
 		}
 		result.Lines = append(result.Lines, expense.Line{Number: inputLine.Number, Description: inputLine.Description, CategoryCode: inputLine.CategoryCode,
-			CategoryName: inputLine.CategoryName, Quantity: quantity, Unit: inputLine.Unit, UnitPrice: unitPrice, Discount: discount,
-			VATTreatment: tax.VATTreatment(inputLine.VATTreatment), VATRate: vatRate})
+			CategoryName: inputLine.CategoryName, Quantity: quantity, Unit: inputLine.Unit, UnitPrice: unitPrice, UnitPriceSet: unitPriceSet, Discount: discount,
+			VATTreatment: tax.VATTreatment(inputLine.VATTreatment), VATRate: vatRate, VATRateSet: vatRateSet})
 	}
 	return result, nil
 }
@@ -166,9 +171,16 @@ func fromExpense(record expense.Expense, actor party.Actor) expenseJSON {
 	totals, _ := record.Totals()
 	lines := make([]lineJSON, len(record.Lines))
 	for i, line := range record.Lines {
+		unitPrice, vatRate := "", ""
+		if line.UnitPriceSet || line.UnitPrice != 0 {
+			unitPrice = line.UnitPrice.String()
+		}
+		if line.VATRateSet || line.VATRate != 0 {
+			vatRate = line.VATRate.String()
+		}
 		lines[i] = lineJSON{Number: line.Number, Description: line.Description, CategoryCode: line.CategoryCode, CategoryName: line.CategoryName,
-			Quantity: line.Quantity.String(), Unit: line.Unit, UnitPrice: line.UnitPrice.String(), Discount: line.Discount.String(),
-			VATTreatment: string(line.VATTreatment), VATRate: line.VATRate.String(), Subtotal: lineTotals[i].Subtotal.String(),
+			Quantity: line.Quantity.String(), Unit: line.Unit, UnitPrice: unitPrice, UnitPriceSet: unitPrice != "", Discount: line.Discount.String(),
+			VATTreatment: string(line.VATTreatment), VATRate: vatRate, VATRateSet: vatRate != "", Subtotal: lineTotals[i].Subtotal.String(),
 			TaxableBase: lineTotals[i].Base.String(), VAT: lineTotals[i].VAT.String(), Gross: lineTotals[i].Gross.String()}
 	}
 	return expenseJSON{

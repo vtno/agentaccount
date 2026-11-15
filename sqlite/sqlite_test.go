@@ -45,7 +45,7 @@ func sqliteDraft() expense.Draft {
 		Project: "Project Lime", Reference: "REF-001", Remarks: "Fictional fixture", InternalNotes: "Internal only", WithholdingRate: tax.MustRate("3"),
 		Lines: []expense.Line{
 			{Number: 1, Description: "Cloud service", CategoryCode: "SOFTWARE", CategoryName: "Software", Quantity: quantity, Unit: "month", UnitPrice: money.THB(20000), VATTreatment: tax.VATExcluded, VATRate: tax.MustRate("7")},
-			{Number: 2, Description: "Office supplies", CategoryCode: "OFFICE", CategoryName: "Office", Quantity: one, Unit: "box", UnitPrice: money.THB(5000), VATTreatment: tax.VATNone, VATRate: tax.MustRate("0")},
+			{Number: 2, Description: "Office supplies", CategoryCode: "OFFICE", CategoryName: "Office", Quantity: one, Unit: "box", UnitPrice: money.THB(5000), VATTreatment: tax.VATNone, VATRate: tax.MustRate("0"), VATRateSet: true},
 		},
 	}
 }
@@ -173,12 +173,12 @@ func TestIdempotencyAndApprovedTotals(t *testing.T) {
 	}
 	from := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
 	to := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
-	report, err := store.ApprovedTotal(context.Background(), record.CompanyID, &from, &to)
+	report, err := store.ApprovedTotal(context.Background(), record.CompanyID, accounting.ExpenseFilter{From: &from, To: &to})
 	if err != nil || report.Count != 1 || report.Totals.Gross != money.THB(37100) {
 		t.Fatalf("approved report = %+v, %v", report, err)
 	}
 	outside := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
-	report, err = store.ApprovedTotal(context.Background(), record.CompanyID, &outside, &outside)
+	report, err = store.ApprovedTotal(context.Background(), record.CompanyID, accounting.ExpenseFilter{From: &outside, To: &outside})
 	if err != nil || report.Count != 0 || report.Totals.Gross != 0 {
 		t.Fatalf("filtered report = %+v, %v", report, err)
 	}

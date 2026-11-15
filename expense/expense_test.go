@@ -35,7 +35,7 @@ func draft(t *testing.T) expense.Draft {
 		WithholdingRate:        tax.MustRate("3"),
 		Lines: []expense.Line{
 			{Number: 1, Description: "Software subscription", CategoryCode: "SOFTWARE", CategoryName: "Software", Quantity: quantity, Unit: "month", UnitPrice: money.THB(50000), VATTreatment: tax.VATExcluded, VATRate: tax.MustRate("7")},
-			{Number: 2, Description: "ค่าจัดส่ง", CategoryCode: "DELIVERY", CategoryName: "Delivery", Quantity: unitQuantity, Unit: "trip", UnitPrice: money.THB(10000), Discount: money.THB(1000), VATTreatment: tax.VATNone, VATRate: tax.MustRate("0")},
+			{Number: 2, Description: "ค่าจัดส่ง", CategoryCode: "DELIVERY", CategoryName: "Delivery", Quantity: unitQuantity, Unit: "trip", UnitPrice: money.THB(10000), Discount: money.THB(1000), VATTreatment: tax.VATNone, VATRate: tax.MustRate("0"), VATRateSet: true},
 		},
 	}
 }

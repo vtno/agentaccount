@@ -49,7 +49,7 @@ func TestRealCLIThroughHTTP(t *testing.T) {
 	server := httptest.NewServer(handler.Handler())
 	defer server.Close()
 	input := filepath.Join(t.TempDir(), "expense.json")
-	content := `{"supplier":{"supplier_id":"sup-cli","legal_name":"CLI Fictional Supplier บริษัท ตัวอย่าง","tax_id":"0105553333333","branch":"00000","address":""},"document_date":"2026-11-14","supplier_document_number":"CLI-001","project":"","reference":"","remarks":"","internal_notes":"","withholding_rate":"3","lines":[{"number":1,"description":"Consulting","category_code":"PROFESSIONAL","category_name":"Professional services","quantity":"1","unit":"job","unit_price":"1000.00","discount":"0.00","vat_treatment":"excluded","vat_rate":"7"},{"number":2,"description":"Delivery","category_code":"DELIVERY","category_name":"Delivery","quantity":"1","unit":"trip","unit_price":"100.00","discount":"0.00","vat_treatment":"none","vat_rate":"0"}]}`
+	content := `{"supplier":{"supplier_id":"sup-cli","legal_name":"CLI Fictional Supplier บริษัท ตัวอย่าง","tax_id":"0105553333333","branch":"00000","address":""},"document_date":"2026-11-14","supplier_document_number":"CLI-001","project":"CLI Project","reference":"","remarks":"","internal_notes":"","withholding_rate":"3","lines":[{"number":1,"description":"Consulting","category_code":"PROFESSIONAL","category_name":"Professional services","quantity":"1","unit":"job","unit_price":"1000.00","discount":"0.00","vat_treatment":"excluded","vat_rate":"7"},{"number":2,"description":"Delivery","category_code":"DELIVERY","category_name":"Delivery","quantity":"1","unit":"trip","unit_price":"100.00","discount":"0.00","vat_treatment":"none","vat_rate":"0"}]}`
 	if err := os.WriteFile(input, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -102,8 +102,8 @@ func TestRealCLIThroughHTTP(t *testing.T) {
 	if code != 0 || report["report"].(map[string]any)["count"] != float64(1) || report["report"].(map[string]any)["totals"].(map[string]any)["gross"] != "1170.00" {
 		t.Fatalf("report = %d %+v", code, report)
 	}
-	code, listed, _, _ := run("prep", "expense", "list", "--status", "approved")
-	if code != 0 || listed["count"] != float64(1) {
+	code, listed, _, _ := run("prep", "expense", "list", "--status", "approved", "--party", "sup-cli", "--project", "CLI Project", "--sort", "document_date_asc", "--page", "1", "--page-size", "1")
+	if code != 0 || listed["count"] != float64(1) || listed["total"] != float64(1) || listed["page"] != float64(1) || listed["page_size"] != float64(1) || listed["sort"] != "document_date_asc" {
 		t.Fatalf("list = %d %+v", code, listed)
 	}
 	code, fetched, _, _ := run("appr", "expense", "get", "exp-cli-001")

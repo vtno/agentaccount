@@ -55,8 +55,11 @@ func (s *fakeStore) ListExpenses(_ context.Context, companyID string, filter acc
 	}
 	return accounting.ExpensePage{Expenses: result, Total: len(result), Page: filter.Page, PageSize: filter.PageSize}, nil
 }
-func (s *fakeStore) ApprovedTotal(_ context.Context, companyID string, _, _ *time.Time) (accounting.ApprovedReport, error) {
+func (s *fakeStore) ApprovedTotal(_ context.Context, companyID string, filter accounting.ExpenseFilter) (accounting.ApprovedReport, error) {
 	var report accounting.ApprovedReport
+	if filter.Status != nil && *filter.Status != expense.StatusApproved {
+		return report, nil
+	}
 	for _, record := range s.records {
 		if record.CompanyID != companyID || record.Status != expense.StatusApproved {
 			continue

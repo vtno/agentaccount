@@ -177,12 +177,12 @@ func (s *Server) apiAudit(w http.ResponseWriter, r *http.Request, actor party.Ac
 }
 
 func (s *Server) apiApprovedTotal(w http.ResponseWriter, r *http.Request, actor party.Actor) {
-	from, to, err := parseDates(r)
+	filter, err := parseFilter(r)
 	if err != nil {
 		writeError(w, r, http.StatusBadRequest, "validation_failed", err.Error(), nil)
 		return
 	}
-	report, err := s.expenses.ApprovedTotal(r.Context(), actor, from, to)
+	report, err := s.expenses.ApprovedTotal(r.Context(), actor, filter)
 	if err != nil {
 		s.writeServiceError(w, r, actor, "", err)
 		return
