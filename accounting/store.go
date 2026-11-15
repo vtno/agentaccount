@@ -1,0 +1,191 @@
+package accounting
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"agentaccount/expense"
+	"agentaccount/party"
+)
+
+var (
+	ErrNotFound            = errors.New("record not found")
+	ErrConflict            = errors.New("concurrent modification conflict")
+	ErrIdempotencyConflict = errors.New("idempotency key was used for a different request")
+)
+
+type RegistryEntry struct {
+	ID             string
+	CompanyID      string
+	RecordType     string
+	RecordID       string
+	DocumentNumber string
+	Status         string
+	OccurredOn     time.Time
+	SourceRevision uint64
+}
+
+type MaterialState struct {
+	Status          expense.Status   `json:"status"`
+	Version         uint64           `json:"version"`
+	DocumentNumber  string           `json:"document_number"`
+	DocumentDate    string           `json:"document_date"`
+	Supplier        MaterialSupplier `json:"supplier"`
+	Project         string           `json:"project"`
+	Reference       string           `json:"reference"`
+	Remarks         string           `json:"remarks"`
+	InternalNotes   string           `json:"internal_notes"`
+	WithholdingRate string           `json:"withholding_rate"`
+	RoundingPolicy  string           `json:"rounding_policy"`
+	Lines           []MaterialLine   `json:"lines"`
+	Totals          MaterialTotals   `json:"totals"`
+	CreatedBy       string           `json:"created_by"`
+	SubmittedBy     string           `json:"submitted_by"`
+	ApprovedBy      string           `json:"approved_by"`
+	RejectedBy      string           `json:"rejected_by"`
+	RejectionReason string           `json:"rejection_reason"`
+}
+
+type MaterialSupplier struct {
+	SupplierID string `json:"supplier_id"`
+	LegalName  string `json:"legal_name"`
+	TaxID      string `json:"tax_id"`
+	Branch     string `json:"branch"`
+}
+
+type MaterialLine struct {
+	Number       int    `json:"number"`
+	Description  string `json:"description"`
+	CategoryCode string `json:"category_code"`
+	CategoryName string `json:"category_name"`
+	Quantity     string `json:"quantity"`
+	Unit         string `json:"unit"`
+	UnitPrice    string `json:"unit_price"`
+	UnitPriceSet bool   `json:"unit_price_set"`
+	Discount     string `json:"discount"`
+	VATTreatment string `json:"vat_treatment"`
+	VATRate      string `json:"vat_rate"`
+	VATRateSet   bool   `json:"vat_rate_set"`
+	Subtotal     string `json:"subtotal"`
+	TaxableBase  string `json:"taxable_base"`
+	VAT          string `json:"vat"`
+	Gross        string `json:"gross"`
+}
+
+type MaterialTotals struct {
+	Subtotal    string `json:"subtotal"`
+	Discount    string `json:"discount"`
+	TaxableBase string `json:"taxable_base"`
+	VAT         string `json:"vat"`
+	Gross       string `json:"gross"`
+	Withholding string `json:"withholding"`
+	Net         string `json:"net"`
+}
+
+type AuditEvent struct {
+	ID            string
+	CompanyID     string
+	AggregateType string
+	AggregateID   string
+	Action        string
+	ActorUserID   string
+	AgentID       string
+	RequestID     string
+	Reason        string
+	Before        MaterialState
+	After         MaterialState
+	OccurredAt    time.Time
+}
+
+type Idempotency struct {
+	Key         string
+	Fingerprint string
+}
+
+type ExpenseFilter struct {
+	Status   *expense.Status
+	Query    string
+	Party    string
+	Project  string
+	From     *time.Time
+	To       *time.Time
+	Sort     string
+	Page     int
+	PageSize int
+}
+
+type ExpensePage struct {
+	Expenses   []expense.Expense
+	Total      int
+	Page       int
+	PageSize   int
+	TotalPages int
+}
+
+type ApprovedReport struct {
+	Count  int
+	Totals expense.Totals
+	From   *time.Time
+	To     *time.Time
+}
+
+type ExpenseStore interface {
+	Expense(ctx context.Context, companyID, id string) (expense.Expense, error)
+	ListExpenses(ctx context.Context, companyID string, filter ExpenseFilter) (ExpensePage, error)
+	ApprovedTotal(ctx context.Context, companyID string, filter ExpenseFilter) (ApprovedReport, error)
+	AuditEvents(ctx context.Context, companyID, expenseID string) ([]AuditEvent, error)
+	FindIdempotent(ctx context.Context, companyID string, idempotency Idempotency) (expense.Expense, bool, error)
+	CreateExpense(ctx context.Context, record expense.Expense, entry RegistryEntry, event AuditEvent, idempotency Idempotency) (expense.Expense, error)
+	UpdateExpense(ctx context.Context, record expense.Expense, expectedVersion uint64, entry RegistryEntry, event AuditEvent, idempotency Idempotency) (expense.Expense, error)
+}
+
+func RegistryFor(record expense.Expense) RegistryEntry {
+	return RegistryEntry{
+		ID:             "registry-" + record.ID,
+		CompanyID:      record.CompanyID,
+		RecordType:     "expense",
+		RecordID:       record.ID,
+		DocumentNumber: record.ID,
+		Status:         string(record.Status),
+		OccurredOn:     record.DocumentDate,
+		SourceRevision: record.Version,
+	}
+}
+
+func Material(record expense.Expense) MaterialState {
+	totals, _ := record.Totals()
+	lineTotals, _ := record.LineTotals()
+	if len(lineTotals) != len(record.Lines) {
+		lineTotals = make([]expense.LineTotals, len(record.Lines))
+	}
+	lines := make([]MaterialLine, len(record.Lines))
+	for i, line := range record.Lines {
+		lines[i] = MaterialLine{
+			Number: line.Number, Description: line.Description, CategoryCode: line.CategoryCode, CategoryName: line.CategoryName,
+			Quantity: line.Quantity.String(), Unit: line.Unit, UnitPrice: line.UnitPrice.String(), UnitPriceSet: line.UnitPriceSet || line.UnitPrice != 0, Discount: line.Discount.String(),
+			VATTreatment: string(line.VATTreatment), VATRate: line.VATRate.String(), VATRateSet: line.VATRateSet || line.VATRate != 0, Subtotal: lineTotals[i].Subtotal.String(),
+			TaxableBase: lineTotals[i].Base.String(), VAT: lineTotals[i].VAT.String(), Gross: lineTotals[i].Gross.String(),
+		}
+	}
+	internalNotes := ""
+	if record.InternalNotes != "" {
+		internalNotes = "[redacted]"
+	}
+	documentDate := ""
+	if !record.DocumentDate.IsZero() {
+		documentDate = record.DocumentDate.Format("2006-01-02")
+	}
+	return MaterialState{
+		Status: record.Status, Version: record.Version, DocumentNumber: record.SupplierDocumentNumber, DocumentDate: documentDate,
+		Supplier: MaterialSupplier{SupplierID: record.Supplier.SupplierID, LegalName: record.Supplier.LegalName, TaxID: record.Supplier.TaxID, Branch: record.Supplier.Branch},
+		Project:  record.Project, Reference: record.Reference, Remarks: record.Remarks, InternalNotes: internalNotes,
+		WithholdingRate: record.WithholdingRate.String(), RoundingPolicy: record.RoundingPolicy, Lines: lines,
+		Totals:    MaterialTotals{Subtotal: totals.Subtotal.String(), Discount: totals.Discount.String(), TaxableBase: totals.TaxableBase.String(), VAT: totals.VAT.String(), Gross: totals.Gross.String(), Withholding: totals.Withholding.String(), Net: totals.Net.String()},
+		CreatedBy: record.CreatedBy, SubmittedBy: record.SubmittedBy, ApprovedBy: record.ApprovedBy, RejectedBy: record.RejectedBy, RejectionReason: record.RejectionReason,
+	}
+}
+
+func ActorContext(actor party.Actor) (string, string) {
+	return actor.UserID, actor.AgentID
+}
