@@ -3,6 +3,7 @@ package payment_test
 import (
 	"errors"
 	"math"
+	"strconv"
 	"testing"
 	"time"
 
@@ -24,9 +25,13 @@ func expenseTarget(gross, withholding int64) payment.Target {
 }
 
 func paymentInput(cash int64, allocations ...payment.AllocationInput) payment.Input {
+	for i := range allocations {
+		allocations[i].ID = "allocation-" + strconv.Itoa(i+1)
+		allocations[i].AllocatedAt = fixedNow.Add(time.Duration(i) * time.Minute)
+	}
 	return payment.Input{
 		CompanyID: "company-demo", PaymentDate: paymentDay, Method: "bank_transfer",
-		Reference: "PAY-202611-001", Cash: money.THB(cash), Allocations: allocations,
+		Reference: "PAY-202611-001", Cash: money.THB(cash), IdempotencyKey: "idempotency-pay-001", Allocations: allocations,
 	}
 }
 

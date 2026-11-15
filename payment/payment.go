@@ -19,6 +19,13 @@ type Direction string
 
 const DirectionOutgoing Direction = "outgoing"
 
+type Kind string
+
+const (
+	KindCashPayment           Kind = "cash_payment"
+	KindWithholdingSettlement Kind = "withholding_settlement"
+)
+
 type SettlementStatus string
 
 const (
@@ -37,6 +44,8 @@ type Target struct {
 }
 
 type AllocationInput struct {
+	ID                   string
+	AllocatedAt          time.Time
 	Target               Target
 	Cash                 money.Money
 	ConfirmedWithholding money.Money
@@ -44,15 +53,18 @@ type AllocationInput struct {
 }
 
 type Input struct {
-	CompanyID   string
-	PaymentDate time.Time
-	Method      string
-	Reference   string
-	Cash        money.Money
-	Allocations []AllocationInput
+	CompanyID      string
+	PaymentDate    time.Time
+	Method         string
+	Reference      string
+	Cash           money.Money
+	IdempotencyKey string
+	Allocations    []AllocationInput
 }
 
 type Allocation struct {
+	ID                   string
+	AllocatedAt          time.Time
 	Document             document.Ref
 	Cash                 money.Money
 	ConfirmedWithholding money.Money
@@ -60,17 +72,19 @@ type Allocation struct {
 }
 
 type Payment struct {
-	ID          string
-	CompanyID   string
-	Direction   Direction
-	PaymentDate time.Time
-	Method      string
-	Reference   string
-	Cash        money.Money
-	Allocations []Allocation
-	CreatedBy   string
-	CreatedAt   time.Time
-	Reversal    *Reversal
+	ID             string
+	CompanyID      string
+	Kind           Kind
+	Direction      Direction
+	PaymentDate    time.Time
+	Method         string
+	Reference      string
+	Cash           money.Money
+	IdempotencyKey string
+	Allocations    []Allocation
+	CreatedBy      string
+	CreatedAt      time.Time
+	Reversal       *Reversal
 }
 
 type Reversal struct {
@@ -92,6 +106,14 @@ type Balance struct {
 }
 
 func New(id string, input Input, actorID string, now time.Time) (Payment, error) {
+	return newRecord(id, input, actorID, now, KindCashPayment)
+}
+
+func NewWithholdingSettlement(id string, input Input, actorID string, now time.Time) (Payment, error) {
+	return newRecord(id, input, actorID, now, KindWithholdingSettlement)
+}
+
+func newRecord(id string, input Input, actorID string, now time.Time, kind Kind) (Payment, error) {
 	switch {
 	case strings.TrimSpace(id) == "":
 		return Payment{}, validationError(-1, "id", "payment ID is required")
@@ -99,12 +121,18 @@ func New(id string, input Input, actorID string, now time.Time) (Payment, error)
 		return Payment{}, validationError(-1, "company_id", "company ID is required")
 	case input.PaymentDate.IsZero():
 		return Payment{}, validationError(-1, "payment_date", "payment date is required")
-	case strings.TrimSpace(input.Method) == "":
+	case kind == KindCashPayment && strings.TrimSpace(input.Method) == "":
 		return Payment{}, validationError(-1, "method", "payment method is required")
+	case kind == KindWithholdingSettlement && strings.TrimSpace(input.Method) != "":
+		return Payment{}, validationError(-1, "method", "withholding settlement must not have a payment method")
 	case strings.TrimSpace(input.Reference) == "":
 		return Payment{}, validationError(-1, "reference", "payment reference is required")
-	case input.Cash <= 0:
+	case kind == KindCashPayment && input.Cash <= 0:
 		return Payment{}, validationError(-1, "cash", "payment cash must be greater than zero")
+	case kind == KindWithholdingSettlement && input.Cash != 0:
+		return Payment{}, validationError(-1, "cash", "withholding settlement cash must be zero")
+	case strings.TrimSpace(input.IdempotencyKey) == "":
+		return Payment{}, validationError(-1, "idempotency_key", "idempotency key is required")
 	case len(input.Allocations) == 0:
 		return Payment{}, validationError(-1, "allocations", "at least one allocation is required")
 	case strings.TrimSpace(actorID) == "":
@@ -114,28 +142,43 @@ func New(id string, input Input, actorID string, now time.Time) (Payment, error)
 	}
 
 	record := Payment{
-		ID: strings.TrimSpace(id), CompanyID: strings.TrimSpace(input.CompanyID), Direction: DirectionOutgoing,
-		PaymentDate: dateOnly(input.PaymentDate), Method: strings.TrimSpace(input.Method),
-		Reference: strings.TrimSpace(input.Reference), Cash: input.Cash,
-		CreatedBy: strings.TrimSpace(actorID), CreatedAt: now.UTC(),
+		ID: strings.TrimSpace(id), CompanyID: strings.TrimSpace(input.CompanyID), Kind: kind,
+		PaymentDate: dateOnly(input.PaymentDate), Reference: strings.TrimSpace(input.Reference), Cash: input.Cash,
+		IdempotencyKey: strings.TrimSpace(input.IdempotencyKey), CreatedBy: strings.TrimSpace(actorID), CreatedAt: now.UTC(),
 		Allocations: make([]Allocation, len(input.Allocations)),
 	}
-	var allocated money.Money
+	if kind == KindCashPayment {
+		record.Direction = DirectionOutgoing
+		record.Method = strings.TrimSpace(input.Method)
+	}
+
+	var allocated, confirmed money.Money
 	targets := make(map[document.Ref]Target)
 	balances := make(map[document.Ref]Balance)
+	allocationIDs := make(map[string]bool)
+	lastAllocations := make(map[document.Ref]int)
+	var targetOrder []document.Ref
 	for i, item := range input.Allocations {
-		if item.Target.Document.CompanyID != record.CompanyID {
+		allocationID := strings.TrimSpace(item.ID)
+		switch {
+		case allocationID == "":
+			return Payment{}, validationError(i, "id", "allocation ID is required")
+		case allocationIDs[allocationID]:
+			return Payment{}, validationError(i, "id", "allocation ID must be unique within the payment")
+		case item.AllocatedAt.IsZero():
+			return Payment{}, validationError(i, "allocated_at", "allocation timestamp is required")
+		case item.Target.Document.CompanyID != record.CompanyID:
 			return Payment{}, validationError(i, "target.company_id", "target must belong to the payment company")
-		}
-		if item.Cash <= 0 {
+		case kind == KindCashPayment && item.Cash <= 0:
 			return Payment{}, validationError(i, "cash", "allocated cash must be greater than zero")
-		}
-		if item.ConfirmedWithholding < 0 {
+		case kind == KindWithholdingSettlement && item.Cash != 0:
+			return Payment{}, validationError(i, "cash", "withholding settlement allocations must have zero cash")
+		case item.ConfirmedWithholding < 0:
 			return Payment{}, validationError(i, "confirmed_withholding", "confirmed withholding must not be negative")
-		}
-		if item.ConfirmedWithholding > 0 && strings.TrimSpace(item.WithholdingReference) == "" {
+		case item.ConfirmedWithholding > 0 && strings.TrimSpace(item.WithholdingReference) == "":
 			return Payment{}, validationError(i, "withholding_reference", "withholding evidence reference is required")
 		}
+		allocationIDs[allocationID] = true
 
 		target := item.Target
 		if previous, ok := targets[target.Document]; ok {
@@ -144,9 +187,12 @@ func New(id string, input Input, actorID string, now time.Time) (Payment, error)
 			}
 			target.PriorCash = balances[target.Document].Cash
 			target.PriorConfirmedWithholding = balances[target.Document].ConfirmedWithholding
+		} else {
+			targetOrder = append(targetOrder, target.Document)
 		}
 		allocation := Allocation{
-			Document: target.Document, Cash: item.Cash, ConfirmedWithholding: item.ConfirmedWithholding,
+			ID: allocationID, AllocatedAt: item.AllocatedAt.UTC(), Document: target.Document,
+			Cash: item.Cash, ConfirmedWithholding: item.ConfirmedWithholding,
 			WithholdingReference: strings.TrimSpace(item.WithholdingReference),
 		}
 		balance, err := Settlement(target, allocation)
@@ -159,15 +205,38 @@ func New(id string, input Input, actorID string, now time.Time) (Payment, error)
 		}
 		targets[target.Document] = item.Target
 		balances[target.Document] = balance
+		lastAllocations[target.Document] = i
 
 		allocated, err = allocated.Add(item.Cash)
 		if err != nil {
 			return Payment{}, NewValidationError(i, "cash", err)
 		}
+		if kind == KindWithholdingSettlement {
+			confirmed, err = confirmed.Add(item.ConfirmedWithholding)
+			if err != nil {
+				return Payment{}, NewValidationError(i, "confirmed_withholding", err)
+			}
+		}
 		record.Allocations[i] = allocation
 	}
 	if allocated != input.Cash {
 		return Payment{}, validationError(-1, "cash", "cash allocations %s must equal payment cash %s", allocated, input.Cash)
+	}
+	if kind == KindWithholdingSettlement {
+		if confirmed <= 0 {
+			return Payment{}, validationError(-1, "confirmed_withholding", "withholding settlement must confirm positive withholding")
+		}
+		for _, ref := range targetOrder {
+			balance := balances[ref]
+			if balance.Status == SettlementSettled {
+				continue
+			}
+			allocation := lastAllocations[ref]
+			if balance.OutstandingCash != 0 {
+				return Payment{}, validationError(allocation, "cash", "withholding settlement must settle outstanding cash exactly")
+			}
+			return Payment{}, validationError(allocation, "confirmed_withholding", "withholding settlement must confirm expected withholding exactly")
+		}
 	}
 	return record, nil
 }
@@ -239,8 +308,8 @@ func (p *Payment) Reverse(id, actorID, reason string, now time.Time) (Reversal, 
 			return Reversal{}, NewValidationError(i, "confirmed_withholding", err)
 		}
 		reversal.Allocations[i] = Allocation{
-			Document: allocation.Document, Cash: cash, ConfirmedWithholding: withholding,
-			WithholdingReference: allocation.WithholdingReference,
+			ID: allocation.ID, AllocatedAt: allocation.AllocatedAt, Document: allocation.Document,
+			Cash: cash, ConfirmedWithholding: withholding, WithholdingReference: allocation.WithholdingReference,
 		}
 	}
 	p.Reversal = &reversal
