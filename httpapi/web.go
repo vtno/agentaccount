@@ -136,7 +136,7 @@ func (s *Server) webNew(w http.ResponseWriter, r *http.Request, current session)
 	}
 	input := draftJSON{DocumentDate: s.now().UTC().Format("2006-01-02"), WithholdingRate: "0.00", Supplier: supplierJSON{SupplierID: "sup-demo", LegalName: "บริษัท สมมุติ จำกัด", TaxID: "0105551111111", Branch: "00000"},
 		Lines: []lineJSON{{Number: 1, CategoryCode: "SOFTWARE", CategoryName: "Software", Quantity: "1", Unit: "item", UnitPrice: "0.00", Discount: "0.00", VATTreatment: "excluded", VATRate: "7.00"}}}
-	s.renderEditor(w, r, http.StatusOK, current, input, expenseJSON{}, "", nil)
+	s.renderEditor(w, r, http.StatusOK, current, input, expenseJSON{}, nil, nil)
 }
 
 func (s *Server) webCreate(w http.ResponseWriter, r *http.Request, current session) {
@@ -150,7 +150,7 @@ func (s *Server) webCreate(w http.ResponseWriter, r *http.Request, current sessi
 			return
 		}
 	}
-	s.renderEditor(w, r, http.StatusBadRequest, current, input, expenseJSON{}, err.Error(), nil)
+	s.renderEditor(w, r, http.StatusBadRequest, current, input, expenseJSON{}, err, nil)
 }
 
 func (s *Server) webPreview(w http.ResponseWriter, r *http.Request, current session) {
@@ -168,11 +168,7 @@ func (s *Server) webPreview(w http.ResponseWriter, r *http.Request, current sess
 			}
 		}
 	}
-	message := ""
-	if err != nil {
-		message = err.Error()
-	}
-	s.renderEditor(w, r, http.StatusOK, current, input, expenseJSON{ID: r.Form.Get("id"), Version: versionForm(r)}, message, totals)
+	s.renderEditor(w, r, http.StatusOK, current, input, expenseJSON{ID: r.Form.Get("id"), Version: versionForm(r)}, err, totals)
 }
 
 func (s *Server) webExpense(w http.ResponseWriter, r *http.Request, current session, remainder string) {
@@ -190,7 +186,7 @@ func (s *Server) webExpense(w http.ResponseWriter, r *http.Request, current sess
 				s.webError(w, r, current, err)
 				return
 			}
-			s.renderEditor(w, r, http.StatusOK, current, draftFromExpense(fromExpense(record, current.actor)), fromExpense(record, current.actor), "", nil)
+			s.renderEditor(w, r, http.StatusOK, current, draftFromExpense(fromExpense(record, current.actor)), fromExpense(record, current.actor), nil, nil)
 		case http.MethodPost:
 			s.webUpdate(w, r, current, id)
 		default:
@@ -217,6 +213,13 @@ func (s *Server) webExpense(w http.ResponseWriter, r *http.Request, current sess
 			return
 		}
 		if err != nil {
+			if parts[1] == "submit" && errors.Is(err, expense.ErrInvalid) {
+				if currentRecord, getErr := s.expenses.Get(r.Context(), current.actor, id); getErr == nil {
+					jsonRecord := fromExpense(currentRecord, current.actor)
+					s.renderEditor(w, r, http.StatusBadRequest, current, draftFromExpense(jsonRecord), jsonRecord, err, nil)
+					return
+				}
+			}
 			s.webDetail(w, r, current, id, err.Error())
 			return
 		}
@@ -241,7 +244,7 @@ func (s *Server) webUpdate(w http.ResponseWriter, r *http.Request, current sessi
 			return
 		}
 	}
-	s.renderEditor(w, r, http.StatusBadRequest, current, input, expenseJSON{ID: id, Version: version}, err.Error(), nil)
+	s.renderEditor(w, r, http.StatusBadRequest, current, input, expenseJSON{ID: id, Version: version}, err, nil)
 }
 
 func (s *Server) webDetail(w http.ResponseWriter, r *http.Request, current session, id, message string) {
@@ -262,14 +265,14 @@ func (s *Server) webDetail(w http.ResponseWriter, r *http.Request, current sessi
 	s.render(w, status, "detail", pageData{Actor: current.actor, CSRF: current.csrf, Expense: fromExpense(record, current.actor), Audit: fromAudit(events), Error: message, Key: mustToken()})
 }
 
-func (s *Server) renderEditor(w http.ResponseWriter, r *http.Request, status int, current session, input draftJSON, record expenseJSON, message string, totals *totalsJSON) {
+func (s *Server) renderEditor(w http.ResponseWriter, r *http.Request, status int, current session, input draftJSON, record expenseJSON, validation error, totals *totalsJSON) {
 	for len(input.Lines) < 1 {
 		input.Lines = append(input.Lines, lineJSON{Number: len(input.Lines) + 1, Discount: "0.00", VATTreatment: "none", VATRate: "0.00"})
 	}
 	for i := range input.Lines {
 		input.Lines[i].Number = i + 1
 	}
-	if totals == nil && message == "" {
+	if totals == nil && validation == nil {
 		if draft, err := toDraft(input); err == nil {
 			candidate, err := expense.New("preview", current.actor, draft, s.now())
 			if err == nil {
@@ -280,7 +283,11 @@ func (s *Server) renderEditor(w http.ResponseWriter, r *http.Request, status int
 			}
 		}
 	}
-	data := pageData{Actor: current.actor, CSRF: current.csrf, Input: input, Expense: record, Version: record.Version, Error: message, Key: mustToken(), FieldErrors: editorFieldErrors(message)}
+	message := ""
+	if validation != nil {
+		message = validation.Error()
+	}
+	data := pageData{Actor: current.actor, CSRF: current.csrf, Input: input, Expense: record, Version: record.Version, Error: message, Key: mustToken(), FieldErrors: editorFieldErrors(validation)}
 	if totals != nil {
 		data.Totals = *totals
 	}

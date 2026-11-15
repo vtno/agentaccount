@@ -25,6 +25,8 @@ type errorDetail struct {
 	Message        string `json:"message"`
 	CurrentStatus  string `json:"current_status,omitempty"`
 	CurrentVersion uint64 `json:"current_version,omitempty"`
+	Field          string `json:"field,omitempty"`
+	LineIndex      *int   `json:"line_index,omitempty"`
 }
 
 func (s *Server) handleAPI(w http.ResponseWriter, r *http.Request) {
@@ -221,13 +223,28 @@ func (s *Server) writeServiceError(w http.ResponseWriter, r *http.Request, actor
 			current = &record
 		}
 	}
+	var validation *expense.ValidationError
+	if errors.As(err, &validation) {
+		writeErrorFields(w, status, code, message, current, validation)
+		return
+	}
 	writeError(w, r, status, code, message, current)
 }
 
 func writeError(w http.ResponseWriter, _ *http.Request, status int, code, message string, current *expense.Expense) {
+	writeErrorFields(w, status, code, message, current, nil)
+}
+
+func writeErrorFields(w http.ResponseWriter, status int, code, message string, current *expense.Expense, validation *expense.ValidationError) {
 	detail := errorDetail{Code: code, Message: message}
 	if current != nil {
 		detail.CurrentStatus, detail.CurrentVersion = string(current.Status), current.Version
+	}
+	if validation != nil {
+		detail.Field = validation.Field
+		if validation.Line >= 0 {
+			detail.LineIndex = &validation.Line
+		}
 	}
 	writeJSON(w, status, errorBody{Error: detail})
 }

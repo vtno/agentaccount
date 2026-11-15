@@ -81,31 +81,54 @@ func (l Line) Calculate() (LineTotals, error) {
 }
 
 func (l Line) validatePartial() error {
-	if l.Number < 1 || l.Quantity.Sign() < 0 || l.UnitPrice < 0 || l.Discount < 0 {
-		return fmt.Errorf("%w: line %d has a negative number, quantity, price, or discount", ErrInvalid, l.Number)
+	index := l.Number - 1
+	switch {
+	case l.Number < 1:
+		return lineValidationError(index, "number", "line number must be positive")
+	case l.Quantity.Sign() < 0:
+		return lineValidationError(index, "quantity", "quantity must not be negative")
+	case l.UnitPrice < 0:
+		return lineValidationError(index, "unit_price", "unit price must not be negative")
+	case l.Discount < 0:
+		return lineValidationError(index, "discount", "discount must not be negative")
+	case l.VATTreatment != "" && !l.VATTreatment.Valid():
+		return lineValidationError(index, "vat_treatment", "VAT treatment is invalid")
+	case l.VATRate < 0 || l.VATRate > 10000:
+		return lineValidationError(index, "vat_rate", "VAT rate must be between 0%% and 100%%")
+	default:
+		return nil
 	}
-	if l.VATTreatment != "" && !l.VATTreatment.Valid() {
-		return fmt.Errorf("%w: line %d VAT treatment is invalid", ErrInvalid, l.Number)
-	}
-	if l.VATRate < 0 || l.VATRate > 10000 {
-		return fmt.Errorf("%w: line %d VAT rate is invalid", ErrInvalid, l.Number)
-	}
-	return nil
 }
 
 func (l Line) validate() error {
-	if !l.Complete() {
-		return fmt.Errorf("%w: line %d requires a number, description, category, positive quantity, unit, and VAT treatment", ErrInvalid, l.Number)
+	index := l.Number - 1
+	switch {
+	case l.Number < 1:
+		return lineValidationError(index, "number", "line number is required")
+	case strings.TrimSpace(l.Description) == "":
+		return lineValidationError(index, "description", "description is required")
+	case strings.TrimSpace(l.CategoryCode) == "" || strings.TrimSpace(l.CategoryName) == "":
+		return lineValidationError(index, "category", "category is required")
+	case l.Quantity.Sign() <= 0:
+		return lineValidationError(index, "quantity", "quantity must be greater than zero")
+	case strings.TrimSpace(l.Unit) == "":
+		return lineValidationError(index, "unit", "unit is required")
+	case !l.VATTreatment.Valid():
+		return lineValidationError(index, "vat_treatment", "VAT treatment is required")
+	case !l.UnitPriceSet && l.UnitPrice == 0:
+		return lineValidationError(index, "unit_price", "unit price must be explicitly provided, including when zero")
+	case !l.VATRateSet && l.VATRate == 0:
+		return lineValidationError(index, "vat_rate", "VAT rate must be explicitly provided, including when zero")
 	}
 	if err := l.validatePartial(); err != nil {
 		return err
 	}
 	subtotal, err := l.UnitPrice.Mul(l.Quantity)
 	if err != nil {
-		return err
+		return NewValidationError(index, "unit_price", err)
 	}
 	if l.Discount > subtotal {
-		return fmt.Errorf("%w: line %d discount exceeds subtotal", ErrInvalid, l.Number)
+		return lineValidationError(index, "discount", "discount exceeds subtotal")
 	}
 	return nil
 }
@@ -213,14 +236,14 @@ func (e *Expense) apply(input Draft) error {
 	candidate.Lines = cloneLines(input.Lines)
 	for i, line := range candidate.Lines {
 		if line.Number != i+1 {
-			return fmt.Errorf("%w: line numbers must be consecutive from 1", ErrInvalid)
+			return lineValidationError(i, "number", "line numbers must be consecutive from 1")
 		}
 		if err := line.validatePartial(); err != nil {
 			return err
 		}
 	}
 	if candidate.WithholdingRate < 0 || candidate.WithholdingRate > 10000 {
-		return fmt.Errorf("%w: withholding rate is invalid", ErrInvalid)
+		return lineValidationError(-1, "withholding_rate", "withholding rate must be between 0%% and 100%%")
 	}
 	*e = candidate
 	return nil
@@ -292,11 +315,20 @@ func (e *Expense) Reject(actor party.Actor, expectedVersion uint64, reason strin
 }
 
 func (e *Expense) ValidateForSubmission() error {
-	if !e.Supplier.Validate() || e.DocumentDate.IsZero() || strings.TrimSpace(e.SupplierDocumentNumber) == "" {
-		return fmt.Errorf("%w: supplier, document date, and supplier document number are required", ErrInvalid)
+	if strings.TrimSpace(e.Supplier.SupplierID) == "" {
+		return lineValidationError(-1, "supplier_id", "supplier ID is required")
+	}
+	if strings.TrimSpace(e.Supplier.LegalName) == "" {
+		return lineValidationError(-1, "supplier_name", "supplier legal name is required")
+	}
+	if e.DocumentDate.IsZero() {
+		return lineValidationError(-1, "document_date", "supplier document date is required")
+	}
+	if strings.TrimSpace(e.SupplierDocumentNumber) == "" {
+		return lineValidationError(-1, "supplier_document_number", "supplier document number is required")
 	}
 	if len(e.Lines) == 0 {
-		return fmt.Errorf("%w: at least one line is required", ErrInvalid)
+		return lineValidationError(-1, "lines", "at least one line is required")
 	}
 	for _, line := range e.Lines {
 		if err := line.validate(); err != nil {
@@ -308,7 +340,7 @@ func (e *Expense) ValidateForSubmission() error {
 		return err
 	}
 	if totals.Gross <= 0 {
-		return fmt.Errorf("%w: expense total must be positive", ErrInvalid)
+		return lineValidationError(-1, "lines", "expense total must be positive")
 	}
 	return nil
 }
@@ -317,7 +349,7 @@ func (e Expense) Totals() (Totals, error) {
 	var result Totals
 	for i, line := range e.Lines {
 		if line.Number != i+1 {
-			return Totals{}, fmt.Errorf("%w: line numbers must be consecutive from 1", ErrInvalid)
+			return Totals{}, lineValidationError(i, "number", "line numbers must be consecutive from 1")
 		}
 		if err := line.validatePartial(); err != nil {
 			return Totals{}, err
@@ -346,7 +378,7 @@ func (e Expense) Totals() (Totals, error) {
 	}
 	withholding, err := tax.Withholding(result.TaxableBase, e.WithholdingRate)
 	if err != nil {
-		return Totals{}, err
+		return Totals{}, NewValidationError(-1, "withholding_rate", err)
 	}
 	net, err := result.Gross.Sub(withholding)
 	if err != nil {

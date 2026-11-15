@@ -113,13 +113,13 @@ type auditJSON struct {
 func toDraft(input draftJSON) (expense.Draft, error) {
 	documentDate, err := time.Parse("2006-01-02", input.DocumentDate)
 	if input.DocumentDate != "" && err != nil {
-		return expense.Draft{}, fmt.Errorf("%w: document_date must be YYYY-MM-DD", expense.ErrInvalid)
+		return expense.Draft{}, expense.NewValidationError(-1, "document_date", fmt.Errorf("%w: must be YYYY-MM-DD", expense.ErrInvalid))
 	}
 	withholdingRate := tax.Rate(0)
 	if input.WithholdingRate != "" {
 		withholdingRate, err = tax.ParseRate(input.WithholdingRate)
 		if err != nil {
-			return expense.Draft{}, fmt.Errorf("withholding_rate: %w", err)
+			return expense.Draft{}, expense.NewValidationError(-1, "withholding_rate", err)
 		}
 	}
 	result := expense.Draft{
@@ -133,7 +133,7 @@ func toDraft(input draftJSON) (expense.Draft, error) {
 		if inputLine.Quantity != "" {
 			quantity, err = money.ParseDecimal(inputLine.Quantity)
 			if err != nil {
-				return expense.Draft{}, fmt.Errorf("lines[%d].quantity: %w", i, err)
+				return expense.Draft{}, expense.NewValidationError(i, "quantity", err)
 			}
 		}
 		unitPrice := money.THB(0)
@@ -141,14 +141,14 @@ func toDraft(input draftJSON) (expense.Draft, error) {
 		if unitPriceSet {
 			unitPrice, err = money.Parse(inputLine.UnitPrice)
 			if err != nil {
-				return expense.Draft{}, fmt.Errorf("lines[%d].unit_price: %w", i, err)
+				return expense.Draft{}, expense.NewValidationError(i, "unit_price", err)
 			}
 		}
 		discount := money.THB(0)
 		if inputLine.Discount != "" {
 			discount, err = money.Parse(inputLine.Discount)
 			if err != nil {
-				return expense.Draft{}, fmt.Errorf("lines[%d].discount: %w", i, err)
+				return expense.Draft{}, expense.NewValidationError(i, "discount", err)
 			}
 		}
 		vatRate := tax.Rate(0)
@@ -156,7 +156,7 @@ func toDraft(input draftJSON) (expense.Draft, error) {
 		if vatRateSet {
 			vatRate, err = tax.ParseRate(inputLine.VATRate)
 			if err != nil {
-				return expense.Draft{}, fmt.Errorf("lines[%d].vat_rate: %w", i, err)
+				return expense.Draft{}, expense.NewValidationError(i, "vat_rate", err)
 			}
 		}
 		result.Lines = append(result.Lines, expense.Line{Number: inputLine.Number, Description: inputLine.Description, CategoryCode: inputLine.CategoryCode,
