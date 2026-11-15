@@ -27,7 +27,7 @@ type cliIDs struct{ n int }
 func (g *cliIDs) NewID() (string, error) { g.n++; return fmt.Sprintf("exp-cli-%03d", g.n), nil }
 
 func TestRealCLIThroughHTTP(t *testing.T) {
-	binary := filepath.Join(t.TempDir(), "kimi-accounting")
+	binary := filepath.Join(t.TempDir(), "agentaccount")
 	build := exec.Command("go", "build", "-o", binary, ".")
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build CLI: %v\n%s", err, output)
@@ -56,7 +56,7 @@ func TestRealCLIThroughHTTP(t *testing.T) {
 	run := func(token string, args ...string) (int, map[string]any, string, string) {
 		t.Helper()
 		command := exec.Command(binary, args...)
-		command.Env = append(os.Environ(), "KIMI_ACCOUNTING_URL="+server.URL, "KIMI_ACCOUNTING_TOKEN="+token, "KIMI_AGENT_ID=cli-e2e")
+		command.Env = append(os.Environ(), "AGENTACCOUNT_URL="+server.URL, "AGENTACCOUNT_TOKEN="+token, "AGENTACCOUNT_AGENT_ID=cli-e2e")
 		var stdout, stderr strings.Builder
 		command.Stdout, command.Stderr = &stdout, &stderr
 		err := command.Run()

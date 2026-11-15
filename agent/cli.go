@@ -29,7 +29,7 @@ func (c *CLI) Run(ctx context.Context, args []string) int {
 		return c.usage()
 	}
 	if c.Token == "" {
-		fmt.Fprintln(c.Stderr, "KIMI_ACCOUNTING_TOKEN is required")
+		fmt.Fprintln(c.Stderr, "AGENTACCOUNT_TOKEN is required")
 		return 3
 	}
 	command := args[1]
@@ -52,7 +52,7 @@ func (c *CLI) Run(ctx context.Context, args []string) int {
 }
 
 func (c *CLI) usage() int {
-	fmt.Fprintln(c.Stderr, "usage: kimi-accounting expense create|list|get|update|submit|approve|reject|approved-total [flags]")
+	fmt.Fprintln(c.Stderr, "usage: agentaccount expense create|list|get|update|submit|approve|reject|approved-total [flags]")
 	return 2
 }
 

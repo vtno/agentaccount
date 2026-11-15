@@ -32,7 +32,7 @@ purchase/               # Purchase orders and goods receiving
 expense/                # Supplier bills, categories, approval, OCR review
 payment/                # Payments, allocations, settlement, reversals
 accounting/             # Global registry, cross-domain workflows, reporting queries
-cmd/kimi-accounting/
+cmd/agentaccount/
   main.go
 ```
 

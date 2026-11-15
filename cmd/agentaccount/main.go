@@ -40,7 +40,7 @@ func main() {
 
 func run(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: kimi-accounting serve [-addr 127.0.0.1:8080] [-db FILE] | expense COMMAND [flags]")
+		fmt.Fprintln(os.Stderr, "usage: agentaccount serve [-addr 127.0.0.1:8080] [-db FILE] | expense COMMAND [flags]")
 		return 2
 	}
 	if args[0] == "serve" {
@@ -53,8 +53,8 @@ func run(args []string) int {
 		return fallback
 	}
 	cli := agent.CLI{
-		BaseURL: environment("KIMI_ACCOUNTING_URL", "http://127.0.0.1:8080"),
-		Token:   os.Getenv("KIMI_ACCOUNTING_TOKEN"), AgentID: os.Getenv("KIMI_AGENT_ID"),
+		BaseURL: environment("AGENTACCOUNT_URL", "http://127.0.0.1:8080"),
+		Token:   os.Getenv("AGENTACCOUNT_TOKEN"), AgentID: os.Getenv("AGENTACCOUNT_AGENT_ID"),
 		Client: &http.Client{Timeout: 30 * time.Second}, Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr,
 	}
 	return cli.Run(context.Background(), args)
@@ -64,11 +64,11 @@ func serve(args []string) int {
 	flags := flag.NewFlagSet("serve", flag.ContinueOnError)
 	flags.SetOutput(os.Stderr)
 	address := flags.String("addr", "127.0.0.1:8080", "HTTP listen address (loopback by default)")
-	database := flags.String("db", "kimi-accounting.db", "SQLite database file")
+	database := flags.String("db", "agentaccount.db", "SQLite database file")
 	flags.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: kimi-accounting serve [-addr 127.0.0.1:8080] [-db FILE]")
+		fmt.Fprintln(os.Stderr, "usage: agentaccount serve [-addr 127.0.0.1:8080] [-db FILE]")
 		fmt.Fprintln(os.Stderr, "Local demo: sign in at /login as a fictional preparer or approver.")
-		fmt.Fprintln(os.Stderr, "CLI tokens: demo-preparer or demo-approver in KIMI_ACCOUNTING_TOKEN.")
+		fmt.Fprintln(os.Stderr, "CLI tokens: demo-preparer or demo-approver in AGENTACCOUNT_TOKEN.")
 		fmt.Fprintln(os.Stderr, "Use real authentication and TLS before any non-local deployment.")
 	}
 	if err := flags.Parse(args); err != nil {
@@ -95,7 +95,7 @@ func serve(args []string) int {
 	server := &http.Server{Addr: *address, Handler: handler.Handler(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second}
 	errorsFromServer := make(chan error, 1)
 	go func() {
-		fmt.Fprintf(os.Stderr, "Kimi Accounting listening on http://%s using fictional Demo Company data\n", *address)
+		fmt.Fprintf(os.Stderr, "agentaccount listening on http://%s using fictional Demo Company data\n", *address)
 		errorsFromServer <- server.ListenAndServe()
 	}()
 	select {
