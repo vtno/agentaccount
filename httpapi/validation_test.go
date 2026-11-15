@@ -152,3 +152,53 @@ func assertInlineError(t *testing.T, html, errorID string) {
 		t.Fatalf("inline error %s or summary missing: %s", errorID, html)
 	}
 }
+
+func TestNonVATLineWithRateReturnsStructuredVATRateError(t *testing.T) {
+	handler := testServer(t)
+	var input map[string]any
+	if err := json.Unmarshal([]byte(expenseInput), &input); err != nil {
+		t.Fatal(err)
+	}
+	input["lines"].([]any)[0].(map[string]any)["vat_treatment"] = "none"
+	encoded, _ := json.Marshal(input)
+	response, body := apiRequest(t, handler, http.MethodPost, "/api/v1/expenses", "preparer-token", "", string(encoded))
+	if response.Code != http.StatusBadRequest {
+		t.Fatalf("no-VAT line with rate = %d %s", response.Code, response.Body.String())
+	}
+	errorDetail := body["error"].(map[string]any)
+	if errorDetail["field"] != "vat_rate" || errorDetail["line_index"] != float64(0) {
+		t.Fatalf("VAT calculation error identity = %+v", errorDetail)
+	}
+
+	cookie := loginWeb(t, handler, "demo-preparer")
+	page := webRequest(t, handler, http.MethodGet, "/expenses/new", cookie, nil)
+	form := validEditorForm(extractCSRF(t, page.Body.String()))
+	form.Set("line_0_vat_treatment", "none")
+	webResponse := webRequest(t, handler, http.MethodPost, "/expenses", cookie, form)
+	assertInlineError(t, webResponse.Body.String(), "error-line_0_vat_rate")
+}
+
+func TestBoostedDetailSubmissionFailureReturnsFullEditorPage(t *testing.T) {
+	handler := testServer(t)
+	cookie := loginWeb(t, handler, "demo-preparer")
+	page := webRequest(t, handler, http.MethodGet, "/expenses/new", cookie, nil)
+	form := validEditorForm(extractCSRF(t, page.Body.String()))
+	form.Set("supplier_document_number", "")
+	created := webRequest(t, handler, http.MethodPost, "/expenses", cookie, form)
+	if created.Code != http.StatusSeeOther {
+		t.Fatalf("partial create = %d", created.Code)
+	}
+	detail := webRequest(t, handler, http.MethodGet, created.Header().Get("Location"), cookie, nil)
+	action := created.Header().Get("Location") + "/submit"
+	body := strings.NewReader(url.Values{"csrf": {extractCSRF(t, detail.Body.String())}, "version": {"1"}, "idempotency_key": {"boosted-detail-submit"}}.Encode())
+	request := httptest.NewRequest(http.MethodPost, action, body)
+	request.AddCookie(cookie)
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	request.Header.Set("HX-Request", "true")
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if !strings.Contains(response.Body.String(), `class="nav"`) || !strings.Contains(response.Body.String(), `id="expense-editor"`) {
+		t.Fatalf("boosted detail failure returned a fragment without the page shell: %s", response.Body.String())
+	}
+	assertInlineError(t, response.Body.String(), "error-supplier_document_number")
+}

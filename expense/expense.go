@@ -75,7 +75,7 @@ func (l Line) Calculate() (LineTotals, error) {
 	}
 	vat, err := tax.CalculateVAT(amount, l.VATTreatment, l.VATRate)
 	if err != nil {
-		return LineTotals{}, fmt.Errorf("%w: line %d: %v", ErrInvalid, l.Number, err)
+		return LineTotals{}, NewValidationError(l.Number-1, "vat_rate", err)
 	}
 	return LineTotals{Subtotal: subtotal, Discount: l.Discount, Base: vat.Base, VAT: vat.Tax, Gross: vat.Gross}, nil
 }

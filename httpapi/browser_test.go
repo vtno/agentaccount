@@ -62,20 +62,20 @@ func TestRealBrowserHTMXMultiLineWorkflowAndUIStandards(t *testing.T) {
 		t.Fatalf("style token --color-accent = %q", accent)
 	}
 
-	for line := 1; line < 6; line++ {
-		run(chromedp.Evaluate(`document.querySelector('#add-expense-line').click()`, nil), chromedp.WaitVisible(fmt.Sprintf("#line_%d_description", line)))
-	}
 	setValues(`document.querySelector('#line_0_quantity').value = '-1';`)
 	run(chromedp.Click("#save-expense"), chromedp.WaitVisible("#error-line_0_quantity"))
 	setValues(`document.querySelector('#line_0_vat_rate').value = 'bad';`)
 	run(chromedp.Click("#preview-totals"), chromedp.WaitVisible("#error-line_0_vat_rate"))
 	setValues(`document.querySelector('#line_0_vat_rate').value = '7'; document.querySelector('#withholding_rate').value = 'bad';`)
 	run(chromedp.Click("#preview-totals"), chromedp.WaitVisible("#error-withholding_rate"))
+	for line := 1; line < 6; line++ {
+		run(chromedp.Evaluate(`document.querySelector('#add-expense-line').click()`, nil), chromedp.WaitVisible(fmt.Sprintf("#line_%d_description", line)))
+	}
 	setValues(`
 		document.querySelector('#supplier_id').value = 'sup-browser';
 		document.querySelector('#supplier_name').value = 'Browser Supplier บริษัท สมมุติ';
 		document.querySelector('#document_date').value = '2026-11-14';
-		document.querySelector('#supplier_document_number').value = 'BROWSER-001';
+		document.querySelector('#supplier_document_number').value = '';
 		document.querySelector('#withholding_rate').value = '3';
 		for (let i = 0; i < 6; i++) {
 			document.querySelector('#line_' + i + '_description').value = 'Browser line ' + (i + 1);
@@ -105,6 +105,9 @@ func TestRealBrowserHTMXMultiLineWorkflowAndUIStandards(t *testing.T) {
 	if lineCount != 6 {
 		t.Fatalf("saved browser line count = %d, want 6", lineCount)
 	}
+	run(chromedp.Click("#submit-expense"), chromedp.WaitVisible("#error-supplier_document_number"), chromedp.WaitVisible(".nav"))
+	setValues(`document.querySelector('#supplier_document_number').value = 'BROWSER-001';`)
+	run(chromedp.Click("#save-expense"), chromedp.WaitVisible("#expense-detail"))
 	run(chromedp.Click("#submit-expense"), chromedp.WaitVisible("#expense-detail .status-submitted"))
 	run(chromedp.Click(".nav-footer button[type=submit]"), chromedp.WaitVisible("#identity"))
 	login("demo-approver")

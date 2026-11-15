@@ -293,8 +293,10 @@ func (s *Server) renderEditor(w http.ResponseWriter, r *http.Request, status int
 	}
 	templateName := "editor"
 	if isHTMX(r) && r.Method != http.MethodGet {
-		templateName = "editor-form"
 		status = http.StatusOK
+		if r.Header.Get("HX-Target") == "expense-editor" || r.Header.Get("HX-Target") == "#expense-editor" {
+			templateName = "editor-form"
+		}
 	}
 	s.render(w, status, templateName, data)
 }

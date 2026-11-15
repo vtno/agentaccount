@@ -156,6 +156,9 @@ func RegistryFor(record expense.Expense) RegistryEntry {
 func Material(record expense.Expense) MaterialState {
 	totals, _ := record.Totals()
 	lineTotals, _ := record.LineTotals()
+	if len(lineTotals) != len(record.Lines) {
+		lineTotals = make([]expense.LineTotals, len(record.Lines))
+	}
 	lines := make([]MaterialLine, len(record.Lines))
 	for i, line := range record.Lines {
 		lines[i] = MaterialLine{
