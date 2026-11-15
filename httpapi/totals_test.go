@@ -3,6 +3,7 @@ package httpapi_test
 import (
 	"encoding/json"
 	"net/http"
+	"regexp"
 	"testing"
 )
 
@@ -53,4 +54,21 @@ func TestApprovedTotalsUseEveryActiveListFilter(t *testing.T) {
 			t.Errorf("approved total for %s = %v, want %v", test.query, got, test.count)
 		}
 	}
+	cookie := loginWeb(t, handler, "demo-preparer")
+	page := webRequest(t, handler, http.MethodGet, "/expenses?party=sup-001&project=Project+X&status=draft", cookie, nil)
+	if metric := firstSummaryMetric(page.Body.String()); metric != "0.00" {
+		t.Fatalf("draft-filtered web approved gross = %s", metric)
+	}
+	page = webRequest(t, handler, http.MethodGet, "/expenses?party=sup-001&project=Project+X", cookie, nil)
+	if metric := firstSummaryMetric(page.Body.String()); metric != "1160.00" {
+		t.Fatalf("party/project-filtered web approved gross = %s", metric)
+	}
+}
+
+func firstSummaryMetric(html string) string {
+	match := regexp.MustCompile(`<div class="metric">([^<]+)</div>`).FindStringSubmatch(html)
+	if len(match) != 2 {
+		return ""
+	}
+	return match[1]
 }

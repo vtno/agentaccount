@@ -4,8 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -205,4 +208,100 @@ func TestHTTPRejectionAndStaleVersion(t *testing.T) {
 	if body["report"].(map[string]any)["count"] != float64(0) {
 		t.Fatal("rejected or returned draft expense included in approved total")
 	}
+}
+
+func TestWebLoginMultiLineSubmitApproveAndEscaping(t *testing.T) {
+	handler := testServer(t)
+	preparerCookie := loginWeb(t, handler, "demo-preparer")
+	newResponse := webRequest(t, handler, http.MethodGet, "/expenses/new", preparerCookie, nil)
+	csrf := extractCSRF(t, newResponse.Body.String())
+	form := url.Values{
+		"csrf": {csrf}, "idempotency_key": {"web-create-1"}, "supplier_id": {"sup-web"}, "supplier_name": {"บริษัท เว็บ จำกัด <script>alert(1)</script>"},
+		"supplier_tax_id": {"0105552222222"}, "supplier_branch": {"00000"}, "document_date": {"2026-11-14"}, "supplier_document_number": {"WEB-001"}, "withholding_rate": {"3"},
+		"line_0_description": {"Software"}, "line_0_category": {"SOFTWARE|Software"}, "line_0_quantity": {"2"}, "line_0_unit": {"month"}, "line_0_unit_price": {"500.00"}, "line_0_discount": {"0.00"}, "line_0_vat_treatment": {"excluded"}, "line_0_vat_rate": {"7"},
+		"line_1_description": {"Delivery"}, "line_1_category": {"DELIVERY|Delivery"}, "line_1_quantity": {"1"}, "line_1_unit": {"trip"}, "line_1_unit_price": {"100.00"}, "line_1_discount": {"10.00"}, "line_1_vat_treatment": {"none"}, "line_1_vat_rate": {"0"},
+	}
+	created := webRequest(t, handler, http.MethodPost, "/expenses", preparerCookie, form)
+	if created.Code != http.StatusSeeOther || created.Header().Get("Location") != "/expenses/exp-test-001" {
+		t.Fatalf("web create = %d %s", created.Code, created.Body.String())
+	}
+	detail := webRequest(t, handler, http.MethodGet, "/expenses/exp-test-001", preparerCookie, nil)
+	if !strings.Contains(detail.Body.String(), "&lt;script&gt;") || strings.Contains(detail.Body.String(), "<script>alert") {
+		t.Fatal("supplier snapshot was not escaped")
+	}
+	if !strings.Contains(detail.Body.String(), "1160.00") || !strings.Contains(detail.Body.String(), "Audit history") {
+		t.Fatal("detail lacks totals or audit")
+	}
+	editor := webRequest(t, handler, http.MethodGet, "/expenses/exp-test-001/edit", preparerCookie, nil)
+	csrf = extractCSRF(t, editor.Body.String())
+	form.Set("csrf", csrf)
+	form.Set("version", "1")
+	form.Set("idempotency_key", "web-update-1")
+	form.Set("reference", "UPDATED-WEB-REF")
+	updated := webRequest(t, handler, http.MethodPost, "/expenses/exp-test-001/edit", preparerCookie, form)
+	if updated.Code != http.StatusSeeOther {
+		t.Fatalf("web update = %d %s", updated.Code, updated.Body.String())
+	}
+	detail = webRequest(t, handler, http.MethodGet, "/expenses/exp-test-001", preparerCookie, nil)
+	csrf = extractCSRF(t, detail.Body.String())
+	submitted := webRequest(t, handler, http.MethodPost, "/expenses/exp-test-001/submit", preparerCookie, url.Values{"csrf": {csrf}, "version": {"2"}, "idempotency_key": {"web-submit-1"}})
+	if submitted.Code != http.StatusSeeOther {
+		t.Fatalf("web submit = %d %s", submitted.Code, submitted.Body.String())
+	}
+
+	approverCookie := loginWeb(t, handler, "demo-approver")
+	detail = webRequest(t, handler, http.MethodGet, "/expenses/exp-test-001", approverCookie, nil)
+	csrf = extractCSRF(t, detail.Body.String())
+	approved := webRequest(t, handler, http.MethodPost, "/expenses/exp-test-001/approve", approverCookie, url.Values{"csrf": {csrf}, "version": {"3"}, "idempotency_key": {"web-approve-1"}})
+	if approved.Code != http.StatusSeeOther {
+		t.Fatalf("web approve = %d %s", approved.Code, approved.Body.String())
+	}
+	list := webRequest(t, handler, http.MethodGet, "/expenses?status=approved&from=2026-11-01&to=2026-11-30", approverCookie, nil)
+	if !strings.Contains(list.Body.String(), "Approved gross") || !strings.Contains(list.Body.String(), "1160.00") {
+		t.Fatal("approved web total missing")
+	}
+	withoutCSRF := webRequest(t, handler, http.MethodPost, "/expenses/exp-test-001/approve", approverCookie, url.Values{"version": {"4"}})
+	if withoutCSRF.Code != http.StatusForbidden {
+		t.Fatalf("CSRF-free browser mutation = %d", withoutCSRF.Code)
+	}
+}
+
+func loginWeb(t *testing.T, handler http.Handler, identity string) *http.Cookie {
+	t.Helper()
+	response := webRequest(t, handler, http.MethodPost, "/login", nil, url.Values{"identity": {identity}})
+	if response.Code != http.StatusSeeOther {
+		t.Fatalf("login = %d", response.Code)
+	}
+	cookies := response.Result().Cookies()
+	if len(cookies) == 0 {
+		t.Fatal("login set no session cookie")
+	}
+	return cookies[0]
+}
+
+func webRequest(t *testing.T, handler http.Handler, method, path string, cookie *http.Cookie, form url.Values) *httptest.ResponseRecorder {
+	t.Helper()
+	var body io.Reader
+	if form != nil {
+		body = strings.NewReader(form.Encode())
+	}
+	request := httptest.NewRequest(method, path, body)
+	if form != nil {
+		request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	}
+	if cookie != nil {
+		request.AddCookie(cookie)
+	}
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	return response
+}
+
+func extractCSRF(t *testing.T, html string) string {
+	t.Helper()
+	match := regexp.MustCompile(`name="csrf" value="([^"]+)"`).FindStringSubmatch(html)
+	if len(match) != 2 {
+		t.Fatalf("CSRF token not found in page: %s", html)
+	}
+	return match[1]
 }
