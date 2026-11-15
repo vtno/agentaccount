@@ -1,0 +1,72 @@
+package agentaccount_test
+
+import (
+	"encoding/json"
+	"os/exec"
+	"strings"
+	"testing"
+)
+
+type listedPackage struct {
+	ImportPath string
+	Imports    []string
+}
+
+func TestPackageImportBoundaries(t *testing.T) {
+	command := exec.Command("go", "list", "-json", "./...")
+	output, err := command.Output()
+	if err != nil {
+		if exit, ok := err.(*exec.ExitError); ok {
+			t.Fatalf("go list: %v\n%s", err, exit.Stderr)
+		}
+		t.Fatal(err)
+	}
+	decoder := json.NewDecoder(strings.NewReader(string(output)))
+	allowedDomainImports := map[string]map[string]bool{
+		"money": {}, "party": {}, "tax": {"money": true},
+		"expense": {"money": true, "tax": true, "party": true},
+	}
+	checked := map[string]bool{}
+	for decoder.More() {
+		var pkg listedPackage
+		if err := decoder.Decode(&pkg); err != nil {
+			t.Fatal(err)
+		}
+		name := strings.TrimPrefix(pkg.ImportPath, "agentaccount")
+		name = strings.TrimPrefix(name, "/")
+		if strings.Contains(name, "/") {
+			name = strings.Split(name, "/")[0]
+		}
+		for _, imported := range pkg.Imports {
+			if !standardLibrary(imported) && !strings.HasPrefix(imported, "agentaccount/") && !(pkg.ImportPath == "agentaccount/sqlite" && imported == "modernc.org/sqlite") {
+				t.Errorf("%s uses non-allowlisted external dependency %s", pkg.ImportPath, imported)
+			}
+		}
+		allowed, isDomain := allowedDomainImports[name]
+		if !isDomain || pkg.ImportPath != "agentaccount/"+name {
+			continue
+		}
+		checked[name] = true
+		for _, imported := range pkg.Imports {
+			if strings.HasPrefix(imported, "agentaccount/") {
+				dependency := strings.TrimPrefix(imported, "agentaccount/")
+				if !allowed[dependency] {
+					t.Errorf("%s imports disallowed internal package %s", pkg.ImportPath, imported)
+				}
+				if dependency == "accounting" || dependency == "sqlite" || dependency == "httpapi" || dependency == "agent" || strings.HasPrefix(dependency, "cmd/") {
+					t.Errorf("domain %s imports adapter/coordinator %s", pkg.ImportPath, imported)
+				}
+			}
+		}
+	}
+	for name := range allowedDomainImports {
+		if !checked[name] {
+			t.Errorf("architecture check did not find domain package %s", name)
+		}
+	}
+}
+
+func standardLibrary(path string) bool {
+	first := strings.Split(path, "/")[0]
+	return !strings.Contains(first, ".")
+}
