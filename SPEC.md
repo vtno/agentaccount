@@ -87,6 +87,7 @@ The MVP is demonstrably complete when all of these scenarios pass with synthetic
 |---|---|
 | [Data model and relationships](references/data.md) | Aggregates, fields, relationships, state machines, financial invariants, snapshots, OCR provenance, and export granularity. |
 | [Architecture and code design](references/code-design.md) | Hexagonal boundaries, ports and adapters, dependency rules, transactions, testing, and automated architecture checks through a versioned Git hook and CI. |
+| [Technology stack](references/tech-stack.md) | Single-binary Go distribution, JSON-first agent CLI, Go HTTP server, server-rendered web UI, SQLite, embedded assets, and build decisions. |
 | [Agent and web usage](references/usage.md) | Agent tool contract, confirmations, web information architecture, core workflows, dashboard semantics, roles, and export interaction. |
 | [Visual style](references/style.md) | Design principles, tokens, typography, layout, components, accessibility, and responsive behavior derived from `ui-sample.jpg`. |
 
