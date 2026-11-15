@@ -27,7 +27,10 @@ type Store struct {
 	db *sql.DB
 }
 
-var _ accounting.ExpenseStore = (*Store)(nil)
+var (
+	_ accounting.ExpenseStore = (*Store)(nil)
+	_ accounting.PaymentStore = (*Store)(nil)
+)
 
 func Open(ctx context.Context, path string) (*Store, error) {
 	dsn := path
@@ -460,6 +463,9 @@ func insertLines(ctx context.Context, tx *sql.Tx, record expense.Expense) error 
 }
 
 func registerTx(ctx context.Context, tx *sql.Tx, entry accounting.RegistryEntry) error {
+	if err := validateSourceTx(ctx, tx, entry.CompanyID, entry.RecordType, entry.RecordID); err != nil {
+		return err
+	}
 	_, err := tx.ExecContext(ctx, `INSERT INTO registry_entries (id, company_id, record_type, record_id, document_number, status, occurred_on, source_revision)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(company_id, record_type, record_id) DO UPDATE SET
 		document_number = excluded.document_number, status = excluded.status, occurred_on = excluded.occurred_on, source_revision = excluded.source_revision`,
@@ -467,7 +473,27 @@ func registerTx(ctx context.Context, tx *sql.Tx, entry accounting.RegistryEntry)
 	return err
 }
 
+func validateSourceTx(ctx context.Context, tx *sql.Tx, companyID, recordType, recordID string) error {
+	var sourceTable string
+	switch recordType {
+	case "expense":
+		sourceTable = "expenses"
+	case "payment":
+		sourceTable = "payments"
+	default:
+		return fmt.Errorf("unsupported registered record type %q", recordType)
+	}
+	var exists int
+	if err := tx.QueryRowContext(ctx, `SELECT 1 FROM `+sourceTable+` WHERE company_id = ? AND id = ?`, companyID, recordID).Scan(&exists); err != nil {
+		return fmt.Errorf("registered source does not match company: %w", err)
+	}
+	return nil
+}
+
 func auditTx(ctx context.Context, tx *sql.Tx, event accounting.AuditEvent) error {
+	if err := validateSourceTx(ctx, tx, event.CompanyID, event.AggregateType, event.AggregateID); err != nil {
+		return err
+	}
 	beforeJSON, err := json.Marshal(event.Before)
 	if err != nil {
 		return err

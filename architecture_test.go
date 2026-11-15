@@ -26,7 +26,7 @@ func TestPackageImportBoundaries(t *testing.T) {
 		"money": {}, "party": {}, "tax": {"money": true}, "document": {},
 		"expense":    {"money": true, "tax": true, "party": true},
 		"payment":    {"document": true, "money": true},
-		"accounting": {"money": true, "tax": true, "party": true, "expense": true},
+		"accounting": {"money": true, "tax": true, "party": true, "expense": true, "payment": true},
 	}
 	checked := map[string]bool{}
 	for decoder.More() {
