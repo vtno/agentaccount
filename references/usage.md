@@ -85,7 +85,7 @@ Use a persistent left navigation on desktop and compact navigation on smaller sc
 - **Buy** — purchase orders, receiving, supplier bills/expenses, suppliers, and outstanding payables.
 - **Expenses** — review queue, categories, evidence, and OCR/manual entry.
 - **Payments** — incoming/outgoing payments, allocations, references, and evidence.
-- **Reports & Export** — reconciled summaries and accountant CSV packages.
+- **Reports & Export** — reconciled summaries and the accountant XLSX workbook.
 - **Contacts & Items** — customers, suppliers, products/services, and projects.
 - **Settings** — company profile, roles, numbering, document output, privacy, and integrations.
 
@@ -133,9 +133,9 @@ Clearly distinguish suggested, accepted, corrected, rejected, and missing fields
 
 ### 5.5 Accountant export
 
-The export builder includes company, inclusive period, date basis, time zone, document type/status filters, optional sensitive fields, and schema version. Before generation, show included files, row granularity, estimated/document counts, and exclusions.
+The export builder includes company, inclusive period, date basis, time zone, document type/status filters, optional sensitive fields, and workbook schema version. Before generation, show included worksheets, row granularity, estimated/document counts, and exclusions.
 
-After generation, show row counts, summary totals, reconciliation status, schema version, generation time, and download expiry. The ZIP contains the CSV files and manifest described in [data.md](data.md) and [accounting-export.md](../../accounting-export.md). Exports include all matching rows, not only the visible page.
+After generation, show per-sheet row counts, summary totals, reconciliation status, schema version, generation time, and download expiry. The download is one `.xlsx` workbook containing the `ExpenseReport` and supporting worksheets described in [data.md](data.md). Exports include all matching rows, not only the visible page. CSV output is not offered in the MVP.
 
 ## 6. End-to-end workflows
 

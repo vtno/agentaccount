@@ -36,7 +36,7 @@ cmd/kimi-accounting/
   main.go
 ```
 
-Add adapter packages such as `sqlite`, `httpapi`, `agent`, `pdf`, `csvexport`, and `ocr` only when implementing those capabilities. This layout describes package responsibilities, not a required filename convention.
+Add adapter packages such as `sqlite`, `httpapi`, `agent`, `pdf`, `xlsxexport`, and `ocr` only when implementing those capabilities. This layout describes package responsibilities, not a required filename convention.
 
 ### Package responsibilities and allowed internal imports
 
@@ -216,11 +216,11 @@ Start with the simplest suitable SQL database and `database/sql` unless another 
 
 Transport structs are allowed where JSON or tool schemas need a different representation. Do not create parallel DTOs solely to move data between domain packages.
 
-### PDF and CSV
+### PDF and XLSX
 
 PDF rendering consumes an issued `document.Snapshot`; it never rereads mutable contacts or recomputes historical totals. Follow [pdf-document-spec.md](../../pdf-document-spec.md).
 
-CSV output uses Go's `encoding/csv` plus the required BOM, CRLF, deterministic ordering, stable schema, exact decimals, and spreadsheet-injection protection. Follow [accounting-export.md](../../accounting-export.md).
+XLSX output uses a mature pure-Go workbook library selected through an implementation spike. Do not hand-write Office Open XML. The adapter consumes the reconciled export read model and writes every worksheet according to the self-contained schema in [data.md](data.md). It must preserve identifiers as text, prevent untrusted strings from becoming formulas, and produce deterministic rows at satang precision. CSV output is out of scope for the MVP.
 
 ### OCR
 
@@ -267,12 +267,12 @@ The architecture test runs as part of the normal Go test command; there is no se
 - **Domain unit tests:** exact money/tax calculations, document totals, sales/expense/payment transitions, receiving quantities, and registry invariants. Use table-driven tests.
 - **Use-case tests:** authorization, idempotency, stale revisions, snapshots, relationships, and atomic port calls with small handwritten fakes.
 - **Registry tests:** unique record identity, source revision/status agreement, relationship queries, and no duplicate sale/expense recognition.
-- **Adapter tests:** real-database contracts, private file access, PDF text/layout, CSV parsing and spreadsheet safety, and deterministic OCR normalization.
+- **Adapter tests:** real-database contracts, private file access, PDF text/layout, XLSX workbook structure/cell types/spreadsheet safety, and deterministic OCR normalization.
 - **Integration tests:** concurrent numbering/payments, source-plus-registry atomicity, cross-company isolation, and export/report reconciliation across pagination.
 - **End-to-end tests:** the acceptance scenarios in `SPEC.md`, including representative HTTP and agent operations.
 - **Architecture test:** package imports, run automatically with `go test ./...` locally and in CI.
 
-Tests MUST use fictional Thai/English fixtures. Do not commit confidential examples or require live OCR for deterministic builds.
+Tests MUST use fictional Thai/English fixtures. Do not commit confidential examples or require live OCR for deterministic builds. Verify XLSX files by parsing them again and opening representative fixtures in Excel and LibreOffice.
 
 ## 10. Implementation order
 
@@ -282,7 +282,7 @@ Tests MUST use fictional Thai/English fixtures. Do not commit confidential examp
 4. Define the `accounting` registry and cross-domain issue/payment workflows; test registry/source consistency before adding infrastructure.
 5. Add the package-import architecture test and pre-commit hook.
 6. Implement the SQL adapter and prove atomic registration, unique numbering, payment idempotency, and company isolation.
-7. Deliver invoice and expense vertical slices, followed by PDF and CSV adapters.
+7. Deliver invoice and expense vertical slices, followed by PDF and XLSX adapters.
 8. Add HTTP and agent entry points over the same use cases, then complete purchasing, receiving, and adjustment workflows.
 9. Add OCR behind `expense.OCRExtractor` after manual entry and review work end to end.
 

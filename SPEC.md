@@ -6,7 +6,7 @@
 
 ## 1. Goal
 
-Build a web-based business document and expense tracker for a single Thai company operating in THB. The product MUST help a user manage selling and purchasing workflows, generate consistent PDF documents, and give an accountant a complete, traceable CSV export.
+Build a web-based business document and expense tracker for a single Thai company operating in THB. The product MUST help a user manage selling and purchasing workflows, generate consistent PDF documents, and give an accountant a complete, traceable XLSX export.
 
 The product is **agent-first**: an agent can perform the same supported workflows as the web interface through typed tools, while the user reviews financial meaning, approvals, and consequential actions. The browser remains the visual source of truth for documents, balances, evidence, and history.
 
@@ -43,7 +43,7 @@ OCR-assisted bill and receipt entry is a bonus capability. It SHOULD accelerate 
 
 - Company profile, customers, suppliers, items/services, projects, categories, payment methods, and numbering sequences.
 - Basic role-based access, attachments, document relationships, dashboard, filters, and audit events.
-- Accountant CSV package with explicit filters, stable schemas, reconciliation metadata, and all rows across pagination.
+- One accountant XLSX workbook with explicit filters, stable worksheet schemas, reconciliation metadata, and all rows across pagination.
 - Thai and English text in stored data and generated PDFs.
 
 ### 3.2 Bonus: OCR-assisted entry
@@ -55,7 +55,7 @@ OCR-assisted bill and receipt entry is a bonus capability. It SHOULD accelerate 
 
 ### 3.3 Non-goals
 
-The MVP does not provide a full double-entry general ledger, bank feeds, real bank transfers, payroll, inventory valuation, multi-currency operation, e-tax filing, or a comprehensive Thai tax engine. Goods receiving records quantities only. PDF and CSV output are document and handoff mechanisms, not claims of legal or accounting compliance.
+The MVP does not provide a full double-entry general ledger, bank feeds, real bank transfers, payroll, inventory valuation, multi-currency operation, e-tax filing, or a comprehensive Thai tax engine. Goods receiving records quantities only. PDF and XLSX output are document and handoff mechanisms, not claims of legal or accounting compliance.
 
 ## 4. Product invariants
 
@@ -76,7 +76,7 @@ The MVP is demonstrably complete when all of these scenarios pass with synthetic
 1. Create and issue a quotation, convert an accepted quotation to an invoice, receive two payments, issue linked receipts, and verify that every PDF and balance agrees with stored data.
 2. Issue a purchase order, optionally record receiving, link one approved supplier bill, record payment, and verify that reports count only the bill as an expense.
 3. Enter an expense with multiple categories, submit and approve it, and verify that draft/submitted/rejected expenses are excluded from approved-expense totals.
-4. Export a multi-page result as CSV and verify row completeness, deterministic ordering, Thai text, exact decimals, safe spreadsheet handling, and reconciliation with the UI.
+4. Export a multi-page result as one XLSX workbook and verify the `ExpenseReport` layout, per-sheet row completeness, deterministic ordering, Thai text, satang-precision monetary values, safe spreadsheet handling, and reconciliation with the UI.
 5. Repeat issuance and payment requests and attempt concurrent numbering without creating duplicate documents, payments, or numbers.
 6. Verify that issued PDFs remain unchanged after company or contact edits and that unauthorized or invalid state transitions are rejected.
 7. For the bonus slice, upload a synthetic receipt, correct imperfect OCR output, approve manually, and verify provenance and audit history. OCR failure must leave manual entry usable.
@@ -97,7 +97,6 @@ These documents provide evidence and detailed output requirements; they do not e
 
 - [PDF field matrix and rendering acceptance](../pdf-document-spec.md)
 - [Detailed buy/sell flows](../document-flows.md)
-- [CSV package requirements](../accounting-export.md)
 - [Original MVP discovery](../mvp-spec.md)
 - [Initial FlowAccount observations](../flow-account.md)
 - [Document relationship visualization](../document-relationships.html)

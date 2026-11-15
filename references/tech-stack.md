@@ -21,7 +21,7 @@ Both interfaces call the same authorization and business operations defined in [
 
 | Concern | Selection | Reason |
 |---|---|---|
-| Application language | Go | One language for domain logic, server, CLI, tests, PDF/CSV coordination, and adapters. |
+| Application language | Go | One language for domain logic, server, CLI, tests, PDF/XLSX coordination, and adapters. |
 | Executable | One `accounting` binary with `serve` and CLI commands | Simple installation and one versioned artifact. |
 | Agent interface | Go CLI acting as a thin HTTP client | Consistent local/remote authentication and behavior; no second persistence path. |
 | HTTP server | Go `net/http` | Standard library, explicit behavior, minimal framework overhead. |
@@ -31,7 +31,7 @@ Both interfaces call the same authorization and business operations defined in [
 | Browser/API assets | Go `embed.FS` | Templates, migrations, CSS, JavaScript, icons, and fonts ship inside the binary. |
 | Persistence | SQLite through `database/sql` | Suitable for the single-company MVP and simple file-based deployment. |
 | JSON API | Versioned `/api/v1` endpoints | Stable CLI/agent integration and transport isolation. |
-| CSV | Go `encoding/csv` in an adapter | Standard parser/writer with explicit output safeguards. |
+| XLSX | Mature pure-Go workbook library behind an export adapter | One accountant workbook following the self-contained worksheet schema in `data.md`; no CSV exporter. |
 | PDF/OCR | Go adapter packages behind domain ports | Replaceable libraries/providers without affecting business logic. |
 | Tests | `go test ./...` | One normal command for unit, architecture, integration, and CLI/API tests. |
 
@@ -134,7 +134,9 @@ The SQLite driver is the remaining distribution-sensitive choice:
 
 Evaluate the chosen driver with a real build and the concurrency tests before promising static binaries. Do not claim `CGO_ENABLED=0` compatibility until that build passes. The rest of the application should not depend on driver-specific types.
 
-PDF generation, OCR providers, and evidence storage remain behind ports. Start OCR only after manual entry works, and keep third-party document processing subject to the privacy requirements in `SPEC.md`.
+The accountant export is one XLSX workbook; CSV is not implemented in the MVP. Select the pure-Go XLSX library through a small spike covering build impact, worksheet styles, large exports, native cell types, and safe string handling. Generate every worksheet directly from the self-contained schema in [data.md](data.md) and use only fictional fixtures. Both the UI and workbook adapter consume the same export read model, and workbook output must reconcile with it.
+
+PDF generation, XLSX generation, OCR providers, and evidence storage remain behind ports. Start OCR only after manual entry works, and keep third-party document processing subject to the privacy requirements in `SPEC.md`.
 
 ## 7. Build and verification
 
@@ -153,7 +155,7 @@ The test suite includes:
 - HTTP/API tests using `net/http/httptest`.
 - CLI tests that assert JSON schemas, stderr, and exit codes.
 - Template/output tests for escaped content and critical workflows.
-- PDF/CSV adapter tests with synthetic Thai/English fixtures.
+- PDF/XLSX adapter tests with synthetic Thai/English fixtures, including workbook round trips and Excel/LibreOffice compatibility checks.
 - A small number of real-browser end-to-end checks for htmx and OCR interactions; choose the browser automation adapter when implementation begins.
 
 No Node-based build or runtime is required. A real browser is still required to verify the final human interface; server-rendered HTML alone does not prove browser behavior.

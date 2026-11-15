@@ -59,7 +59,7 @@ Required common fields:
 - `created_by`, `submitted_by`, `approved_by`, and decision timestamps where applicable.
 - Optional internal notes. These MUST be distinguished from PDF-visible remarks and excluded from exports by default.
 
-Drafts may retain editable structured party fields. On issue, the application MUST construct and freeze the complete snapshot used by PDF and CSV output. Updating a contact, company profile, item, tax default, or category MUST NOT mutate that snapshot.
+Drafts may retain editable structured party fields. On issue, the application MUST construct and freeze the complete snapshot used by PDF and XLSX output. Updating a contact, company profile, item, tax default, or category MUST NOT mutate that snapshot.
 
 ### 4.2 DocumentLine
 
@@ -148,19 +148,135 @@ The accepted expense stores ordinary document values plus provenance linking the
 
 ## 9. Export and audit records
 
-**ExportJob** records requester, filters, date basis, time zone, schema version, source-data version/timestamp, status, file manifest, checksums, row counts, and expiry. Export generation and download are audited.
+**ExportJob** records requester, filters, date basis, time zone, workbook schema version, source-data version/timestamp, status, filename, checksum, per-sheet row counts, and expiry. Export generation and download are audited.
 
-The accountant package follows [accounting-export.md](../../accounting-export.md):
+The accountant deliverable is **one `.xlsx` workbook**, schema version `1.0`. CSV output is out of scope for the MVP. The workbook is generated from the same reconciled export read model as the UI and contains no formulas, macros, external links, or hidden worksheets.
 
-- `sales.csv`: one row per issued sale or adjustment, excluding linked duplicate output.
-- `expenses.csv`: one row per approved expense or adjustment.
-- `expense-lines.csv`: one row per line/category allocation.
-- `payments.csv`: one row per payment allocation.
-- `tax.csv`: one row per tax component/detail.
-- `summary.csv`: explicitly named measures using the selected filters/date basis.
-- `manifest.json`: schema version, period, filters, basis, generated timestamp, counts, and source version.
+### Workbook conventions
 
-Document-level and line-level files MUST NOT be joined and summed in a way that multiplies totals. Exports include all matching records in deterministic order and reconcile with the application for identical filters.
+Sheets appear in this exact order, even when they contain no data rows:
+
+1. `ExpenseReport`
+2. `Sales`
+3. `ExpenseLines`
+4. `Payments`
+5. `Tax`
+6. `Summary`
+7. `Manifest`
+
+Cell conventions:
+
+- IDs, tax IDs, document numbers, references, categories, statuses, currency codes, and other identifiers are text cells. Preserve leading zeroes.
+- Dates are date cells formatted `YYYY-MM-DD`. Timestamps in `Manifest` are UTC text in RFC 3339 format.
+- Money is a numeric cell at satang precision, displayed with two decimal places and no thousands separator in the stored value.
+- Rates are numeric fractions; for example, 7% is stored as `0.07` and displayed as a percentage.
+- Counts, sequence numbers, and line numbers are integers.
+- Missing optional values are blank cells. Do not invent values or use `N/A` as a substitute for missing data.
+- Untrusted text is always written as a string cell, including text beginning with `=`, `+`, `-`, `@`, tabs, or control characters. It must never become a formula.
+- Every sheet has deterministic row ordering. Document sheets use document date, document number, then document ID; line sheets append line number; payment sheets use payment date, payment ID, then document ID.
+- Every sheet is present with its headers when empty, and `Manifest` records a zero row count for it.
+
+### `ExpenseReport`
+
+One data row represents one approved expense or signed expense adjustment. Draft, submitted, rejected, and voided records are excluded unless a future schema explicitly defines their inclusion.
+
+Fixed rows:
+
+| Row | Content |
+|---|---|
+| 1 | `Expense Summary` |
+| 2 | Company legal name |
+| 3 | `Tax ID: <company tax ID>` |
+| 4 | `Period: <YYYY-MM-DD> to <YYYY-MM-DD>` |
+| 5 | `Home Currency` merged across H:J; `Source Currency` merged across K:N; other cells blank |
+| 6 | Column headers defined below |
+
+Data starts at row 7. Freeze rows 1–6 and apply the table filter to A6:T6.
+
+| Column | Header | Type | Value |
+|---|---|---|---|
+| A | `No.` | Integer | One-based sequence within this export. |
+| B | `Document Date` | Date | Supplier bill/expense document date. |
+| C | `Document No.` | Text | Kimi Accounting expense number. |
+| D | `Tax ID` | Text | Supplier tax ID. |
+| E | `Supplier` | Text | Supplier legal/display name from the approved snapshot. |
+| F | `Project` | Text | Project name, or blank. |
+| G | `Head Office/Branch` | Text | Supplier head-office/branch identifier. |
+| H | `Amount` | Money | Home-currency taxable base after discounts and before VAT. |
+| I | `VAT` | Money | Home-currency VAT amount. |
+| J | `Grand Total` | Money | Home-currency taxable base plus VAT. |
+| K | `Currency` | Text | Source currency code; always `THB` in the MVP. |
+| L | `Exchange rate as of` | Date | Document date associated with the exchange rate. |
+| M | `Exchange rate` | Decimal | Source-to-home rate; always `1` in the MVP. |
+| N | `Grand Total` | Money | Source-currency taxable base plus VAT; equals column J in the MVP. |
+| O | `Expense Category` | Text | Category name for a single-category expense; `Split` for multiple categories. |
+| P | `Reference Document` | Text | Supplier document number, or blank. |
+| Q | `Internal Reference` | Text | User-supplied internal reference, or blank. |
+| R | `Status` | Text | Approved expense/adjustment status. |
+| S | `Remarks` | Text | Supplier-visible/general remarks, or blank. |
+| T | `Notes (for internal use)` | Text | Blank by default; included only when explicitly requested by an authorized exporter. |
+
+Withholding, linked purchase orders, line splits, and actual payment amounts are not encoded in columns H:J or N. They appear in the supporting sheets.
+
+### Supporting worksheet schemas
+
+Supporting sheets have headers on row 1, data from row 2, a frozen header row, and a filter across their defined columns.
+
+`Sales` — one row per issued invoice or signed sales adjustment; quotations, receipts, and linked duplicate tax output are excluded:
+
+```text
+Document ID | Document No. | Document Type | Issue Date | Tax Date |
+Customer | Tax ID | Head Office/Branch | Project | Source Document No. |
+Status | Currency | Subtotal | Discount | Taxable Base | VAT | Grand Total |
+Expected Withholding | Net Due | Amount Received | Outstanding |
+Adjustment Sign | Adjustment Reason
+```
+
+`ExpenseLines` — one row per expense line/category allocation. Summing this sheet by document must reconcile with `ExpenseReport` without multiplying document totals:
+
+```text
+Document ID | Document No. | Line No. | Description | Linked PO No. |
+Category | Account Mapping | Taxable Base | VAT | Grand Total
+```
+
+`Payments` — one row per payment allocation. Ordinary allocations are positive; reversals are negative and reference the original payment:
+
+```text
+Payment ID | Payment Date | Direction | Method | Document ID | Document No. |
+Cash Amount | Withholding Amount | Payment Reference | Reversed Payment ID
+```
+
+`Tax` — one row per document tax component:
+
+```text
+Document ID | Document No. | Document Type | Tax Component No. |
+Tax Invoice No. | Tax Invoice Date | Counterparty Tax ID | Head Office/Branch |
+Tax Treatment | Taxable Base | VAT Rate | VAT Amount |
+Withholding Base | Withholding Rate | Withholding Amount
+```
+
+`Summary` — one row per explicitly named measure. Amount meaning is determined by the measure, and every row states its date basis:
+
+```text
+Measure | Date Basis | Count | Amount | Currency
+```
+
+`Manifest` — one row per metadata field. `Filters` is a deterministic JSON text value; each sheet has a `Row count: <sheet name>` entry:
+
+```text
+Key | Value
+```
+
+Required manifest keys:
+
+```text
+Schema version | Exporter version | Company ID | Company legal name | Company tax ID |
+Period start | Period end | Date basis | Time zone | Filters | Generated at |
+Source-data timestamp | Source revision | Row count: ExpenseReport | Row count: Sales |
+Row count: ExpenseLines | Row count: Payments | Row count: Tax | Row count: Summary
+```
+
+The workbook checksum is stored in `ExportJob`, not inside the workbook itself. Document-level and line-level sheets MUST NOT be joined and summed in a way that multiplies totals. Exports include all matching records and reconcile with the application for identical filters.
 
 **AuditEvent** records actor user, optional agent/session identity, action, aggregate type/ID, timestamp, request/idempotency ID, reason, and material before/after changes. Sensitive values and file contents MUST be redacted. Issuance, approval, rejection, payment, void/correction, export, and permission-relevant changes always produce events.
 
