@@ -1,0 +1,261 @@
+package agent
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+)
+
+type CLI struct {
+	BaseURL string
+	Token   string
+	AgentID string
+	Client  *http.Client
+	Stdin   io.Reader
+	Stdout  io.Writer
+	Stderr  io.Writer
+}
+
+func (c *CLI) Run(ctx context.Context, args []string) int {
+	if len(args) < 2 || args[0] != "expense" {
+		return c.usage()
+	}
+	if c.Token == "" {
+		fmt.Fprintln(c.Stderr, "AGENTACCOUNT_TOKEN is required")
+		return 3
+	}
+	command := args[1]
+	if command == "approved-total" {
+		return c.approvedTotal(ctx, args[2:])
+	}
+	if command == "list" {
+		return c.list(ctx, args[2:])
+	}
+	if command == "get" && len(args) == 3 {
+		return c.request(ctx, http.MethodGet, "/api/v1/expenses/"+url.PathEscape(args[2]), nil, "")
+	}
+	if (command == "create" || command == "update") && len(args) >= 3 {
+		return c.edit(ctx, command, args[2:])
+	}
+	if (command == "submit" || command == "approve" || command == "reject") && len(args) >= 3 {
+		return c.transition(ctx, command, args[2:])
+	}
+	return c.usage()
+}
+
+func (c *CLI) usage() int {
+	fmt.Fprintln(c.Stderr, "usage: agentaccount expense create|list|get|update|submit|approve|reject|approved-total [flags]")
+	return 2
+}
+
+func (c *CLI) edit(ctx context.Context, command string, args []string) int {
+	flags := flag.NewFlagSet(command, flag.ContinueOnError)
+	flags.SetOutput(c.Stderr)
+	input := flags.String("input", "", "JSON input file, or - for stdin")
+	key := flags.String("idempotency-key", "", "company-scoped idempotency key")
+	output := flags.String("output", "json", "output format (json)")
+	version := flags.Uint64("version", 0, "expected expense version (update only)")
+	start := 1
+	if command == "create" {
+		start = 0
+	}
+	if err := flags.Parse(args[start:]); err != nil {
+		return 2
+	}
+	if *output != "json" || *input == "" || (command == "update" && *version == 0) {
+		return c.usage()
+	}
+	body, err := c.readInput(*input)
+	if err != nil {
+		fmt.Fprintln(c.Stderr, err)
+		return 2
+	}
+	path := "/api/v1/expenses"
+	method := http.MethodPost
+	if command == "update" {
+		var object map[string]any
+		decoder := json.NewDecoder(bytes.NewReader(body))
+		decoder.UseNumber()
+		if err := decoder.Decode(&object); err != nil {
+			fmt.Fprintln(c.Stderr, "invalid input JSON:", err)
+			return 2
+		}
+		object["expected_version"] = *version
+		body, err = json.Marshal(object)
+		if err != nil {
+			fmt.Fprintln(c.Stderr, err)
+			return 2
+		}
+		path += "/" + url.PathEscape(args[0])
+		method = http.MethodPatch
+	}
+	return c.request(ctx, method, path, body, *key)
+}
+
+func (c *CLI) transition(ctx context.Context, command string, args []string) int {
+	flags := flag.NewFlagSet(command, flag.ContinueOnError)
+	flags.SetOutput(c.Stderr)
+	version := flags.Uint64("version", 0, "expected expense version")
+	key := flags.String("idempotency-key", "", "company-scoped idempotency key")
+	reason := flags.String("reason", "", "rejection reason")
+	output := flags.String("output", "json", "output format (json)")
+	if err := flags.Parse(args[1:]); err != nil {
+		return 2
+	}
+	if *version == 0 || *output != "json" || (command == "reject" && strings.TrimSpace(*reason) == "") {
+		return c.usage()
+	}
+	body, _ := json.Marshal(map[string]any{"expected_version": *version, "reason": *reason})
+	path := "/api/v1/expenses/" + url.PathEscape(args[0]) + "/" + command
+	return c.request(ctx, http.MethodPost, path, body, *key)
+}
+
+func (c *CLI) list(ctx context.Context, args []string) int {
+	flags := flag.NewFlagSet("list", flag.ContinueOnError)
+	flags.SetOutput(c.Stderr)
+	status := flags.String("status", "", "status filter")
+	query := flags.String("query", "", "search text")
+	party := flags.String("party", "", "supplier ID or exact legal name")
+	project := flags.String("project", "", "project filter")
+	sortOption := flags.String("sort", "document_date_desc", "document_date_desc, document_date_asc, supplier_asc, gross_asc, or gross_desc")
+	page := flags.Int("page", 1, "one-based result page")
+	pageSize := flags.Int("page-size", 20, "results per page (1-100)")
+	from := flags.String("from", "", "first supplier document date (YYYY-MM-DD)")
+	to := flags.String("to", "", "last supplier document date (YYYY-MM-DD)")
+	output := flags.String("output", "json", "output format (json)")
+	if err := flags.Parse(args); err != nil {
+		return 2
+	}
+	if *output != "json" || *page < 1 || *pageSize < 1 || *pageSize > 100 {
+		return c.usage()
+	}
+	values := url.Values{}
+	for name, value := range map[string]string{"status": *status, "q": *query, "party": *party, "project": *project, "sort": *sortOption, "from": *from, "to": *to} {
+		if value != "" {
+			values.Set(name, value)
+		}
+	}
+	values.Set("page", strconv.Itoa(*page))
+	values.Set("page_size", strconv.Itoa(*pageSize))
+	return c.request(ctx, http.MethodGet, "/api/v1/expenses?"+values.Encode(), nil, "")
+}
+
+func (c *CLI) approvedTotal(ctx context.Context, args []string) int {
+	flags := flag.NewFlagSet("approved-total", flag.ContinueOnError)
+	flags.SetOutput(c.Stderr)
+	from := flags.String("from", "", "first supplier document date (YYYY-MM-DD)")
+	to := flags.String("to", "", "last supplier document date (YYYY-MM-DD)")
+	output := flags.String("output", "json", "output format (json)")
+	if err := flags.Parse(args); err != nil {
+		return 2
+	}
+	if *output != "json" {
+		return c.usage()
+	}
+	values := url.Values{}
+	if *from != "" {
+		values.Set("from", *from)
+	}
+	if *to != "" {
+		values.Set("to", *to)
+	}
+	return c.request(ctx, http.MethodGet, "/api/v1/reports/approved-expenses?"+values.Encode(), nil, "")
+}
+
+func (c *CLI) readInput(path string) ([]byte, error) {
+	if path == "-" {
+		return io.ReadAll(io.LimitReader(c.Stdin, 1<<20))
+	}
+	body, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read input: %w", err)
+	}
+	if len(body) > 1<<20 {
+		return nil, errors.New("input exceeds 1 MiB")
+	}
+	return body, nil
+}
+
+func (c *CLI) request(ctx context.Context, method, path string, body []byte, key string) int {
+	var reader io.Reader
+	if body != nil {
+		reader = bytes.NewReader(body)
+	}
+	request, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(c.BaseURL, "/")+path, reader)
+	if err != nil {
+		fmt.Fprintln(c.Stderr, err)
+		return 1
+	}
+	request.Header.Set("Authorization", "Bearer "+c.Token)
+	request.Header.Set("Accept", "application/json")
+	if body != nil {
+		request.Header.Set("Content-Type", "application/json")
+	}
+	if key != "" {
+		request.Header.Set("Idempotency-Key", key)
+	}
+	if c.AgentID != "" {
+		request.Header.Set("X-Agent-ID", c.AgentID)
+	}
+	client := c.Client
+	if client == nil {
+		client = http.DefaultClient
+	}
+	response, err := client.Do(request)
+	if err != nil {
+		fmt.Fprintln(c.Stderr, "request failed:", err)
+		return 1
+	}
+	defer response.Body.Close()
+	responseBody, err := io.ReadAll(io.LimitReader(response.Body, 4<<20))
+	if err != nil {
+		fmt.Fprintln(c.Stderr, "read response:", err)
+		return 1
+	}
+	if response.StatusCode >= 200 && response.StatusCode < 300 {
+		if !json.Valid(responseBody) {
+			fmt.Fprintln(c.Stderr, "server returned invalid JSON")
+			return 1
+		}
+		_, err = c.Stdout.Write(responseBody)
+		if err != nil {
+			fmt.Fprintln(c.Stderr, "write output:", err)
+			return 1
+		}
+		return 0
+	}
+	var failure struct {
+		Error struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(responseBody, &failure) == nil && failure.Error.Message != "" {
+		fmt.Fprintf(c.Stderr, "%s: %s\n", failure.Error.Code, failure.Error.Message)
+	} else {
+		fmt.Fprintf(c.Stderr, "server returned %s\n", response.Status)
+	}
+	switch response.StatusCode {
+	case http.StatusBadRequest:
+		return 2
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return 3
+	case http.StatusNotFound:
+		return 4
+	case http.StatusConflict:
+		return 5
+	case http.StatusServiceUnavailable:
+		return 6
+	default:
+		return 1
+	}
+}
