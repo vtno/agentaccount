@@ -1,0 +1,332 @@
+package httpapi
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"agentaccount/accounting"
+	"agentaccount/expense"
+	"agentaccount/party"
+)
+
+const sessionCookie = "kimi_demo_session"
+
+type pageData struct {
+	Actor    party.Actor
+	CSRF     string
+	Error    string
+	Expenses []expenseJSON
+	Expense  expenseJSON
+	Audit    []auditJSON
+	Report   accounting.ApprovedReport
+	Totals   totalsJSON
+	Input    draftJSON
+	Version  uint64
+	Status   string
+	Query    string
+	From     string
+	To       string
+	Key      string
+	Next     string
+}
+
+func (s *Server) browserSession(r *http.Request) (session, bool) {
+	cookie, err := r.Cookie(sessionCookie)
+	if err != nil {
+		return session{}, false
+	}
+	return s.sessions.get(cookie.Value)
+}
+
+func (s *Server) validCSRF(r *http.Request, current session) bool {
+	if err := r.ParseForm(); err != nil {
+		return false
+	}
+	token := r.Form.Get("csrf")
+	return token != "" && token == current.csrf
+}
+
+func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
+	s.render(w, http.StatusOK, "login", pageData{Next: r.URL.Query().Get("next")})
+}
+
+func (s *Server) login(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "Invalid sign-in form", http.StatusBadRequest)
+		return
+	}
+	actor, ok := s.auth.Actor(r.Form.Get("identity"))
+	if !ok {
+		s.render(w, http.StatusUnauthorized, "login", pageData{Error: "Choose a fictional demo identity.", Next: r.Form.Get("next")})
+		return
+	}
+	token, _, err := s.sessions.create(actor)
+	if err != nil {
+		http.Error(w, "Could not create session", http.StatusInternalServerError)
+		return
+	}
+	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: token, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
+	next := r.Form.Get("next")
+	if !strings.HasPrefix(next, "/") || strings.HasPrefix(next, "//") || strings.HasPrefix(next, "/api/") {
+		next = "/expenses"
+	}
+	http.Redirect(w, r, next, http.StatusSeeOther)
+}
+
+func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
+	current, ok := s.browserSession(r)
+	if !ok || !s.validCSRF(r, current) {
+		http.Error(w, "Invalid session", http.StatusForbidden)
+		return
+	}
+	cookie, _ := r.Cookie(sessionCookie)
+	s.sessions.delete(cookie.Value)
+	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteStrictMode})
+	http.Redirect(w, r, "/login", http.StatusSeeOther)
+}
+
+func (s *Server) webList(w http.ResponseWriter, r *http.Request, current session) {
+	filter, err := parseFilter(r)
+	if err != nil {
+		s.render(w, http.StatusBadRequest, "list", pageData{Actor: current.actor, CSRF: current.csrf, Error: err.Error()})
+		return
+	}
+	records, err := s.expenses.List(r.Context(), current.actor, filter)
+	if err != nil {
+		s.webError(w, r, current, err)
+		return
+	}
+	from, to, _ := parseDates(r)
+	report, err := s.expenses.ApprovedTotal(r.Context(), current.actor, from, to)
+	if err != nil {
+		s.webError(w, r, current, err)
+		return
+	}
+	result := make([]expenseJSON, len(records))
+	for i, record := range records {
+		result[i] = fromExpense(record)
+	}
+	s.render(w, http.StatusOK, "list", pageData{Actor: current.actor, CSRF: current.csrf, Expenses: result, Report: report,
+		Totals: fromTotals(report.Totals), Status: r.URL.Query().Get("status"), Query: r.URL.Query().Get("q"), From: r.URL.Query().Get("from"), To: r.URL.Query().Get("to")})
+}
+
+func (s *Server) webNew(w http.ResponseWriter, _ *http.Request, current session) {
+	if !current.actor.CanPrepare() {
+		http.Error(w, "A preparer role is required to create expenses.", http.StatusForbidden)
+		return
+	}
+	input := draftJSON{DocumentDate: s.now().UTC().Format("2006-01-02"), WithholdingRate: "0.00", Supplier: supplierJSON{SupplierID: "sup-demo", LegalName: "บริษัท สมมุติ จำกัด", TaxID: "0105551111111", Branch: "00000"},
+		Lines: []lineJSON{{Number: 1, CategoryCode: "SOFTWARE", CategoryName: "Software", Quantity: "1", Unit: "item", UnitPrice: "0.00", Discount: "0.00", VATTreatment: "excluded", VATRate: "7.00"}}}
+	s.renderEditor(w, http.StatusOK, current, input, expenseJSON{}, "", nil)
+}
+
+func (s *Server) webCreate(w http.ResponseWriter, r *http.Request, current session) {
+	input := formDraft(r)
+	draft, err := toDraft(input)
+	if err == nil {
+		var record expense.Expense
+		record, err = s.expenses.Create(r.Context(), current.actor, draft, r.Form.Get("idempotency_key"))
+		if err == nil {
+			http.Redirect(w, r, "/expenses/"+record.ID, http.StatusSeeOther)
+			return
+		}
+	}
+	s.renderEditor(w, http.StatusBadRequest, current, input, expenseJSON{}, err.Error(), nil)
+}
+
+func (s *Server) webPreview(w http.ResponseWriter, r *http.Request, current session) {
+	input := formDraft(r)
+	draft, err := toDraft(input)
+	var totals *totalsJSON
+	if err == nil {
+		var record expense.Expense
+		record, err = expense.New("preview", current.actor, draft, s.now())
+		if err == nil {
+			calculated, calculateErr := record.Totals()
+			if calculateErr == nil {
+				value := fromTotals(calculated)
+				totals = &value
+			}
+		}
+	}
+	message := ""
+	if err != nil {
+		message = err.Error()
+	}
+	s.renderEditor(w, http.StatusOK, current, input, expenseJSON{ID: r.Form.Get("id"), Version: versionForm(r)}, message, totals)
+}
+
+func (s *Server) webExpense(w http.ResponseWriter, r *http.Request, current session, remainder string) {
+	parts := strings.Split(strings.Trim(remainder, "/"), "/")
+	id := parts[0]
+	if len(parts) == 1 && r.Method == http.MethodGet {
+		s.webDetail(w, r, current, id, "")
+		return
+	}
+	if len(parts) == 2 && parts[1] == "edit" {
+		switch r.Method {
+		case http.MethodGet:
+			record, err := s.expenses.Get(r.Context(), current.actor, id)
+			if err != nil {
+				s.webError(w, r, current, err)
+				return
+			}
+			s.renderEditor(w, http.StatusOK, current, draftFromExpense(fromExpense(record)), fromExpense(record), "", nil)
+		case http.MethodPost:
+			s.webUpdate(w, r, current, id)
+		default:
+			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		}
+		return
+	}
+	if len(parts) == 2 && r.Method == http.MethodPost {
+		version, err := expectedVersion(r.Form.Get("version"))
+		if err != nil {
+			s.webDetail(w, r, current, id, err.Error())
+			return
+		}
+		var record expense.Expense
+		switch parts[1] {
+		case "submit":
+			record, err = s.expenses.Submit(r.Context(), current.actor, id, version, r.Form.Get("idempotency_key"))
+		case "approve":
+			record, err = s.expenses.Approve(r.Context(), current.actor, id, version, r.Form.Get("idempotency_key"))
+		case "reject":
+			record, err = s.expenses.Reject(r.Context(), current.actor, id, version, r.Form.Get("reason"), r.Form.Get("idempotency_key"))
+		default:
+			http.NotFound(w, r)
+			return
+		}
+		if err != nil {
+			s.webDetail(w, r, current, id, err.Error())
+			return
+		}
+		http.Redirect(w, r, "/expenses/"+record.ID, http.StatusSeeOther)
+		return
+	}
+	http.NotFound(w, r)
+}
+
+func (s *Server) webUpdate(w http.ResponseWriter, r *http.Request, current session, id string) {
+	input := formDraft(r)
+	draft, err := toDraft(input)
+	version, versionErr := expectedVersion(r.Form.Get("version"))
+	if err == nil {
+		err = versionErr
+	}
+	if err == nil {
+		var record expense.Expense
+		record, err = s.expenses.Update(r.Context(), current.actor, id, version, draft, r.Form.Get("idempotency_key"))
+		if err == nil {
+			http.Redirect(w, r, "/expenses/"+record.ID, http.StatusSeeOther)
+			return
+		}
+	}
+	s.renderEditor(w, http.StatusBadRequest, current, input, expenseJSON{ID: id, Version: version}, err.Error(), nil)
+}
+
+func (s *Server) webDetail(w http.ResponseWriter, r *http.Request, current session, id, message string) {
+	record, err := s.expenses.Get(r.Context(), current.actor, id)
+	if err != nil {
+		s.webError(w, r, current, err)
+		return
+	}
+	events, err := s.expenses.Audit(r.Context(), current.actor, id)
+	if err != nil {
+		s.webError(w, r, current, err)
+		return
+	}
+	status := http.StatusOK
+	if message != "" {
+		status = http.StatusConflict
+	}
+	s.render(w, status, "detail", pageData{Actor: current.actor, CSRF: current.csrf, Expense: fromExpense(record), Audit: fromAudit(events), Error: message, Key: mustToken()})
+}
+
+func (s *Server) renderEditor(w http.ResponseWriter, status int, current session, input draftJSON, record expenseJSON, message string, totals *totalsJSON) {
+	for len(input.Lines) < 5 {
+		input.Lines = append(input.Lines, lineJSON{Number: len(input.Lines) + 1, Quantity: "1", Discount: "0.00", VATTreatment: "none", VATRate: "0.00"})
+	}
+	for i := range input.Lines {
+		input.Lines[i].Number = i + 1
+	}
+	if totals == nil && message == "" {
+		if draft, err := toDraft(input); err == nil {
+			candidate, err := expense.New("preview", current.actor, draft, s.now())
+			if err == nil {
+				if calculated, err := candidate.Totals(); err == nil {
+					value := fromTotals(calculated)
+					totals = &value
+				}
+			}
+		}
+	}
+	data := pageData{Actor: current.actor, CSRF: current.csrf, Input: input, Expense: record, Version: record.Version, Error: message, Key: mustToken()}
+	if totals != nil {
+		data.Totals = *totals
+	}
+	s.render(w, status, "editor", data)
+}
+
+func (s *Server) render(w http.ResponseWriter, status int, name string, data pageData) {
+	var output bytes.Buffer
+	if err := s.templates.ExecuteTemplate(&output, name, data); err != nil {
+		http.Error(w, "Template rendering failed", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(status)
+	_, _ = w.Write(output.Bytes())
+}
+
+func (s *Server) webError(w http.ResponseWriter, _ *http.Request, current session, err error) {
+	status := http.StatusInternalServerError
+	if errors.Is(err, accounting.ErrNotFound) {
+		status = http.StatusNotFound
+	}
+	s.render(w, status, "error", pageData{Actor: current.actor, CSRF: current.csrf, Error: err.Error()})
+}
+
+func formDraft(r *http.Request) draftJSON {
+	input := draftJSON{
+		Supplier:     supplierJSON{SupplierID: r.Form.Get("supplier_id"), LegalName: r.Form.Get("supplier_name"), TaxID: r.Form.Get("supplier_tax_id"), Branch: r.Form.Get("supplier_branch"), Address: r.Form.Get("supplier_address")},
+		DocumentDate: r.Form.Get("document_date"), SupplierDocumentNumber: r.Form.Get("supplier_document_number"), Project: r.Form.Get("project"),
+		Reference: r.Form.Get("reference"), Remarks: r.Form.Get("remarks"), InternalNotes: r.Form.Get("internal_notes"), WithholdingRate: r.Form.Get("withholding_rate"),
+	}
+	for i := range 5 {
+		prefix := "line_" + strconv.Itoa(i) + "_"
+		description := strings.TrimSpace(r.Form.Get(prefix + "description"))
+		category := r.Form.Get(prefix + "category")
+		if description == "" && category == "" && r.Form.Get(prefix+"unit_price") == "" {
+			continue
+		}
+		categoryCode, categoryName, _ := strings.Cut(category, "|")
+		input.Lines = append(input.Lines, lineJSON{Number: i + 1, Description: description, CategoryCode: categoryCode, CategoryName: categoryName,
+			Quantity: r.Form.Get(prefix + "quantity"), Unit: r.Form.Get(prefix + "unit"), UnitPrice: r.Form.Get(prefix + "unit_price"),
+			Discount: r.Form.Get(prefix + "discount"), VATTreatment: r.Form.Get(prefix + "vat_treatment"), VATRate: r.Form.Get(prefix + "vat_rate")})
+	}
+	return input
+}
+
+func draftFromExpense(record expenseJSON) draftJSON {
+	return draftJSON{Supplier: record.Supplier, DocumentDate: record.DocumentDate, SupplierDocumentNumber: record.SupplierDocumentNumber,
+		Project: record.Project, Reference: record.Reference, Remarks: record.Remarks, InternalNotes: record.InternalNotes,
+		WithholdingRate: record.WithholdingRate, Lines: record.Lines}
+}
+
+func versionForm(r *http.Request) uint64 {
+	value, _ := strconv.ParseUint(r.Form.Get("version"), 10, 64)
+	return value
+}
+
+func mustToken() string {
+	value, err := randomToken()
+	if err != nil {
+		panic(fmt.Sprintf("generate form token: %v", err))
+	}
+	return value
+}

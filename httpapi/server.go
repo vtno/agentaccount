@@ -1,0 +1,101 @@
+package httpapi
+
+import (
+	"embed"
+	"html/template"
+	"net/http"
+	"strings"
+	"time"
+
+	"agentaccount/accounting"
+)
+
+//go:embed templates/*.html static/app.css
+var assets embed.FS
+
+type Server struct {
+	expenses  *accounting.Expenses
+	auth      Authenticator
+	templates *template.Template
+	sessions  sessionStore
+	now       func() time.Time
+}
+
+func New(expenses *accounting.Expenses, auth Authenticator) (*Server, error) {
+	templates, err := template.New("pages").Funcs(template.FuncMap{
+		"dict": func(values ...any) map[string]any {
+			result := map[string]any{}
+			for i := 0; i+1 < len(values); i += 2 {
+				key, _ := values[i].(string)
+				result[key] = values[i+1]
+			}
+			return result
+		},
+	}).ParseFS(assets, "templates/*.html")
+	if err != nil {
+		return nil, err
+	}
+	return &Server{expenses: expenses, auth: auth, templates: templates, now: time.Now}, nil
+}
+
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = w.Write([]byte("ok\n"))
+	})
+	mux.HandleFunc("GET /static/app.css", s.staticCSS)
+	mux.HandleFunc("GET /login", s.loginPage)
+	mux.HandleFunc("POST /login", s.login)
+	mux.HandleFunc("POST /logout", s.logout)
+	mux.HandleFunc("/api/v1/", s.handleAPI)
+	mux.HandleFunc("/", s.web)
+	return securityHeaders(mux)
+}
+
+func (s *Server) staticCSS(w http.ResponseWriter, _ *http.Request) {
+	content, _ := assets.ReadFile("static/app.css")
+	w.Header().Set("Content-Type", "text/css; charset=utf-8")
+	w.Header().Set("Cache-Control", "public, max-age=3600")
+	_, _ = w.Write(content)
+}
+
+func securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Referrer-Policy", "same-origin")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self'; img-src 'self' data:; base-uri 'self'; frame-ancestors 'none'; form-action 'self'")
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) web(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == "/" {
+		http.Redirect(w, r, "/expenses", http.StatusSeeOther)
+		return
+	}
+	current, ok := s.browserSession(r)
+	if !ok {
+		http.Redirect(w, r, "/login?next="+r.URL.RequestURI(), http.StatusSeeOther)
+		return
+	}
+	if r.Method == http.MethodPost && !s.validCSRF(r, current) {
+		http.Error(w, "The form expired. Return to the expense and try again.", http.StatusForbidden)
+		return
+	}
+	path := strings.TrimSuffix(r.URL.Path, "/")
+	switch {
+	case path == "/expenses" && r.Method == http.MethodGet:
+		s.webList(w, r, current)
+	case path == "/expenses/new" && r.Method == http.MethodGet:
+		s.webNew(w, r, current)
+	case path == "/expenses" && r.Method == http.MethodPost:
+		s.webCreate(w, r, current)
+	case path == "/expenses/preview" && r.Method == http.MethodPost:
+		s.webPreview(w, r, current)
+	case strings.HasPrefix(path, "/expenses/"):
+		s.webExpense(w, r, current, strings.TrimPrefix(path, "/expenses/"))
+	default:
+		http.NotFound(w, r)
+	}
+}
