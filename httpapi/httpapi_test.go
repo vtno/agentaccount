@@ -42,8 +42,10 @@ func testServer(t *testing.T) http.Handler {
 		"demo-preparer":  {UserID: "user-preparer", CompanyID: "company-test", Role: party.RolePreparer},
 		"demo-approver":  {UserID: "user-approver", CompanyID: "company-test", Role: party.RoleApprover},
 	})
-	service := accounting.NewExpenses(store, testClock{}, &testIDs{})
-	server, err := httpapi.New(service, auth)
+	ids := &testIDs{}
+	expenses := accounting.NewExpenses(store, testClock{}, ids)
+	payments := accounting.NewPayments(store, testClock{}, ids)
+	server, err := httpapi.NewWithPayments(expenses, payments, auth)
 	if err != nil {
 		t.Fatal(err)
 	}

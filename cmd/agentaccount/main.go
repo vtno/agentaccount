@@ -40,7 +40,7 @@ func main() {
 
 func run(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: agentaccount serve [-addr 127.0.0.1:8080] [-db FILE] | expense COMMAND [flags]")
+		fmt.Fprintln(os.Stderr, "usage: agentaccount serve [-addr 127.0.0.1:8080] [-db FILE] | expense|payment|payable COMMAND [flags]")
 		return 2
 	}
 	if args[0] == "serve" {
@@ -68,7 +68,7 @@ func serve(args []string) int {
 	flags.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: agentaccount serve [-addr 127.0.0.1:8080] [-db FILE]")
 		fmt.Fprintln(os.Stderr, "Local demo: sign in at /login as a fictional preparer or approver.")
-		fmt.Fprintln(os.Stderr, "CLI tokens: demo-preparer or demo-approver in AGENTACCOUNT_TOKEN.")
+		fmt.Fprintln(os.Stderr, "CLI tokens: demo-preparer, demo-approver, or demo-owner in AGENTACCOUNT_TOKEN.")
 		fmt.Fprintln(os.Stderr, "Use real authentication and TLS before any non-local deployment.")
 	}
 	if err := flags.Parse(args); err != nil {
@@ -85,9 +85,12 @@ func serve(args []string) int {
 	auth := httpapi.NewDemoAuth(map[string]party.Actor{
 		"demo-preparer": {UserID: "user-ploy-preparer", CompanyID: "company-demo-th", Role: party.RolePreparer},
 		"demo-approver": {UserID: "user-arthit-approver", CompanyID: "company-demo-th", Role: party.RoleApprover},
+		"demo-owner":    {UserID: "user-owner", CompanyID: "company-demo-th", Role: party.RoleOwner},
 	})
-	expenses := accounting.NewExpenses(store, systemClock{}, randomIDs{})
-	handler, err := httpapi.New(expenses, auth)
+	ids := randomIDs{}
+	expenses := accounting.NewExpenses(store, systemClock{}, ids)
+	payments := accounting.NewPayments(store, systemClock{}, ids)
+	handler, err := httpapi.NewWithPayments(expenses, payments, auth)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "initialize web assets:", err)
 		return 1

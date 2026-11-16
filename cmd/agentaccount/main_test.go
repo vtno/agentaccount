@@ -38,11 +38,14 @@ func TestRealCLIThroughHTTP(t *testing.T) {
 	}
 	defer store.Close()
 	auth := httpapi.NewDemoAuth(map[string]party.Actor{
-		"prep": {UserID: "cli-preparer", CompanyID: "cli-company", Role: party.RolePreparer},
-		"appr": {UserID: "cli-approver", CompanyID: "cli-company", Role: party.RoleApprover},
+		"prep":  {UserID: "cli-preparer", CompanyID: "cli-company", Role: party.RolePreparer},
+		"appr":  {UserID: "cli-approver", CompanyID: "cli-company", Role: party.RoleApprover},
+		"owner": {UserID: "cli-owner", CompanyID: "cli-company", Role: party.RoleOwner},
 	})
-	service := accounting.NewExpenses(store, cliClock{}, &cliIDs{})
-	handler, err := httpapi.New(service, auth)
+	ids := &cliIDs{}
+	service := accounting.NewExpenses(store, cliClock{}, ids)
+	payments := accounting.NewPayments(store, cliClock{}, ids)
+	handler, err := httpapi.NewWithPayments(service, payments, auth)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,6 +112,106 @@ func TestRealCLIThroughHTTP(t *testing.T) {
 	code, fetched, _, _ := run("appr", "expense", "get", "exp-cli-001")
 	if code != 0 || fetched["expense"].(map[string]any)["version"] != float64(3) {
 		t.Fatalf("get = %d %+v", code, fetched)
+	}
+
+	writeInput := func(name, content string) string {
+		t.Helper()
+		path := filepath.Join(t.TempDir(), name)
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	firstPaymentInput := writeInput("payment-1.json", `{"payment_date":"2026-11-15","method":"bank_transfer","reference":"CLI-PAY-1","cash":"100.00","allocations":[{"expense_id":"exp-cli-001","cash":"100.00","confirmed_withholding":"0.00"}]}`)
+	code, createdPayment, stdout, stderr := run("owner", "payment", "create", "--input", firstPaymentInput, "--idempotency-key", "cli-pay-1", "--output", "json")
+	firstPayment := createdPayment["payment"].(map[string]any)
+	if code != 0 || stderr != "" || stdout == "" || firstPayment["cash"] != "100.00" || firstPayment["status"] != "recorded" || len(firstPayment["next_actions"].([]any)) != 1 {
+		t.Fatalf("CLI payment create code=%d stdout=%s stderr=%s", code, stdout, stderr)
+	}
+	firstPaymentID := firstPayment["id"].(string)
+	code, replayedPayment, _, _ := run("owner", "payment", "create", "--input", firstPaymentInput, "--idempotency-key", "cli-pay-1")
+	if code != 0 || replayedPayment["payment"].(map[string]any)["id"] != firstPaymentID {
+		t.Fatalf("CLI payment replay = %d %+v", code, replayedPayment)
+	}
+	code, _, deniedOut, _ := run("prep", "payment", "create", "--input", firstPaymentInput, "--idempotency-key", "cli-pay-1")
+	if code != 3 || deniedOut != "" {
+		t.Fatalf("CLI denied payment replay code=%d stdout=%q", code, deniedOut)
+	}
+	changedPaymentInput := writeInput("payment-changed.json", `{"payment_date":"2026-11-15","method":"bank_transfer","reference":"CLI-PAY-CHANGED","cash":"100.00","allocations":[{"expense_id":"exp-cli-001","cash":"100.00","confirmed_withholding":"0.00"}]}`)
+	code, _, paymentConflictOut, paymentConflictErr := run("owner", "payment", "create", "--input", changedPaymentInput, "--idempotency-key", "cli-pay-1")
+	if code != 5 || paymentConflictOut != "" || !strings.Contains(paymentConflictErr, "conflict") {
+		t.Fatalf("CLI payment conflict code=%d stdout=%q stderr=%q", code, paymentConflictOut, paymentConflictErr)
+	}
+	secondPaymentInput := writeInput("payment-2.json", `{"payment_date":"2026-11-15","method":"bank_transfer","reference":"CLI-PAY-2","cash":"1037.00","allocations":[{"expense_id":"exp-cli-001","cash":"1037.00","confirmed_withholding":"33.00","withholding_reference":"CLI-WHT-CERT"}]}`)
+	code, secondPayment, _, _ := run("appr", "payment", "create", "--input", secondPaymentInput, "--idempotency-key", "cli-pay-2")
+	if code != 0 || secondPayment["payment"].(map[string]any)["allocations"].([]any)[0].(map[string]any)["confirmed_withholding"] != "33.00" {
+		t.Fatalf("CLI second payment = %d %+v", code, secondPayment)
+	}
+	code, fetchedPayment, _, _ := run("prep", "payment", "get", firstPaymentID, "--output", "json")
+	if code != 0 || fetchedPayment["payment"].(map[string]any)["id"] != firstPaymentID || len(fetchedPayment["payment"].(map[string]any)["next_actions"].([]any)) != 0 {
+		t.Fatalf("CLI payment get = %d %+v", code, fetchedPayment)
+	}
+	code, history, _, _ := run("prep", "payment", "history", "exp-cli-001", "--output", "json")
+	if code != 0 || history["count"] != float64(2) {
+		t.Fatalf("CLI payment history = %d %+v", code, history)
+	}
+	code, payableList, _, _ := run("prep", "payable", "list", "--party", "sup-cli", "--status", "settled", "--from", "2026-11-14", "--to", "2026-11-14", "--sort", "document_date_asc", "--page", "1", "--page-size", "1", "--output", "json")
+	payable := payableList["payables"].([]any)[0].(map[string]any)
+	if code != 0 || payableList["total"] != float64(1) || payable["gross"] != "1170.00" || payable["outstanding_total"] != "0.00" {
+		t.Fatalf("CLI payable list = %d %+v", code, payableList)
+	}
+	code, reversedPayment, _, _ := run("owner", "payment", "reverse", firstPaymentID, "--reason", "Duplicate CLI transfer", "--idempotency-key", "cli-reverse-1", "--output", "json")
+	reversal := reversedPayment["payment"].(map[string]any)["reversal"].(map[string]any)
+	if code != 0 || reversal["allocations"].([]any)[0].(map[string]any)["cash"] != "-100.00" {
+		t.Fatalf("CLI payment reverse = %d %+v", code, reversedPayment)
+	}
+	code, history, _, _ = run("prep", "payment", "history", "exp-cli-001")
+	if code != 0 || history["payments"].([]any)[0].(map[string]any)["reversal"] == nil {
+		t.Fatalf("CLI reversed history = %d %+v", code, history)
+	}
+	code, outstanding, _, _ := run("prep", "payable", "list", "--outstanding", "--party", "sup-cli", "--status", "partially_paid", "--sort", "outstanding_total_desc", "--page", "1", "--page-size", "1")
+	payable = outstanding["payables"].([]any)[0].(map[string]any)
+	if code != 0 || outstanding["outstanding_only"] != true || payable["outstanding_cash"] != "100.00" {
+		t.Fatalf("CLI outstanding list = %d %+v", code, outstanding)
+	}
+	invalidPaymentInput := writeInput("payment-invalid.json", `{"payment_date":"2026-11-15","method":"bank_transfer","reference":"CLI-PAY-INVALID","cash":"2000.00","allocations":[{"expense_id":"exp-cli-001","cash":"2000.00","confirmed_withholding":"0.00"}]}`)
+	code, _, invalidOut, invalidErr := run("appr", "payment", "create", "--input", invalidPaymentInput, "--idempotency-key", "cli-pay-invalid")
+	if code != 2 || invalidOut != "" || !strings.Contains(invalidErr, "allocations[0].cash") {
+		t.Fatalf("CLI payment validation code=%d stdout=%q stderr=%q", code, invalidOut, invalidErr)
+	}
+	code, _, missingPaymentOut, _ := run("prep", "payment", "get", "missing-payment")
+	if code != 4 || missingPaymentOut != "" {
+		t.Fatalf("CLI missing payment code=%d stdout=%q", code, missingPaymentOut)
+	}
+
+	withheldContent := strings.Replace(content, `"CLI-001"`, `"CLI-WHT-001"`, 1)
+	withheldContent = strings.Replace(withheldContent, `"withholding_rate":"3"`, `"withholding_rate":"100"`, 1)
+	withheldContent = strings.Replace(withheldContent, `"vat_treatment":"excluded","vat_rate":"7"`, `"vat_treatment":"none","vat_rate":"0"`, 1)
+	withheldExpenseInput := writeInput("expense-withheld.json", withheldContent)
+	code, withheldExpense, _, _ := run("prep", "expense", "create", "--input", withheldExpenseInput, "--idempotency-key", "cli-create-withheld")
+	withheldExpenseID := withheldExpense["expense"].(map[string]any)["id"].(string)
+	if code != 0 || withheldExpense["expense"].(map[string]any)["totals"].(map[string]any)["gross"] != "1100.00" {
+		t.Fatalf("CLI withheld expense = %d %+v", code, withheldExpense)
+	}
+	code, _, _, _ = run("prep", "expense", "submit", withheldExpenseID, "--version", "1", "--idempotency-key", "cli-submit-withheld")
+	if code != 0 {
+		t.Fatalf("CLI withheld submit = %d", code)
+	}
+	code, _, _, _ = run("appr", "expense", "approve", withheldExpenseID, "--version", "2", "--idempotency-key", "cli-approve-withheld")
+	if code != 0 {
+		t.Fatalf("CLI withheld approve = %d", code)
+	}
+	withholdingInput := writeInput("withholding.json", fmt.Sprintf(`{"payment_date":"2026-11-15","reference":"CLI-WHT-SETTLEMENT","allocations":[{"expense_id":%q,"confirmed_withholding":"1100.00","withholding_reference":"CLI-WHT-FULL-CERT"}]}`, withheldExpenseID))
+	code, withheldPayment, _, _ := run("owner", "payment", "settle-withholding", "--input", withholdingInput, "--idempotency-key", "cli-settle-withheld", "--output", "json")
+	withheld := withheldPayment["payment"].(map[string]any)
+	_, hasDirection := withheld["direction"]
+	_, hasMethod := withheld["method"]
+	if code != 0 || withheld["kind"] != "withholding_settlement" || withheld["cash"] != "0.00" || hasDirection || hasMethod {
+		t.Fatalf("CLI withholding settlement = %d %+v", code, withheldPayment)
+	}
+	code, withheldHistory, _, _ := run("prep", "payment", "history", withheldExpenseID)
+	if code != 0 || withheldHistory["count"] != float64(1) || withheldHistory["payments"].([]any)[0].(map[string]any)["kind"] != "withholding_settlement" {
+		t.Fatalf("CLI withholding history = %d %+v", code, withheldHistory)
 	}
 
 	code, _, conflictOut, conflictErr := run("prep", "expense", "update", "exp-cli-001", "--input", input, "--version", "3")

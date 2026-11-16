@@ -26,12 +26,21 @@ type CLI struct {
 }
 
 func (c *CLI) Run(ctx context.Context, args []string) int {
-	if len(args) < 2 || args[0] != "expense" {
+	if len(args) < 2 {
+		return c.usage()
+	}
+	if args[0] != "expense" && args[0] != "payment" && args[0] != "payable" {
 		return c.usage()
 	}
 	if c.Token == "" {
 		fmt.Fprintln(c.Stderr, "AGENTACCOUNT_TOKEN is required")
 		return 3
+	}
+	if args[0] == "payment" {
+		return c.payment(ctx, args[1:])
+	}
+	if args[0] == "payable" {
+		return c.payable(ctx, args[1:])
 	}
 	command := args[1]
 	if command == "approved-total" {
@@ -54,6 +63,8 @@ func (c *CLI) Run(ctx context.Context, args []string) int {
 
 func (c *CLI) usage() int {
 	fmt.Fprintln(c.Stderr, "usage: agentaccount expense create|list|get|update|submit|approve|reject|approved-total [flags]")
+	fmt.Fprintln(c.Stderr, "       agentaccount payment create|settle-withholding|reverse|get|history [flags]")
+	fmt.Fprintln(c.Stderr, "       agentaccount payable list [flags]")
 	return 2
 }
 

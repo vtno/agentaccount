@@ -15,6 +15,7 @@ var assets embed.FS
 
 type Server struct {
 	expenses  *accounting.Expenses
+	payments  *accounting.Payments
 	auth      Authenticator
 	templates *template.Template
 	sessions  sessionStore
@@ -36,6 +37,15 @@ func New(expenses *accounting.Expenses, auth Authenticator) (*Server, error) {
 		return nil, err
 	}
 	return &Server{expenses: expenses, auth: auth, templates: templates, now: time.Now}, nil
+}
+
+func NewWithPayments(expenses *accounting.Expenses, payments *accounting.Payments, auth Authenticator) (*Server, error) {
+	server, err := New(expenses, auth)
+	if err != nil {
+		return nil, err
+	}
+	server.payments = payments
+	return server, nil
 }
 
 func (s *Server) Handler() http.Handler {

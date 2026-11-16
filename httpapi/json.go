@@ -66,7 +66,7 @@ type actionJSON struct {
 	Action          string `json:"action"`
 	Method          string `json:"method"`
 	Href            string `json:"href"`
-	ExpectedVersion uint64 `json:"expected_version"`
+	ExpectedVersion uint64 `json:"expected_version,omitempty"`
 }
 
 type expenseJSON struct {

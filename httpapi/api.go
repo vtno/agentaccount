@@ -14,6 +14,7 @@ import (
 	"agentaccount/expense"
 	"agentaccount/money"
 	"agentaccount/party"
+	"agentaccount/payment"
 	"agentaccount/tax"
 )
 
@@ -21,12 +22,13 @@ type errorBody struct {
 	Error errorDetail `json:"error"`
 }
 type errorDetail struct {
-	Code           string `json:"code"`
-	Message        string `json:"message"`
-	CurrentStatus  string `json:"current_status,omitempty"`
-	CurrentVersion uint64 `json:"current_version,omitempty"`
-	Field          string `json:"field,omitempty"`
-	LineIndex      *int   `json:"line_index,omitempty"`
+	Code            string `json:"code"`
+	Message         string `json:"message"`
+	CurrentStatus   string `json:"current_status,omitempty"`
+	CurrentVersion  uint64 `json:"current_version,omitempty"`
+	Field           string `json:"field,omitempty"`
+	LineIndex       *int   `json:"line_index,omitempty"`
+	AllocationIndex *int   `json:"allocation_index,omitempty"`
 }
 
 func (s *Server) handleAPI(w http.ResponseWriter, r *http.Request) {
@@ -44,6 +46,16 @@ func (s *Server) handleAPI(w http.ResponseWriter, r *http.Request) {
 		s.apiList(w, r, actor)
 	case path == "/reports/approved-expenses" && r.Method == http.MethodGet:
 		s.apiApprovedTotal(w, r, actor)
+	case path == "/payments" && s.payments != nil:
+		s.apiPayments(w, r, actor)
+	case path == "/payments/withholding-settlements" && s.payments != nil:
+		s.apiWithholdingSettlements(w, r, actor)
+	case strings.HasPrefix(path, "/payments/") && s.payments != nil:
+		s.apiPayment(w, r, actor, strings.TrimPrefix(path, "/payments/"))
+	case path == "/payables" && r.Method == http.MethodGet && s.payments != nil:
+		s.apiPayables(w, r, actor, false)
+	case path == "/payables/outstanding" && r.Method == http.MethodGet && s.payments != nil:
+		s.apiPayables(w, r, actor, true)
 	case strings.HasPrefix(path, "/expenses/"):
 		s.apiExpense(w, r, actor, strings.TrimPrefix(path, "/expenses/"))
 	default:
@@ -114,6 +126,10 @@ func (s *Server) apiExpense(w http.ResponseWriter, r *http.Request, actor party.
 	}
 	if len(parts) == 2 && parts[1] == "audit" && r.Method == http.MethodGet {
 		s.apiAudit(w, r, actor, id)
+		return
+	}
+	if len(parts) == 2 && parts[1] == "payments" && r.Method == http.MethodGet && s.payments != nil {
+		s.apiPaymentHistory(w, r, actor, id)
 		return
 	}
 	if len(parts) != 2 || r.Method != http.MethodPost {
@@ -198,11 +214,11 @@ func (s *Server) apiApprovedTotal(w http.ResponseWriter, r *http.Request, actor 
 func (s *Server) writeServiceError(w http.ResponseWriter, r *http.Request, actor party.Actor, id string, err error) {
 	status, code := http.StatusInternalServerError, "internal_error"
 	switch {
-	case errors.Is(err, expense.ErrPermission):
+	case errors.Is(err, expense.ErrPermission), errors.Is(err, accounting.ErrPaymentPermission):
 		status, code = http.StatusForbidden, "permission_denied"
-	case errors.Is(err, expense.ErrInvalid):
+	case errors.Is(err, expense.ErrInvalid), errors.Is(err, payment.ErrInvalid):
 		status, code = http.StatusBadRequest, "validation_failed"
-	case errors.Is(err, expense.ErrInvalidTransition):
+	case errors.Is(err, expense.ErrInvalidTransition), errors.Is(err, payment.ErrAlreadyReversed):
 		status, code = http.StatusConflict, "invalid_transition"
 	case errors.Is(err, expense.ErrSelfApproval):
 		status, code = http.StatusForbidden, "self_approval_denied"
@@ -221,7 +237,25 @@ func (s *Server) writeServiceError(w http.ResponseWriter, r *http.Request, actor
 	if status == http.StatusConflict && id != "" {
 		if record, getErr := s.expenses.Get(r.Context(), actor, id); getErr == nil {
 			current = &record
+		} else if s.payments != nil {
+			if record, getErr := s.payments.Get(r.Context(), actor, id); getErr == nil {
+				detail := errorDetail{Code: code, Message: message, CurrentStatus: "recorded", CurrentVersion: 1}
+				if record.Reversal != nil {
+					detail.CurrentStatus, detail.CurrentVersion = "reversed", 2
+				}
+				writeJSON(w, status, errorBody{Error: detail})
+				return
+			}
 		}
+	}
+	var paymentValidation *payment.ValidationError
+	if errors.As(err, &paymentValidation) {
+		detail := errorDetail{Code: code, Message: message, Field: paymentValidation.Field}
+		if paymentValidation.Allocation >= 0 {
+			detail.AllocationIndex = &paymentValidation.Allocation
+		}
+		writeJSON(w, status, errorBody{Error: detail})
+		return
 	}
 	var validation *expense.ValidationError
 	if errors.As(err, &validation) {
