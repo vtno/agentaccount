@@ -170,7 +170,7 @@ func TestRealBrowserHTMXMultiLineWorkflowAndUIStandards(t *testing.T) {
 	run(chromedp.EmulateViewport(390, 844))
 	var tooSmall []string
 	run(chromedp.Evaluate(`
-		Array.from(document.querySelectorAll('button,input:not([type=hidden]),select,textarea,.nav-links a'))
+		Array.from(document.querySelectorAll('button,input:not([type=hidden]):not([type=radio]):not([type=checkbox]),select,textarea,.nav-links a,.dropdown-option'))
 			.filter(element => element.getBoundingClientRect().width > 0 && element.getBoundingClientRect().height > 0)
 			.filter(element => element.getBoundingClientRect().width < 44 || element.getBoundingClientRect().height < 44)
 			.map(element => element.id || element.tagName)

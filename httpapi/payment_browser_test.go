@@ -146,7 +146,7 @@ func TestRealBrowserSupplierPaymentWorkflow(t *testing.T) {
 		t.Fatal("payables filters are not a single condensed search/filter bar")
 	}
 	var compactControls bool
-	run(chromedp.Evaluate(`parseFloat(getComputedStyle(document.documentElement).fontSize) === 12 && parseFloat(getComputedStyle(document.body).fontSize) === 12 && document.querySelector('#party').getBoundingClientRect().height === 36 && getComputedStyle(document.querySelector('#sort')).appearance === 'none' && getComputedStyle(document.querySelector('#sort')).fontSize === getComputedStyle(document.querySelector('.filter-menu summary')).fontSize && document.querySelector('#sort').getBoundingClientRect().width === document.querySelector('.filter-menu summary').getBoundingClientRect().width && document.querySelector('#sort').getBoundingClientRect().height === document.querySelector('.filter-menu summary').getBoundingClientRect().height`, &compactControls))
+	run(chromedp.Evaluate(`parseFloat(getComputedStyle(document.documentElement).fontSize) === 12 && parseFloat(getComputedStyle(document.body).fontSize) === 12 && document.querySelector('#party').getBoundingClientRect().height === 36 && document.querySelectorAll('.dropdown').length === 2 && document.querySelectorAll('select#sort').length === 0 && getComputedStyle(document.querySelector('.sort-menu summary')).fontSize === getComputedStyle(document.querySelector('.filter-menu summary')).fontSize && document.querySelector('.sort-menu summary').getBoundingClientRect().width === document.querySelector('.filter-menu summary').getBoundingClientRect().width && document.querySelector('.sort-menu summary').getBoundingClientRect().height === document.querySelector('.filter-menu summary').getBoundingClientRect().height`, &compactControls))
 	if !compactControls {
 		t.Fatal("toolbar does not use the 12px/rem scale, compact inputs, and matching sort/filter controls")
 	}
@@ -154,6 +154,22 @@ func TestRealBrowserSupplierPaymentWorkflow(t *testing.T) {
 	run(chromedp.Evaluate(`document.querySelector('.main').getBoundingClientRect().top`, &mainTop))
 	if mainTop != 0 {
 		t.Fatalf("main content starts %.2fpx from the top, want 0", mainTop)
+	}
+	click(".sort-menu summary")
+	run(chromedp.WaitVisible(".sort-menu .dropdown-panel"))
+	click(`input[name="sort"][value="supplier_asc"]`)
+	var selectedSort string
+	run(chromedp.Evaluate(`new FormData(document.querySelector('form.search-bar')).get('sort')`, &selectedSort))
+	if selectedSort != "supplier_asc" {
+		t.Fatalf("custom sort FormData = %q, want supplier_asc", selectedSort)
+	}
+	click(".sort-menu .dropdown-apply")
+	waitFilter("sup-001", "unpaid")
+	run(chromedp.WaitVisible(`tr[data-expense-id="` + expenseID + `"]`))
+	var sortLocation string
+	run(chromedp.Location(&sortLocation))
+	if !strings.Contains(sortLocation, "sort=supplier_asc") {
+		t.Fatalf("custom sort did not update the URL: %s", sortLocation)
 	}
 	click(`tr[data-expense-id="` + expenseID + `"] a[href^='/payments/new']`)
 	run(chromedp.WaitVisible("#payment-form"), chromedp.Poll(`document.readyState === 'complete' && typeof htmx !== 'undefined' && !!document.querySelector('#preview-payment')['htmx-internal-data']`, nil, chromedp.WithPollingTimeout(0)))
@@ -254,7 +270,7 @@ func TestRealBrowserSupplierPaymentWorkflow(t *testing.T) {
 	}
 	var tooSmall []string
 	run(chromedp.Evaluate(`
-		Array.from(document.querySelectorAll('button,input:not([type=hidden]),select,textarea,summary,.nav-links a'))
+		Array.from(document.querySelectorAll('button,input:not([type=hidden]):not([type=radio]):not([type=checkbox]),select,textarea,summary,.nav-links a,.dropdown-option'))
 			.filter(element => element.getBoundingClientRect().width > 0 && element.getBoundingClientRect().height > 0)
 			.filter(element => element.getBoundingClientRect().width < 44 || element.getBoundingClientRect().height < 44)
 			.map(element => element.id || element.tagName)

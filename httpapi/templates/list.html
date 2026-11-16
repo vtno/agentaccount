@@ -9,8 +9,8 @@
   <form class="filters search-bar" method="get" action="/expenses">
     <div class="search-field"><label class="sr-only" for="q">Search expenses</label><input id="q" name="q" value="{{.Query}}" placeholder="Search number or reference..."></div>
     <button class="button button-dark search-submit" type="submit">Search</button>
-    <div class="sort-field"><label for="sort">Sort by</label><select id="sort" name="sort"><option value="document_date_desc" {{if eq .Sort "document_date_desc"}}selected{{end}}>Newest</option><option value="document_date_asc" {{if eq .Sort "document_date_asc"}}selected{{end}}>Oldest</option><option value="supplier_asc" {{if eq .Sort "supplier_asc"}}selected{{end}}>Supplier A–Z</option><option value="gross_asc" {{if eq .Sort "gross_asc"}}selected{{end}}>Gross low to high</option><option value="gross_desc" {{if eq .Sort "gross_desc"}}selected{{end}}>Gross high to low</option></select></div>
-    <details class="filter-menu"><summary class="button">Filters</summary><div class="filter-panel card">
+    {{template "dropdown-sort" .}}
+    <details class="dropdown filter-menu"><summary class="button dropdown-summary">Filters</summary><div class="dropdown-panel card filter-panel">
       <div class="field"><label for="party">Party ID or exact legal name</label><input id="party" name="party" value="{{.Party}}"></div>
       <div class="field"><label for="project">Project</label><input id="project" name="project" value="{{.Project}}"></div>
       <div class="field"><label for="status">Status</label><select id="status" name="status"><option value="">All statuses</option><option value="draft" {{if eq .Status "draft"}}selected{{end}}>Draft</option><option value="submitted" {{if eq .Status "submitted"}}selected{{end}}>Submitted</option><option value="approved" {{if eq .Status "approved"}}selected{{end}}>Approved</option><option value="rejected" {{if eq .Status "rejected"}}selected{{end}}>Rejected</option></select></div>
