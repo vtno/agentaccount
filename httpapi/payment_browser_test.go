@@ -146,7 +146,7 @@ func TestRealBrowserSupplierPaymentWorkflow(t *testing.T) {
 		t.Fatal("payables filters are not a single condensed search/filter bar")
 	}
 	var compactControls bool
-	run(chromedp.Evaluate(`parseFloat(getComputedStyle(document.documentElement).fontSize) === 12 && parseFloat(getComputedStyle(document.body).fontSize) === 12 && document.querySelector('#party').getBoundingClientRect().height === 36 && getComputedStyle(document.querySelector('#sort')).appearance === 'none' && getComputedStyle(document.querySelector('#sort')).fontSize === getComputedStyle(document.querySelector('.filter-menu summary')).fontSize`, &compactControls))
+	run(chromedp.Evaluate(`parseFloat(getComputedStyle(document.documentElement).fontSize) === 12 && parseFloat(getComputedStyle(document.body).fontSize) === 12 && document.querySelector('#party').getBoundingClientRect().height === 36 && getComputedStyle(document.querySelector('#sort')).appearance === 'none' && getComputedStyle(document.querySelector('#sort')).fontSize === getComputedStyle(document.querySelector('.filter-menu summary')).fontSize && document.querySelector('#sort').getBoundingClientRect().width === document.querySelector('.filter-menu summary').getBoundingClientRect().width && document.querySelector('#sort').getBoundingClientRect().height === document.querySelector('.filter-menu summary').getBoundingClientRect().height`, &compactControls))
 	if !compactControls {
 		t.Fatal("toolbar does not use the 12px/rem scale, compact inputs, and matching sort/filter controls")
 	}

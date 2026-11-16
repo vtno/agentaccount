@@ -72,10 +72,10 @@ p { margin: 0 0 var(--space-3); }
 .search-submit { flex: 0 0 auto; }
 .sort-field { display: flex; align-items: center; gap: var(--space-2); white-space: nowrap; }
 .sort-field label { color: var(--color-ink); font-size: 1rem; font-weight: 650; }
-.sort-field select { appearance: none; width: auto; min-width: 0; padding: 8px 10px; border: 0; background: transparent; font: inherit; font-weight: 650; }
+.sort-field select { appearance: none; width: 88px; min-width: 0; padding: 8px 10px; border: 0; background: transparent; font: inherit; font-weight: 650; text-overflow: ellipsis; }
 .sort-field label, .sort-field select, .filter-menu summary { color: var(--color-ink); }
 .filter-menu { position: relative; flex: 0 0 auto; }
-.filter-menu summary { list-style: none; cursor: pointer; font-size: 1rem; }
+.filter-menu summary { width: 88px; justify-content: center; list-style: none; cursor: pointer; font-size: 1rem; }
 .filter-menu summary::-webkit-details-marker { display: none; }
 .filter-panel { position: absolute; top: calc(100% + var(--space-2)); right: 0; z-index: 20; display: grid; grid-template-columns: repeat(3, minmax(160px, 1fr)); gap: var(--space-4); width: min(720px, 90vw); box-shadow: var(--shadow-overlay); }
 .filter-actions { grid-column: 1 / -1; }
