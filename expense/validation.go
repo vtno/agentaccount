@@ -1,6 +1,12 @@
 package expense
 
-import "fmt"
+import (
+	"errors"
+	"fmt"
+	"strings"
+
+	"agentaccount/document"
+)
 
 // ValidationError identifies the field that caused an expense validation failure.
 // Line is a zero-based line index, or -1 for an expense-level field.
@@ -15,10 +21,7 @@ func NewValidationError(line int, field string, cause error) *ValidationError {
 }
 
 func (e *ValidationError) Error() string {
-	if e.Line >= 0 {
-		return fmt.Sprintf("lines[%d].%s: %v", e.Line, e.Field, e.Cause)
-	}
-	return fmt.Sprintf("%s: %v", e.Field, e.Cause)
+	return document.NewValidationError(e.Line, e.Field, e.Cause).Error()
 }
 
 func (e *ValidationError) Unwrap() []error {
@@ -27,4 +30,20 @@ func (e *ValidationError) Unwrap() []error {
 
 func lineValidationError(line int, field, format string, args ...any) error {
 	return NewValidationError(line, field, fmt.Errorf("%w: %s", ErrInvalid, fmt.Sprintf(format, args...)))
+}
+
+func expenseValidationError(err error) error {
+	if err == nil {
+		return nil
+	}
+	var validation *document.ValidationError
+	if !errors.As(err, &validation) {
+		return err
+	}
+	cause := validation.Cause
+	if errors.Is(cause, document.ErrInvalid) {
+		message := strings.TrimPrefix(cause.Error(), document.ErrInvalid.Error()+": ")
+		cause = fmt.Errorf("%w: %s", ErrInvalid, message)
+	}
+	return NewValidationError(validation.Line, validation.Field, cause)
 }

@@ -35,3 +35,30 @@ func TestUnpricedLineCannotRideAlongToApproval(t *testing.T) {
 		t.Fatalf("explicit zero approval: %v", err)
 	}
 }
+
+func TestCategoryRequirementAndErrorCompatibility(t *testing.T) {
+	t.Parallel()
+	input := draft(t)
+	input.Lines = input.Lines[:1]
+	input.Lines[0].CategoryCode = ""
+	record, err := expense.New("exp-category", preparer, input, fixedNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	totals, err := record.Totals()
+	if err != nil || totals.Gross != 0 {
+		t.Fatalf("uncategorized partial totals = %+v, %v", totals, err)
+	}
+	_, err = input.Lines[0].Calculate()
+	if !errors.Is(err, expense.ErrInvalid) {
+		t.Fatalf("category error = %v, want invalid expense", err)
+	}
+	var validation *expense.ValidationError
+	if !errors.As(err, &validation) || validation.Line != 0 || validation.Field != "category" {
+		t.Fatalf("category validation = %+v, %v", validation, err)
+	}
+	const want = "lines[0].category: invalid expense: category is required"
+	if err.Error() != want {
+		t.Fatalf("category error = %q, want %q", err, want)
+	}
+}

@@ -23,8 +23,9 @@ func TestPackageImportBoundaries(t *testing.T) {
 	}
 	decoder := json.NewDecoder(strings.NewReader(string(output)))
 	allowedDomainImports := map[string]map[string]bool{
-		"money": {}, "party": {}, "tax": {"money": true}, "document": {},
-		"expense":    {"money": true, "tax": true, "party": true},
+		"money": {}, "party": {}, "tax": {"money": true},
+		"document":   {"money": true, "tax": true, "party": true},
+		"expense":    {"document": true, "money": true, "tax": true, "party": true},
 		"payment":    {"document": true, "money": true},
 		"accounting": {"money": true, "tax": true, "party": true, "expense": true, "payment": true},
 	}
