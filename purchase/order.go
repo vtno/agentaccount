@@ -34,6 +34,16 @@ type Line = document.Line
 type LineTotals = document.LineTotals
 type Totals = document.Totals
 
+type IssuerSnapshot struct {
+	LegalName        string
+	Address          string
+	TaxID            string
+	Branch           string
+	Language         string
+	IncludeSignature bool
+	IncludeStamp     bool
+}
+
 type Draft struct {
 	Supplier        party.SupplierSnapshot
 	Buyer           string
@@ -55,6 +65,7 @@ type Order struct {
 	Number             string
 	Version            uint64
 	Status             Status
+	Issuer             IssuerSnapshot
 	Supplier           party.SupplierSnapshot
 	Buyer              string
 	DocumentDate       time.Time
@@ -151,7 +162,7 @@ func (o *Order) apply(input Draft) error {
 	return nil
 }
 
-func (o *Order) Issue(actor party.Actor, expectedVersion uint64, number string, now time.Time) error {
+func (o *Order) Issue(actor party.Actor, expectedVersion uint64, number string, issuer IssuerSnapshot, now time.Time) error {
 	if !actor.CanPrepare() || actor.CompanyID != o.CompanyID {
 		return ErrPermission
 	}
@@ -166,6 +177,12 @@ func (o *Order) Issue(actor party.Actor, expectedVersion uint64, number string, 
 		return validationError(-1, "number", "document number is required")
 	}
 	candidate := o.Clone()
+	candidate.Issuer = issuer
+	candidate.Issuer.LegalName = strings.TrimSpace(candidate.Issuer.LegalName)
+	candidate.Issuer.Address = strings.TrimSpace(candidate.Issuer.Address)
+	candidate.Issuer.TaxID = strings.TrimSpace(candidate.Issuer.TaxID)
+	candidate.Issuer.Branch = strings.TrimSpace(candidate.Issuer.Branch)
+	candidate.Issuer.Language = strings.TrimSpace(candidate.Issuer.Language)
 	if err := candidate.validateForIssue(); err != nil {
 		return err
 	}
@@ -259,6 +276,16 @@ func (o Order) Clone() Order {
 
 func (o Order) validateForIssue() error {
 	switch {
+	case o.Issuer.LegalName == "":
+		return validationError(-1, "issuer_legal_name", "issuer legal name is required")
+	case o.Issuer.Address == "":
+		return validationError(-1, "issuer_address", "issuer address is required")
+	case o.Issuer.TaxID == "":
+		return validationError(-1, "issuer_tax_id", "issuer tax ID is required")
+	case o.Issuer.Branch == "":
+		return validationError(-1, "issuer_branch", "issuer branch is required")
+	case o.Issuer.Language == "":
+		return validationError(-1, "issuer_language", "issuer output language is required")
 	case strings.TrimSpace(o.Supplier.SupplierID) == "":
 		return validationError(-1, "supplier_id", "supplier ID is required")
 	case strings.TrimSpace(o.Supplier.LegalName) == "":

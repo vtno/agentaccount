@@ -44,10 +44,17 @@ func newOrder(t *testing.T) purchase.Order {
 	return order
 }
 
+func issuerSnapshot() purchase.IssuerSnapshot {
+	return purchase.IssuerSnapshot{
+		LegalName: "บริษัท คิมิ จำกัด", Address: "123 ถนนสุขุมวิท กรุงเทพฯ", TaxID: "0105559999999", Branch: "00000",
+		Language: "th", IncludeSignature: true, IncludeStamp: true,
+	}
+}
+
 func issuedOrder(t *testing.T) purchase.Order {
 	t.Helper()
 	order := newOrder(t)
-	if err := order.Issue(preparer, 1, "PO-202611-001", fixedNow.Add(time.Minute)); err != nil {
+	if err := order.Issue(preparer, 1, "PO-202611-001", issuerSnapshot(), fixedNow.Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	return order
@@ -135,12 +142,18 @@ func TestDraftValidationAndOptimisticEditing(t *testing.T) {
 func TestIssueRequiresCompleteCommercialData(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
-		name      string
-		change    func(*purchase.Draft)
-		number    string
-		wantLine  int
-		wantField string
+		name         string
+		change       func(*purchase.Draft)
+		changeIssuer func(*purchase.IssuerSnapshot)
+		number       string
+		wantLine     int
+		wantField    string
 	}{
+		{name: "issuer legal name", changeIssuer: func(i *purchase.IssuerSnapshot) { i.LegalName = " " }, wantLine: -1, wantField: "issuer_legal_name"},
+		{name: "issuer address", changeIssuer: func(i *purchase.IssuerSnapshot) { i.Address = "" }, wantLine: -1, wantField: "issuer_address"},
+		{name: "issuer tax ID", changeIssuer: func(i *purchase.IssuerSnapshot) { i.TaxID = "" }, wantLine: -1, wantField: "issuer_tax_id"},
+		{name: "issuer branch", changeIssuer: func(i *purchase.IssuerSnapshot) { i.Branch = "" }, wantLine: -1, wantField: "issuer_branch"},
+		{name: "issuer language", changeIssuer: func(i *purchase.IssuerSnapshot) { i.Language = " " }, wantLine: -1, wantField: "issuer_language"},
 		{name: "supplier ID", change: func(d *purchase.Draft) { d.Supplier.SupplierID = "" }, wantLine: -1, wantField: "supplier_id"},
 		{name: "supplier name", change: func(d *purchase.Draft) { d.Supplier.LegalName = " " }, wantLine: -1, wantField: "supplier_name"},
 		{name: "buyer", change: func(d *purchase.Draft) { d.Buyer = "" }, wantLine: -1, wantField: "buyer"},
@@ -149,12 +162,18 @@ func TestIssueRequiresCompleteCommercialData(t *testing.T) {
 		{name: "complete line", change: func(d *purchase.Draft) { d.Lines[0].Description = "" }, wantLine: 0, wantField: "description"},
 		{name: "unit price presence", change: func(d *purchase.Draft) { d.Lines[0].UnitPrice = 0; d.Lines[0].UnitPriceSet = false }, wantLine: 0, wantField: "unit_price"},
 		{name: "VAT rate presence", change: func(d *purchase.Draft) { d.Lines[0].VATRate = 0; d.Lines[0].VATRateSet = false }, wantLine: 0, wantField: "vat_rate"},
-		{name: "document number", number: " ", change: func(d *purchase.Draft) {}, wantLine: -1, wantField: "number"},
+		{name: "document number", number: " ", wantLine: -1, wantField: "number"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			input := completeDraft(t)
-			test.change(&input)
+			if test.change != nil {
+				test.change(&input)
+			}
+			issuer := issuerSnapshot()
+			if test.changeIssuer != nil {
+				test.changeIssuer(&issuer)
+			}
 			order, err := purchase.New("po-incomplete", preparer, input, fixedNow)
 			if err != nil {
 				t.Fatal(err)
@@ -164,7 +183,7 @@ func TestIssueRequiresCompleteCommercialData(t *testing.T) {
 				number = "PO-INCOMPLETE"
 			}
 			before := order.Clone()
-			err = order.Issue(preparer, 1, number, fixedNow)
+			err = order.Issue(preparer, 1, number, issuer, fixedNow)
 			assertValidationError(t, err, test.wantLine, test.wantField)
 			if !reflect.DeepEqual(order, before) {
 				t.Fatal("failed issue mutated the order")
@@ -206,7 +225,7 @@ func TestExactTotalsAndIssueSnapshotImmutability(t *testing.T) {
 			if err != nil || draftTotals != test.want {
 				t.Fatalf("draft totals = %+v, %v, want %+v", draftTotals, err, test.want)
 			}
-			if err := order.Issue(preparer, 1, "PO-EXACT", fixedNow.Add(time.Minute)); err != nil {
+			if err := order.Issue(preparer, 1, "PO-EXACT", issuerSnapshot(), fixedNow.Add(time.Minute)); err != nil {
 				t.Fatal(err)
 			}
 			issuedTotals, err := order.Totals()
@@ -226,13 +245,31 @@ func TestExactTotalsAndIssueSnapshotImmutability(t *testing.T) {
 	if order.Supplier.LegalName == input.Supplier.LegalName || order.Lines[0].Description == input.Lines[0].Description {
 		t.Fatal("draft retained mutable input aliases")
 	}
-	if err := order.Issue(preparer, 1, "PO-SNAPSHOT", fixedNow.Add(time.Minute)); err != nil {
+	issuer := issuerSnapshot()
+	if err := order.Issue(preparer, 1, "PO-SNAPSHOT", issuer, fixedNow.Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
+	frozenIssuer := issuerSnapshot()
 	if order.Status != purchase.StatusIssued || order.Number != "PO-SNAPSHOT" || order.Version != 2 ||
 		order.IssuedBy != preparer.UserID || !order.IssuedAt.Equal(fixedNow.Add(time.Minute)) ||
-		order.RoundingPolicy != tax.RoundingPolicyTHBHalfUpV1 || len(order.LineTotalSnapshots) != 2 {
+		order.RoundingPolicy != tax.RoundingPolicyTHBHalfUpV1 || len(order.LineTotalSnapshots) != 2 ||
+		order.Issuer != frozenIssuer || order.Buyer != "Purchasing staff" {
 		t.Fatalf("issued metadata = %+v", order)
+	}
+	issuer.LegalName = "Changed company"
+	issuer.Address = "Changed address"
+	issuer.TaxID = "changed-tax-id"
+	issuer.Branch = "changed-branch"
+	issuer.Language = "en"
+	issuer.IncludeSignature = false
+	issuer.IncludeStamp = false
+	if order.Issuer != frozenIssuer {
+		t.Fatalf("issuer snapshot changed with source data: %+v", order.Issuer)
+	}
+	clone := order.Clone()
+	clone.Issuer = issuer
+	if order.Issuer != frozenIssuer {
+		t.Fatal("issuer snapshot changed through an order clone")
 	}
 	before := order.Clone()
 	if err := order.Edit(preparer, 2, completeDraft(t), fixedNow); !errors.Is(err, purchase.ErrInvalidTransition) {
@@ -261,7 +298,7 @@ func TestIssueAllowsExplicitZeroPricedLine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := order.Issue(preparer, 1, "PO-ZERO", fixedNow); err != nil {
+	if err := order.Issue(preparer, 1, "PO-ZERO", issuerSnapshot(), fixedNow); err != nil {
 		t.Fatalf("explicit zero-priced line could not be issued: %v", err)
 	}
 	if order.TotalSnapshot.Gross != 0 {
@@ -338,7 +375,7 @@ func TestLifecycleAuthorizationAndVersions(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			order := newOrder(t)
 			if test.action != "issue" {
-				if err := order.Issue(preparer, 1, "PO-AUTH", fixedNow); err != nil {
+				if err := order.Issue(preparer, 1, "PO-AUTH", issuerSnapshot(), fixedNow); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -346,7 +383,7 @@ func TestLifecycleAuthorizationAndVersions(t *testing.T) {
 			var err error
 			switch test.action {
 			case "issue":
-				err = order.Issue(test.actor, test.version, "PO-DENIED", fixedNow)
+				err = order.Issue(test.actor, test.version, "PO-DENIED", issuerSnapshot(), fixedNow)
 			case "close":
 				err = order.Close(test.actor, test.version, test.reason, fixedNow)
 			case "void":
