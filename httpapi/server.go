@@ -107,6 +107,18 @@ func (s *Server) web(w http.ResponseWriter, r *http.Request) {
 		s.webPayables(w, r, current, false)
 	case path == "/payables/outstanding" && r.Method == http.MethodGet && s.payments != nil:
 		s.webPayables(w, r, current, true)
+	case path == "/payments/new" && r.Method == http.MethodGet && s.payments != nil:
+		s.webPaymentNew(w, r, current)
+	case path == "/payments/preview" && r.Method == http.MethodPost && s.payments != nil:
+		s.webPaymentPreview(w, r, current)
+	case path == "/payments/allocations/add" && r.Method == http.MethodPost && s.payments != nil:
+		s.webPaymentAllocationAdd(w, r, current)
+	case path == "/payments/allocations/remove" && r.Method == http.MethodPost && s.payments != nil:
+		s.webPaymentAllocationRemove(w, r, current)
+	case path == "/payments" && r.Method == http.MethodPost && s.payments != nil:
+		s.webPaymentCreate(w, r, current)
+	case strings.HasPrefix(path, "/payments/") && s.payments != nil:
+		s.webPayment(w, r, current, strings.TrimPrefix(path, "/payments/"))
 	case path == "/expenses" && r.Method == http.MethodGet:
 		s.webList(w, r, current)
 	case path == "/expenses/new" && r.Method == http.MethodGet:

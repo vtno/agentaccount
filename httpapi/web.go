@@ -42,6 +42,9 @@ type pageData struct {
 	PayableTotals     payableTotalsJSON
 	PayablePagination accounting.PayablePage
 	OutstandingOnly   bool
+	PaymentInput      paymentForm
+	Preview           paymentPreview
+	Payment           paymentJSON
 	Payments          []paymentJSON
 	PrevURL           string
 	NextURL           string

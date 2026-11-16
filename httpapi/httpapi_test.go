@@ -41,6 +41,8 @@ func testServer(t *testing.T) http.Handler {
 		"other-token":    {UserID: "user-other", CompanyID: "company-other", Role: party.RolePreparer},
 		"demo-preparer":  {UserID: "user-preparer", CompanyID: "company-test", Role: party.RolePreparer},
 		"demo-approver":  {UserID: "user-approver", CompanyID: "company-test", Role: party.RoleApprover},
+		"demo-owner":     {UserID: "user-owner", CompanyID: "company-test", Role: party.RoleOwner},
+		"owner-token":    {UserID: "user-owner", CompanyID: "company-test", Role: party.RoleOwner},
 	})
 	ids := &testIDs{}
 	expenses := accounting.NewExpenses(store, testClock{}, ids)

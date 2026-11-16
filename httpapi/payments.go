@@ -50,6 +50,7 @@ type paymentReversalJSON struct {
 type paymentJSON struct {
 	ID          string                  `json:"id"`
 	Version     uint64                  `json:"version"`
+	WebURL      string                  `json:"web_url"`
 	Status      string                  `json:"status"`
 	Kind        payment.Kind            `json:"kind"`
 	Direction   payment.Direction       `json:"direction,omitempty"`
@@ -262,7 +263,7 @@ func fromPayment(record payment.Payment, actor party.Actor) paymentJSON {
 		status, version = "reversed", 2
 	}
 	result := paymentJSON{
-		ID: record.ID, Version: version, Status: status, Kind: record.Kind, Direction: record.Direction,
+		ID: record.ID, Version: version, WebURL: "/payments/" + record.ID, Status: status, Kind: record.Kind, Direction: record.Direction,
 		PaymentDate: localDate(record.PaymentDate), Method: record.Method, Reference: record.Reference,
 		Cash: record.Cash.String(), Currency: "THB", Allocations: fromPaymentAllocations(record.Allocations),
 		CreatedBy: record.CreatedBy, CreatedAt: timestamp(record.CreatedAt), NextActions: []actionJSON{},

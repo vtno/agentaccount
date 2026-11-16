@@ -125,9 +125,8 @@ func TestRealCLIThroughHTTP(t *testing.T) {
 	firstPaymentInput := writeInput("payment-1.json", `{"payment_date":"2026-11-15","method":"bank_transfer","reference":"CLI-PAY-1","cash":"100.00","allocations":[{"expense_id":"exp-cli-001","cash":"100.00","confirmed_withholding":"0.00"}]}`)
 	code, createdPayment, stdout, stderr := run("owner", "payment", "create", "--input", firstPaymentInput, "--idempotency-key", "cli-pay-1", "--output", "json")
 	firstPayment := createdPayment["payment"].(map[string]any)
-	_, hasPaymentWebURL := firstPayment["web_url"]
 	if code != 0 || stderr != "" || stdout == "" || firstPayment["cash"] != "100.00" || firstPayment["status"] != "recorded" ||
-		len(firstPayment["next_actions"].([]any)) != 1 || hasPaymentWebURL ||
+		len(firstPayment["next_actions"].([]any)) != 1 || firstPayment["web_url"] != "/payments/"+firstPayment["id"].(string) ||
 		firstPayment["allocations"].([]any)[0].(map[string]any)["web_url"] != "/expenses/exp-cli-001" {
 		t.Fatalf("CLI payment create code=%d stdout=%s stderr=%s", code, stdout, stderr)
 	}

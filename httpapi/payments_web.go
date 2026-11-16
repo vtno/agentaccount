@@ -3,15 +3,37 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
+	"sort"
 	"strconv"
+	"strings"
 
 	"agentaccount/accounting"
 	"agentaccount/document"
 	"agentaccount/expense"
+	"agentaccount/money"
 	"agentaccount/party"
 	"agentaccount/payment"
 )
+
+type paymentForm struct {
+	Kind        payment.Kind
+	PaymentDate string
+	Method      string
+	Reference   string
+	Cash        string
+	Allocations []paymentAllocationInput
+}
+
+type paymentPreview struct {
+	Cash                 string
+	AllocatedCash        string
+	CashDifference       string
+	ConfirmedWithholding string
+}
+
+func (f paymentForm) CashPayment() bool { return f.Kind == payment.KindCashPayment }
 
 func (s *Server) webPayables(w http.ResponseWriter, r *http.Request, current session, outstandingOnly bool) {
 	filter, err := parsePayableFilter(r)
@@ -25,7 +47,7 @@ func (s *Server) webPayables(w http.ResponseWriter, r *http.Request, current ses
 			}
 		}
 		s.render(w, status, templateName, pageData{Actor: current.actor, CSRF: current.csrf, Section: "payables",
-			Error: err.Error(), FieldErrors: payableFilterFieldErrors(err), OutstandingOnly: outstandingOnly,
+			Error: err.Error(), FieldErrors: paymentFieldErrors(err), OutstandingOnly: outstandingOnly,
 			PayablePagination: accounting.PayablePage{Page: 1, PageSize: 20}, Status: r.URL.Query().Get("status"),
 			Party: r.URL.Query().Get("party"), From: r.URL.Query().Get("from"), To: r.URL.Query().Get("to"), Sort: r.URL.Query().Get("sort")})
 		return
@@ -58,6 +80,169 @@ func (s *Server) webPayables(w http.ResponseWriter, r *http.Request, current ses
 		templateName = "payable-results"
 	}
 	s.render(w, http.StatusOK, templateName, data)
+}
+
+func (s *Server) webPaymentNew(w http.ResponseWriter, r *http.Request, current session) {
+	if !current.actor.CanPay() {
+		http.Error(w, "An approver or owner role is required to record supplier payments.", http.StatusForbidden)
+		return
+	}
+	kind := payment.Kind(r.URL.Query().Get("kind"))
+	if kind == "" {
+		kind = payment.KindCashPayment
+	}
+	if kind != payment.KindCashPayment && kind != payment.KindWithholdingSettlement {
+		http.Error(w, "Unknown payment kind.", http.StatusBadRequest)
+		return
+	}
+	input := paymentForm{Kind: kind, PaymentDate: s.now().UTC().Format("2006-01-02"), Method: "bank_transfer", Cash: "0.00"}
+	if kind == payment.KindWithholdingSettlement {
+		input.Method = ""
+	}
+	allocation := paymentAllocationInput{Cash: "0.00", ConfirmedWithholding: "0.00"}
+	if expenseID := r.URL.Query().Get("expense_id"); expenseID != "" {
+		record, err := s.expenses.Get(r.Context(), current.actor, expenseID)
+		if err != nil {
+			s.webError(w, r, current, err)
+			return
+		}
+		payable, err := s.expensePayable(r.Context(), current.actor, record)
+		if err != nil {
+			s.webError(w, r, current, err)
+			return
+		}
+		if payable == nil {
+			s.renderPaymentForm(w, r, http.StatusConflict, current, input, paymentPreview{}, errors.New("only an approved expense can accept supplier payment allocations"))
+			return
+		}
+		allocation.ExpenseID = expenseID
+		if kind == payment.KindCashPayment {
+			allocation.Cash = payable.OutstandingCash
+			input.Cash = payable.OutstandingCash
+		} else {
+			allocation.ConfirmedWithholding = payable.OutstandingWithholding
+		}
+	}
+	input.Allocations = []paymentAllocationInput{allocation}
+	s.renderPaymentForm(w, r, http.StatusOK, current, input, paymentPreview{}, nil)
+}
+
+func (s *Server) webPaymentPreview(w http.ResponseWriter, r *http.Request, current session) {
+	if !current.actor.CanPay() {
+		http.Error(w, "An approver or owner role is required to preview supplier payments.", http.StatusForbidden)
+		return
+	}
+	input := paymentFormFromRequest(r)
+	command, err := paymentCommand(input)
+	preview := paymentPreview{}
+	if err == nil {
+		preview, err = exactPaymentPreview(command)
+	}
+	s.renderPaymentForm(w, r, http.StatusOK, current, input, preview, err)
+}
+
+func (s *Server) webPaymentCreate(w http.ResponseWriter, r *http.Request, current session) {
+	if !current.actor.CanPay() {
+		http.Error(w, "An approver or owner role is required to record supplier payments.", http.StatusForbidden)
+		return
+	}
+	input := paymentFormFromRequest(r)
+	command, err := paymentCommand(input)
+	var record payment.Payment
+	if err == nil {
+		if input.Kind == payment.KindCashPayment {
+			record, err = s.payments.RecordCash(r.Context(), current.actor, command, r.Form.Get("idempotency_key"))
+		} else {
+			record, err = s.payments.RecordWithholding(r.Context(), current.actor, command, r.Form.Get("idempotency_key"))
+		}
+		if err == nil {
+			redirectWeb(w, r, "/payments/"+record.ID)
+			return
+		}
+	}
+	preview, previewErr := exactPaymentPreview(command)
+	if previewErr != nil {
+		preview = paymentPreview{}
+	}
+	status := http.StatusBadRequest
+	switch {
+	case errors.Is(err, accounting.ErrNotFound):
+		status = http.StatusNotFound
+	case errors.Is(err, accounting.ErrConflict), errors.Is(err, accounting.ErrIdempotencyConflict):
+		status = http.StatusConflict
+	}
+	s.renderPaymentForm(w, r, status, current, input, preview, err)
+}
+
+func (s *Server) webPaymentAllocationAdd(w http.ResponseWriter, r *http.Request, current session) {
+	if !current.actor.CanPay() {
+		http.Error(w, "An approver or owner role is required to edit supplier payments.", http.StatusForbidden)
+		return
+	}
+	input := paymentFormFromRequest(r)
+	input.Allocations = append(input.Allocations, paymentAllocationInput{Cash: "0.00", ConfirmedWithholding: "0.00"})
+	s.renderPaymentForm(w, r, http.StatusOK, current, input, paymentPreview{}, nil)
+}
+
+func (s *Server) webPaymentAllocationRemove(w http.ResponseWriter, r *http.Request, current session) {
+	if !current.actor.CanPay() {
+		http.Error(w, "An approver or owner role is required to edit supplier payments.", http.StatusForbidden)
+		return
+	}
+	input := paymentFormFromRequest(r)
+	index, err := strconv.Atoi(r.URL.Query().Get("index"))
+	if err == nil && index >= 0 && index < len(input.Allocations) {
+		input.Allocations = append(input.Allocations[:index], input.Allocations[index+1:]...)
+	}
+	s.renderPaymentForm(w, r, http.StatusOK, current, input, paymentPreview{}, nil)
+}
+
+func (s *Server) renderPaymentForm(w http.ResponseWriter, r *http.Request, status int, current session, input paymentForm, preview paymentPreview, validation error) {
+	if len(input.Allocations) == 0 {
+		input.Allocations = []paymentAllocationInput{{Cash: "0.00", ConfirmedWithholding: "0.00"}}
+	}
+	message := ""
+	if validation != nil {
+		message = validation.Error()
+	}
+	key := r.Form.Get("idempotency_key")
+	if key == "" {
+		key = mustToken()
+	}
+	data := pageData{Actor: current.actor, CSRF: current.csrf, Section: "payables", PaymentInput: input,
+		Preview: preview, Error: message, FieldErrors: paymentFieldErrors(validation), Key: key}
+	templateName := "payment-new"
+	if isHTMX(r) && r.Method != http.MethodGet {
+		status = http.StatusOK
+		if r.Header.Get("HX-Target") == "payment-form" || r.Header.Get("HX-Target") == "#payment-form" {
+			templateName = "payment-form"
+		}
+	}
+	s.render(w, status, templateName, data)
+}
+
+func (s *Server) webPayment(w http.ResponseWriter, r *http.Request, current session, remainder string) {
+	parts := strings.Split(strings.Trim(remainder, "/"), "/")
+	if len(parts) != 1 || parts[0] == "" {
+		http.NotFound(w, r)
+		return
+	}
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", http.MethodGet)
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	s.renderPaymentDetail(w, r, current, parts[0])
+}
+
+func (s *Server) renderPaymentDetail(w http.ResponseWriter, r *http.Request, current session, id string) {
+	record, err := s.payments.Get(r.Context(), current.actor, id)
+	if err != nil {
+		s.webError(w, r, current, err)
+		return
+	}
+	s.render(w, http.StatusOK, "payment-detail-page", pageData{Actor: current.actor, CSRF: current.csrf, Section: "payables",
+		Payment: fromPayment(record, current.actor)})
 }
 
 func (s *Server) webPaymentHistory(w http.ResponseWriter, r *http.Request, current session, expenseID string) {
@@ -124,12 +309,91 @@ func (s *Server) expensePayable(ctx context.Context, actor party.Actor, record e
 	return &value, nil
 }
 
-func payableFilterFieldErrors(err error) map[string]string {
+func paymentFormFromRequest(r *http.Request) paymentForm {
+	kind := payment.Kind(r.Form.Get("kind"))
+	if kind != payment.KindWithholdingSettlement {
+		kind = payment.KindCashPayment
+	}
+	input := paymentForm{Kind: kind, PaymentDate: r.Form.Get("payment_date"), Method: r.Form.Get("method"),
+		Reference: r.Form.Get("reference"), Cash: r.Form.Get("cash")}
+	if kind == payment.KindWithholdingSettlement {
+		input.Method, input.Cash = "", "0.00"
+	}
+	indices := map[int]bool{}
+	for name := range r.Form {
+		if !strings.HasPrefix(name, "allocation_") {
+			continue
+		}
+		indexText, _, _ := strings.Cut(strings.TrimPrefix(name, "allocation_"), "_")
+		if index, err := strconv.Atoi(indexText); err == nil && index >= 0 {
+			indices[index] = true
+		}
+	}
+	ordered := make([]int, 0, len(indices))
+	for index := range indices {
+		ordered = append(ordered, index)
+	}
+	sort.Ints(ordered)
+	for _, index := range ordered {
+		prefix := "allocation_" + strconv.Itoa(index) + "_"
+		if r.Form.Get(prefix+"present") == "" && r.Form.Get(prefix+"expense_id") == "" && r.Form.Get(prefix+"cash") == "" && r.Form.Get(prefix+"confirmed_withholding") == "" {
+			continue
+		}
+		allocation := paymentAllocationInput{ExpenseID: r.Form.Get(prefix + "expense_id"), Cash: r.Form.Get(prefix + "cash"),
+			ConfirmedWithholding: r.Form.Get(prefix + "confirmed_withholding"), WithholdingReference: r.Form.Get(prefix + "withholding_reference")}
+		if kind == payment.KindWithholdingSettlement {
+			allocation.Cash = "0.00"
+		}
+		input.Allocations = append(input.Allocations, allocation)
+	}
+	return input
+}
+
+func paymentCommand(input paymentForm) (accounting.RecordPaymentInput, error) {
+	return toPaymentInput(paymentInputJSON{PaymentDate: input.PaymentDate, Method: input.Method, Reference: input.Reference,
+		Cash: input.Cash, Allocations: input.Allocations})
+}
+
+func exactPaymentPreview(input accounting.RecordPaymentInput) (paymentPreview, error) {
+	allocatedCash, confirmed := money.THB(0), money.THB(0)
+	var err error
+	for _, allocation := range input.Allocations {
+		allocatedCash, err = allocatedCash.Add(allocation.Cash)
+		if err != nil {
+			return paymentPreview{}, payment.NewValidationError(-1, "cash", err)
+		}
+		confirmed, err = confirmed.Add(allocation.ConfirmedWithholding)
+		if err != nil {
+			return paymentPreview{}, payment.NewValidationError(-1, "confirmed_withholding", err)
+		}
+	}
+	difference, err := input.Cash.Sub(allocatedCash)
+	if err != nil {
+		return paymentPreview{}, payment.NewValidationError(-1, "cash", err)
+	}
+	return paymentPreview{Cash: input.Cash.String(), AllocatedCash: allocatedCash.String(), CashDifference: difference.String(),
+		ConfirmedWithholding: confirmed.String()}, nil
+}
+
+func paymentFieldErrors(err error) map[string]string {
 	var validation *payment.ValidationError
 	if !errors.As(err, &validation) {
 		return nil
 	}
-	return map[string]string{validation.Field: err.Error()}
+	field := validation.Field
+	if validation.Allocation < 0 {
+		return map[string]string{field: err.Error()}
+	}
+	result := map[string]string{}
+	switch field {
+	case "id", "target.id":
+		field = "expense_id"
+	case "cash", "confirmed_withholding", "withholding_reference", "expense_id":
+	default:
+		result[fmt.Sprintf("allocation_%d", validation.Allocation)] = err.Error()
+	}
+	result[fmt.Sprintf("allocation_%d_%s", validation.Allocation, field)] = err.Error()
+	return result
 }
 
 func payablePageURL(r *http.Request, page int) string {
