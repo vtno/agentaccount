@@ -108,8 +108,18 @@ func TestRealBrowserSupplierPaymentWorkflow(t *testing.T) {
 	}
 
 	run(chromedp.Navigate(server.URL+"/login"), chromedp.WaitVisible("#identity"), chromedp.SetValue("#identity", "demo-approver"))
+	var loginGap float64
+	run(chromedp.Evaluate(`document.querySelector('.login button[type=submit]').getBoundingClientRect().top - document.querySelector('#identity').getBoundingClientRect().bottom`, &loginGap))
+	if loginGap < 24 {
+		t.Fatalf("login identity-to-button gap = %.2fpx, want at least 24px", loginGap)
+	}
 	click("button[type=submit]")
 	run(chromedp.WaitVisible("#expense-results"), chromedp.Navigate(server.URL+"/payables"), chromedp.WaitVisible("#payable-results"))
+	var payablesNavLines int
+	run(chromedp.Evaluate(`(() => { const range = document.createRange(); range.selectNodeContents(document.querySelector('.nav-links a[href="/payables"]')); return range.getClientRects().length })()`, &payablesNavLines))
+	if payablesNavLines != 1 {
+		t.Fatalf("active Payables nav uses %d lines, want 1", payablesNavLines)
+	}
 	assertText(`tr[data-expense-id="`+expenseID+`"] td[data-label="Expected withholding THB"]`, "32.70")
 	assertText(`tr[data-expense-id="`+expenseID+`"] td[data-label="Outstanding withholding THB"]`, "32.70")
 	assertText(`tr[data-expense-id="`+withheldID+`"] td[data-label="Expected withholding THB"]`, "1090.00")

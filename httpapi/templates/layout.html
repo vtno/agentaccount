@@ -11,7 +11,7 @@
 {{define "navigation"}}<div class="shell">
 <nav class="nav" aria-label="Main navigation">
   <a class="brand" href="/expenses"><span class="brand-mark">K</span>Kimi</a>
-  <div class="nav-links"><a {{if ne .Section "payables"}}class="active" aria-current="page"{{end}} href="/expenses">Expenses</a><a {{if eq .Section "payables"}}class="active" aria-current="page"{{end}} href="/payables">Payables & payments</a></div>
+  <div class="nav-links"><a {{if ne .Section "payables"}}class="active" aria-current="page"{{end}} href="/expenses">Expenses</a><a {{if eq .Section "payables"}}class="active" aria-current="page"{{end}} href="/payables">Payables</a></div>
   <div class="nav-footer">
     <div class="identity">Signed in as<br><strong>{{.Actor.UserID}}</strong><br>{{.Actor.Role}}</div>
     <form method="post" action="/logout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="button" type="submit">Sign out</button></form>
