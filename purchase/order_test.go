@@ -1,0 +1,397 @@
+package purchase_test
+
+import (
+	"errors"
+	"reflect"
+	"testing"
+	"time"
+
+	"agentaccount/money"
+	"agentaccount/party"
+	"agentaccount/purchase"
+	"agentaccount/tax"
+)
+
+var (
+	preparer   = party.Actor{UserID: "user-preparer", CompanyID: "company-demo", Role: party.RolePreparer}
+	approver   = party.Actor{UserID: "user-approver", CompanyID: "company-demo", Role: party.RoleApprover}
+	fixedNow   = time.Date(2026, 11, 16, 9, 30, 0, 0, time.UTC)
+	fixedDocOn = time.Date(2026, 11, 14, 0, 0, 0, 0, time.UTC)
+)
+
+func completeDraft(t *testing.T) purchase.Draft {
+	t.Helper()
+	return purchase.Draft{
+		Supplier: party.SupplierSnapshot{
+			SupplierID: "sup-001", LegalName: "บริษัท ตัวอย่าง จำกัด", TaxID: "0105550000000", Branch: "00000",
+		},
+		Buyer: "Purchasing staff", DocumentDate: fixedDocOn, DueDate: fixedDocOn.AddDate(0, 0, 30), CreditDays: 30,
+		Project: "Office renovation", Reference: "REF-042", Remarks: "Deliver to reception", InternalNotes: "Preferred supplier",
+		Warehouse: "Bangkok", WithholdingRate: tax.MustRate("3"),
+		Lines: []purchase.Line{
+			{Number: 1, Description: "Software subscription", Quantity: decimal(t, "2"), Unit: "month", UnitPrice: money.THB(50000), VATTreatment: tax.VATExcluded, VATRate: tax.MustRate("7")},
+			{Number: 2, Description: "ค่าจัดส่ง", Quantity: decimal(t, "1"), Unit: "trip", UnitPrice: money.THB(10000), Discount: money.THB(1000), VATTreatment: tax.VATNone, VATRateSet: true},
+		},
+	}
+}
+
+func newOrder(t *testing.T) purchase.Order {
+	t.Helper()
+	order, err := purchase.New("po-001", preparer, completeDraft(t), fixedNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return order
+}
+
+func issuedOrder(t *testing.T) purchase.Order {
+	t.Helper()
+	order := newOrder(t)
+	if err := order.Issue(preparer, 1, "PO-202611-001", fixedNow.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	return order
+}
+
+func decimal(t *testing.T, value string) money.Decimal {
+	t.Helper()
+	result, err := money.ParseDecimal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return result
+}
+
+func TestPartialDraftsSaveAndPreview(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name  string
+		input purchase.Draft
+	}{
+		{name: "empty"},
+		{name: "party and terms only", input: purchase.Draft{Supplier: party.SupplierSnapshot{SupplierID: "sup-partial"}, Buyer: "Buyer", CreditDays: 30}},
+		{name: "incomplete line", input: purchase.Draft{Lines: []purchase.Line{{Number: 1, Description: "Incomplete line"}}}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			order, err := purchase.New("po-partial", preparer, test.input, fixedNow)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if order.Status != purchase.StatusDraft || order.Version != 1 || !order.DocumentDate.IsZero() && test.input.DocumentDate.IsZero() {
+				t.Fatalf("partial order metadata = %+v", order)
+			}
+			totals, err := order.Totals()
+			if err != nil || totals != (purchase.Totals{}) {
+				t.Fatalf("partial totals = %+v, %v", totals, err)
+			}
+		})
+	}
+}
+
+func TestDraftValidationAndOptimisticEditing(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name      string
+		change    func(*purchase.Draft)
+		wantLine  int
+		wantField string
+	}{
+		{name: "negative quantity", change: func(d *purchase.Draft) { d.Lines[0].Quantity = decimal(t, "-1") }, wantLine: 0, wantField: "quantity"},
+		{name: "nonconsecutive lines", change: func(d *purchase.Draft) { d.Lines[1].Number = 3 }, wantLine: 1, wantField: "number"},
+		{name: "negative credit days", change: func(d *purchase.Draft) { d.CreditDays = -1 }, wantLine: -1, wantField: "credit_days"},
+		{name: "due before document", change: func(d *purchase.Draft) { d.DueDate = fixedDocOn.AddDate(0, 0, -1) }, wantLine: -1, wantField: "due_date"},
+		{name: "inconsistent credit terms", change: func(d *purchase.Draft) { d.DueDate = fixedDocOn.AddDate(0, 0, 29) }, wantLine: -1, wantField: "due_date"},
+		{name: "withholding rate", change: func(d *purchase.Draft) { d.WithholdingRate = tax.Rate(10001) }, wantLine: -1, wantField: "withholding_rate"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			input := completeDraft(t)
+			test.change(&input)
+			_, err := purchase.New("po-invalid", preparer, input, fixedNow)
+			assertValidationError(t, err, test.wantLine, test.wantField)
+		})
+	}
+
+	order, err := purchase.New("po-edit", preparer, purchase.Draft{}, fixedNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := order.Edit(preparer, 1, completeDraft(t), fixedNow.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if order.Version != 2 || len(order.Lines) != 2 || !order.UpdatedAt.Equal(fixedNow.Add(time.Minute)) {
+		t.Fatalf("edited order = %+v", order)
+	}
+	before := order.Clone()
+	if err := order.Edit(preparer, 1, purchase.Draft{}, fixedNow); !errors.Is(err, purchase.ErrStaleVersion) {
+		t.Fatalf("stale edit error = %v", err)
+	}
+	if !reflect.DeepEqual(order, before) {
+		t.Fatal("stale edit mutated the order")
+	}
+}
+
+func TestIssueRequiresCompleteCommercialData(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name      string
+		change    func(*purchase.Draft)
+		number    string
+		wantLine  int
+		wantField string
+	}{
+		{name: "supplier ID", change: func(d *purchase.Draft) { d.Supplier.SupplierID = "" }, wantLine: -1, wantField: "supplier_id"},
+		{name: "supplier name", change: func(d *purchase.Draft) { d.Supplier.LegalName = " " }, wantLine: -1, wantField: "supplier_name"},
+		{name: "buyer", change: func(d *purchase.Draft) { d.Buyer = "" }, wantLine: -1, wantField: "buyer"},
+		{name: "document date", change: func(d *purchase.Draft) { d.DocumentDate = time.Time{}; d.DueDate = time.Time{}; d.CreditDays = 0 }, wantLine: -1, wantField: "document_date"},
+		{name: "lines", change: func(d *purchase.Draft) { d.Lines = nil }, wantLine: -1, wantField: "lines"},
+		{name: "complete line", change: func(d *purchase.Draft) { d.Lines[0].Description = "" }, wantLine: 0, wantField: "description"},
+		{name: "unit price presence", change: func(d *purchase.Draft) { d.Lines[0].UnitPrice = 0; d.Lines[0].UnitPriceSet = false }, wantLine: 0, wantField: "unit_price"},
+		{name: "VAT rate presence", change: func(d *purchase.Draft) { d.Lines[0].VATRate = 0; d.Lines[0].VATRateSet = false }, wantLine: 0, wantField: "vat_rate"},
+		{name: "document number", number: " ", change: func(d *purchase.Draft) {}, wantLine: -1, wantField: "number"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			input := completeDraft(t)
+			test.change(&input)
+			order, err := purchase.New("po-incomplete", preparer, input, fixedNow)
+			if err != nil {
+				t.Fatal(err)
+			}
+			number := test.number
+			if number == "" {
+				number = "PO-INCOMPLETE"
+			}
+			before := order.Clone()
+			err = order.Issue(preparer, 1, number, fixedNow)
+			assertValidationError(t, err, test.wantLine, test.wantField)
+			if !reflect.DeepEqual(order, before) {
+				t.Fatal("failed issue mutated the order")
+			}
+		})
+	}
+}
+
+func TestExactTotalsAndIssueSnapshotImmutability(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name   string
+		change func(*purchase.Draft)
+		want   purchase.Totals
+	}{
+		{
+			name:   "multiple VAT and non VAT lines",
+			change: func(d *purchase.Draft) {},
+			want:   purchase.Totals{Subtotal: money.THB(110000), Discount: money.THB(1000), TaxableBase: money.THB(109000), VAT: money.THB(7000), Gross: money.THB(116000), Withholding: money.THB(3270), Net: money.THB(112730)},
+		},
+		{
+			name: "VAT included without withholding",
+			change: func(d *purchase.Draft) {
+				d.WithholdingRate = 0
+				d.Lines = []purchase.Line{{Number: 1, Description: "Included VAT", Quantity: decimal(t, "1"), Unit: "job", UnitPrice: money.THB(10700), VATTreatment: tax.VATIncluded, VATRate: tax.MustRate("7")}}
+			},
+			want: purchase.Totals{Subtotal: money.THB(10700), TaxableBase: money.THB(10000), VAT: money.THB(700), Gross: money.THB(10700), Net: money.THB(10700)},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			input := completeDraft(t)
+			test.change(&input)
+			order, err := purchase.New("po-totals", preparer, input, fixedNow)
+			if err != nil {
+				t.Fatal(err)
+			}
+			draftTotals, err := order.Totals()
+			if err != nil || draftTotals != test.want {
+				t.Fatalf("draft totals = %+v, %v, want %+v", draftTotals, err, test.want)
+			}
+			if err := order.Issue(preparer, 1, "PO-EXACT", fixedNow.Add(time.Minute)); err != nil {
+				t.Fatal(err)
+			}
+			issuedTotals, err := order.Totals()
+			if err != nil || issuedTotals != test.want || order.TotalSnapshot != test.want {
+				t.Fatalf("issued totals = %+v, snapshot = %+v, %v", issuedTotals, order.TotalSnapshot, err)
+			}
+		})
+	}
+
+	input := completeDraft(t)
+	order, err := purchase.New("po-snapshot", preparer, input, fixedNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input.Supplier.LegalName = "Changed supplier"
+	input.Lines[0].Description = "Changed source line"
+	if order.Supplier.LegalName == input.Supplier.LegalName || order.Lines[0].Description == input.Lines[0].Description {
+		t.Fatal("draft retained mutable input aliases")
+	}
+	if err := order.Issue(preparer, 1, "PO-SNAPSHOT", fixedNow.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if order.Status != purchase.StatusIssued || order.Number != "PO-SNAPSHOT" || order.Version != 2 ||
+		order.IssuedBy != preparer.UserID || !order.IssuedAt.Equal(fixedNow.Add(time.Minute)) ||
+		order.RoundingPolicy != tax.RoundingPolicyTHBHalfUpV1 || len(order.LineTotalSnapshots) != 2 {
+		t.Fatalf("issued metadata = %+v", order)
+	}
+	before := order.Clone()
+	if err := order.Edit(preparer, 2, completeDraft(t), fixedNow); !errors.Is(err, purchase.ErrInvalidTransition) {
+		t.Fatalf("issued edit error = %v", err)
+	}
+	if !reflect.DeepEqual(order, before) {
+		t.Fatal("rejected issued edit mutated the order")
+	}
+	lineTotals, err := order.LineTotals()
+	if err != nil {
+		t.Fatal(err)
+	}
+	lineTotals[0].Gross = 0
+	again, err := order.LineTotals()
+	if err != nil || again[0].Gross == 0 {
+		t.Fatal("line total snapshot was not returned as a copy")
+	}
+}
+
+func TestIssueAllowsExplicitZeroPricedLine(t *testing.T) {
+	t.Parallel()
+	input := completeDraft(t)
+	input.WithholdingRate = 0
+	input.Lines = []purchase.Line{{Number: 1, Description: "Included service", Quantity: decimal(t, "1"), Unit: "job", UnitPriceSet: true, VATTreatment: tax.VATNone, VATRateSet: true}}
+	order, err := purchase.New("po-zero", preparer, input, fixedNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := order.Issue(preparer, 1, "PO-ZERO", fixedNow); err != nil {
+		t.Fatalf("explicit zero-priced line could not be issued: %v", err)
+	}
+	if order.TotalSnapshot.Gross != 0 {
+		t.Fatalf("zero-priced gross = %s", order.TotalSnapshot.Gross)
+	}
+}
+
+func TestCloseAndVoidPreserveHistory(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name       string
+		action     func(*purchase.Order) error
+		wantStatus purchase.Status
+	}{
+		{name: "close without receiving", action: func(o *purchase.Order) error {
+			return o.Close(approver, 2, "All services delivered", fixedNow.Add(2*time.Minute))
+		}, wantStatus: purchase.StatusClosed},
+		{name: "void", action: func(o *purchase.Order) error {
+			return o.Void(approver, 2, "Entered in error", fixedNow.Add(2*time.Minute))
+		}, wantStatus: purchase.StatusVoid},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			order := issuedOrder(t)
+			totals := order.TotalSnapshot
+			if err := test.action(&order); err != nil {
+				t.Fatal(err)
+			}
+			if order.Status != test.wantStatus || order.Version != 3 || order.TotalSnapshot != totals || order.Number != "PO-202611-001" {
+				t.Fatalf("finalized order = %+v", order)
+			}
+			switch test.wantStatus {
+			case purchase.StatusClosed:
+				if order.ClosedBy != approver.UserID || order.CloseReason != "All services delivered" || order.ClosedAt.IsZero() {
+					t.Fatalf("closing metadata = %+v", order)
+				}
+				if err := order.Void(approver, 3, "Too late", fixedNow); !errors.Is(err, purchase.ErrInvalidTransition) {
+					t.Fatalf("closed void error = %v", err)
+				}
+			case purchase.StatusVoid:
+				if order.VoidedBy != approver.UserID || order.VoidReason != "Entered in error" || order.VoidedAt.IsZero() {
+					t.Fatalf("void metadata = %+v", order)
+				}
+				if err := order.Close(approver, 3, "Too late", fixedNow); !errors.Is(err, purchase.ErrInvalidTransition) {
+					t.Fatalf("void close error = %v", err)
+				}
+			}
+		})
+	}
+}
+
+func TestLifecycleAuthorizationAndVersions(t *testing.T) {
+	t.Parallel()
+	if _, err := purchase.New("po-denied", approver, purchase.Draft{}, fixedNow); !errors.Is(err, purchase.ErrPermission) {
+		t.Fatalf("approver create error = %v", err)
+	}
+	tests := []struct {
+		name      string
+		actor     party.Actor
+		version   uint64
+		reason    string
+		action    string
+		wantError error
+		wantField string
+	}{
+		{name: "issue role", actor: approver, version: 1, action: "issue", wantError: purchase.ErrPermission},
+		{name: "close role", actor: preparer, version: 2, reason: "Done", action: "close", wantError: purchase.ErrPermission},
+		{name: "void company", actor: party.Actor{UserID: "owner-other", CompanyID: "company-other", Role: party.RoleOwner}, version: 2, reason: "Cancel", action: "void", wantError: purchase.ErrPermission},
+		{name: "close version", actor: approver, version: 1, reason: "Done", action: "close", wantError: purchase.ErrStaleVersion},
+		{name: "close reason", actor: approver, version: 2, reason: " ", action: "close", wantError: purchase.ErrInvalid, wantField: "reason"},
+		{name: "void reason", actor: approver, version: 2, action: "void", wantError: purchase.ErrInvalid, wantField: "reason"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			order := newOrder(t)
+			if test.action != "issue" {
+				if err := order.Issue(preparer, 1, "PO-AUTH", fixedNow); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before := order.Clone()
+			var err error
+			switch test.action {
+			case "issue":
+				err = order.Issue(test.actor, test.version, "PO-DENIED", fixedNow)
+			case "close":
+				err = order.Close(test.actor, test.version, test.reason, fixedNow)
+			case "void":
+				err = order.Void(test.actor, test.version, test.reason, fixedNow)
+			}
+			if !errors.Is(err, test.wantError) {
+				t.Fatalf("error = %v, want %v", err, test.wantError)
+			}
+			if test.wantField != "" {
+				assertValidationError(t, err, -1, test.wantField)
+			}
+			if !reflect.DeepEqual(order, before) {
+				t.Fatal("rejected lifecycle action mutated the order")
+			}
+		})
+	}
+
+	draft := newOrder(t)
+	if err := draft.Close(approver, 1, "Not issued", fixedNow); !errors.Is(err, purchase.ErrInvalidTransition) {
+		t.Fatalf("draft close error = %v", err)
+	}
+	if err := draft.Void(approver, 1, "Not issued", fixedNow); !errors.Is(err, purchase.ErrInvalidTransition) {
+		t.Fatalf("draft void error = %v", err)
+	}
+	crossCompany := preparer
+	crossCompany.CompanyID = "company-other"
+	before := draft.Clone()
+	if err := draft.Edit(crossCompany, 1, purchase.Draft{}, fixedNow); !errors.Is(err, purchase.ErrPermission) {
+		t.Fatalf("cross-company edit error = %v", err)
+	}
+	if !reflect.DeepEqual(draft, before) {
+		t.Fatal("cross-company edit mutated the draft")
+	}
+}
+
+func assertValidationError(t *testing.T, err error, line int, field string) {
+	t.Helper()
+	if !errors.Is(err, purchase.ErrInvalid) {
+		t.Fatalf("error = %v, want invalid purchase order", err)
+	}
+	var validation *purchase.ValidationError
+	if !errors.As(err, &validation) {
+		t.Fatalf("error = %T %v, want ValidationError", err, err)
+	}
+	if validation.Line != line || validation.Field != field {
+		t.Fatalf("validation = line %d field %q, want line %d field %q", validation.Line, validation.Field, line, field)
+	}
+}
