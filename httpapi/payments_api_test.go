@@ -71,8 +71,11 @@ func TestHTTPPaymentLifecycleReplayAuthorizationAndHistory(t *testing.T) {
 	first := paymentFrom(t, body)
 	if first["id"] != "exp-test-005" || first["version"] != float64(1) || first["status"] != "recorded" ||
 		first["kind"] != "cash_payment" || first["direction"] != "outgoing" || first["cash"] != "100.00" ||
-		first["currency"] != "THB" || first["web_url"] != "/payments/exp-test-005" {
+		first["currency"] != "THB" {
 		t.Fatalf("cash payment representation = %+v", first)
+	}
+	if _, ok := first["web_url"]; ok {
+		t.Fatalf("payment returned a nonexistent web view: %+v", first)
 	}
 	allocations := first["allocations"].([]any)
 	allocation := allocations[0].(map[string]any)

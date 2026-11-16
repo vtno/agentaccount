@@ -62,7 +62,6 @@ type paymentJSON struct {
 	CreatedBy   string                  `json:"created_by"`
 	CreatedAt   string                  `json:"created_at"`
 	Reversal    *paymentReversalJSON    `json:"reversal,omitempty"`
-	WebURL      string                  `json:"web_url"`
 	NextActions []actionJSON            `json:"next_actions"`
 }
 
@@ -266,8 +265,7 @@ func fromPayment(record payment.Payment, actor party.Actor) paymentJSON {
 		ID: record.ID, Version: version, Status: status, Kind: record.Kind, Direction: record.Direction,
 		PaymentDate: localDate(record.PaymentDate), Method: record.Method, Reference: record.Reference,
 		Cash: record.Cash.String(), Currency: "THB", Allocations: fromPaymentAllocations(record.Allocations),
-		CreatedBy: record.CreatedBy, CreatedAt: timestamp(record.CreatedAt), WebURL: "/payments/" + record.ID,
-		NextActions: []actionJSON{},
+		CreatedBy: record.CreatedBy, CreatedAt: timestamp(record.CreatedAt), NextActions: []actionJSON{},
 	}
 	if actor.CanPay() && record.Reversal == nil {
 		result.NextActions = append(result.NextActions, actionJSON{Action: "reverse", Method: http.MethodPost, Href: "/api/v1/payments/" + record.ID + "/reverse"})
