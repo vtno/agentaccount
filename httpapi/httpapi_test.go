@@ -264,6 +264,9 @@ func TestWebLoginMultiLineSubmitApproveAndEscaping(t *testing.T) {
 	if !strings.Contains(list.Body.String(), "approved") || !strings.Contains(list.Body.String(), "1160.00") {
 		t.Fatal("approved web expense missing")
 	}
+	if !strings.Contains(list.Body.String(), `<a href="/expenses/exp-test-001"><strong>exp-test-001</strong></a></td>`) {
+		t.Fatal("expense list does not render a single ID link")
+	}
 	withoutCSRF := webRequest(t, handler, http.MethodPost, "/expenses/exp-test-001/approve", approverCookie, url.Values{"version": {"4"}})
 	if withoutCSRF.Code != http.StatusForbidden {
 		t.Fatalf("CSRF-free browser mutation = %d", withoutCSRF.Code)

@@ -156,7 +156,7 @@ func TestRealBrowserHTMXMultiLineWorkflowAndUIStandards(t *testing.T) {
 		if party == "no-such-party" && !strings.Contains(results, "No matching expenses") {
 			t.Fatalf("empty filter result not rendered: %q", results)
 		}
-		if party == "sup-browser" && !strings.Contains(results, "BROWSER-001") {
+		if party == "sup-browser" && !strings.Contains(results, "exp-test-002") {
 			t.Fatalf("restored supplier result not rendered: %q", results)
 		}
 	}

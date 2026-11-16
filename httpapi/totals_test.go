@@ -17,6 +17,7 @@ func TestApprovedTotalsUseEveryActiveListFilter(t *testing.T) {
 		{"FILTER-B", "sup-001", "Project X", false},
 		{"FILTER-C", "sup-other", "Project Y", true},
 	}
+	ids := map[string]string{}
 	for _, fixture := range fixtures {
 		var input map[string]any
 		if err := json.Unmarshal([]byte(expenseInput), &input); err != nil {
@@ -30,8 +31,9 @@ func TestApprovedTotalsUseEveryActiveListFilter(t *testing.T) {
 		if response.Code != http.StatusCreated {
 			t.Fatal(response.Body.String())
 		}
+		id := expenseFrom(t, body)["id"].(string)
+		ids[fixture.number] = id
 		if fixture.approve {
-			id := expenseFrom(t, body)["id"].(string)
 			_, _ = apiRequest(t, handler, http.MethodPost, "/api/v1/expenses/"+id+"/submit", "preparer-token", "", `{"expected_version":1}`)
 			response, _ = apiRequest(t, handler, http.MethodPost, "/api/v1/expenses/"+id+"/approve", "approver-token", "", `{"expected_version":2}`)
 			if response.Code != 200 {
@@ -56,11 +58,11 @@ func TestApprovedTotalsUseEveryActiveListFilter(t *testing.T) {
 	}
 	cookie := loginWeb(t, handler, "demo-preparer")
 	page := webRequest(t, handler, http.MethodGet, "/expenses?party=sup-001&project=Project+X&status=draft", cookie, nil)
-	if !strings.Contains(page.Body.String(), "FILTER-B") || strings.Contains(page.Body.String(), "FILTER-A") {
+	if !strings.Contains(page.Body.String(), ids["FILTER-B"]) || strings.Contains(page.Body.String(), ids["FILTER-A"]) {
 		t.Fatal("draft-filtered web list did not show the matching draft")
 	}
 	page = webRequest(t, handler, http.MethodGet, "/expenses?party=sup-001&project=Project+X", cookie, nil)
-	if !strings.Contains(page.Body.String(), "FILTER-A") || strings.Contains(page.Body.String(), "FILTER-C") {
+	if !strings.Contains(page.Body.String(), ids["FILTER-A"]) || strings.Contains(page.Body.String(), ids["FILTER-C"]) {
 		t.Fatal("party/project-filtered web list did not show only the matching approved expense")
 	}
 	if strings.Contains(page.Body.String(), `class="summary"`) || strings.Contains(page.Body.String(), `class="metric"`) {
