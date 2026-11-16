@@ -81,6 +81,7 @@ type Order struct {
 	Lines              []Line
 	TotalSnapshot      Totals
 	LineTotalSnapshots []LineTotals
+	Receipts           []GoodsReceipt
 	CreatedBy          string
 	CreatedAt          time.Time
 	UpdatedAt          time.Time
@@ -271,6 +272,7 @@ func (o Order) LineTotals() ([]LineTotals, error) {
 func (o Order) Clone() Order {
 	o.Lines = cloneLines(o.Lines)
 	o.LineTotalSnapshots = append([]LineTotals(nil), o.LineTotalSnapshots...)
+	o.Receipts = cloneReceipts(o.Receipts)
 	return o
 }
 
