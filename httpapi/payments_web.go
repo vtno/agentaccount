@@ -168,7 +168,7 @@ func (s *Server) webPaymentCreate(w http.ResponseWriter, r *http.Request, curren
 	switch {
 	case errors.Is(err, accounting.ErrNotFound):
 		status = http.StatusNotFound
-	case errors.Is(err, accounting.ErrConflict), errors.Is(err, accounting.ErrIdempotencyConflict):
+	case errors.Is(err, accounting.ErrConflict), errors.Is(err, accounting.ErrIdempotencyConflict), errors.Is(err, payment.ErrAlreadyReversed):
 		status = http.StatusConflict
 	}
 	s.renderPaymentForm(w, r, status, current, input, preview, err)
@@ -223,26 +223,75 @@ func (s *Server) renderPaymentForm(w http.ResponseWriter, r *http.Request, statu
 
 func (s *Server) webPayment(w http.ResponseWriter, r *http.Request, current session, remainder string) {
 	parts := strings.Split(strings.Trim(remainder, "/"), "/")
-	if len(parts) != 1 || parts[0] == "" {
+	if len(parts) != 1 && !(len(parts) == 2 && parts[1] == "reverse" && r.Method == http.MethodPost) {
 		http.NotFound(w, r)
 		return
 	}
-	if r.Method != http.MethodGet {
+	id := parts[0]
+	if id == "" {
+		http.NotFound(w, r)
+		return
+	}
+	if len(parts) == 1 && r.Method == http.MethodGet {
+		s.renderPaymentDetail(w, r, http.StatusOK, current, id, "", nil)
+		return
+	}
+	if len(parts) == 1 {
 		w.Header().Set("Allow", http.MethodGet)
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	s.renderPaymentDetail(w, r, current, parts[0])
+	if !current.actor.CanPay() {
+		http.Error(w, "An approver or owner role is required to reverse supplier payments.", http.StatusForbidden)
+		return
+	}
+	var err error
+	if r.Form.Get("confirm") != "yes" {
+		err = payment.NewValidationError(-1, "confirm", errors.New("confirm the negative reversal effects before reversing this payment"))
+	}
+	if err == nil {
+		_, err = s.payments.Reverse(r.Context(), current.actor, id, r.Form.Get("reason"), r.Form.Get("idempotency_key"))
+	}
+	if err == nil {
+		redirectWeb(w, r, "/payments/"+id)
+		return
+	}
+	status := http.StatusBadRequest
+	if errors.Is(err, payment.ErrAlreadyReversed) || errors.Is(err, accounting.ErrConflict) || errors.Is(err, accounting.ErrIdempotencyConflict) {
+		status = http.StatusConflict
+	}
+	s.renderPaymentDetail(w, r, status, current, id, r.Form.Get("reason"), err)
 }
 
-func (s *Server) renderPaymentDetail(w http.ResponseWriter, r *http.Request, current session, id string) {
+func (s *Server) renderPaymentDetail(w http.ResponseWriter, r *http.Request, status int, current session, id, reason string, validation error) {
 	record, err := s.payments.Get(r.Context(), current.actor, id)
 	if err != nil {
 		s.webError(w, r, current, err)
 		return
 	}
-	s.render(w, http.StatusOK, "payment-detail-page", pageData{Actor: current.actor, CSRF: current.csrf, Section: "payables",
-		Payment: fromPayment(record, current.actor)})
+	key := r.Form.Get("idempotency_key")
+	if key == "" {
+		key = mustToken()
+	}
+	message := ""
+	fieldErrors := map[string]string{}
+	if validation != nil {
+		message = validation.Error()
+		var field *payment.ValidationError
+		if errors.As(validation, &field) {
+			fieldErrors[field.Field] = message
+		}
+	}
+	data := pageData{Actor: current.actor, CSRF: current.csrf, Section: "payables", Payment: fromPayment(record, current.actor),
+		Error: message, FieldErrors: fieldErrors, Reason: reason, Key: key}
+	templateName := "payment-detail-page"
+	if isHTMX(r) && r.Method != http.MethodGet {
+		status = http.StatusOK
+		if r.Header.Get("HX-Target") == "payment-detail" || r.Header.Get("HX-Target") == "#payment-detail" {
+			templateName = "payment-detail"
+		}
+	}
+	s.render(w, status, templateName, data)
 }
 
 func (s *Server) webPaymentHistory(w http.ResponseWriter, r *http.Request, current session, expenseID string) {

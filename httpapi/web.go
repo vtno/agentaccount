@@ -46,6 +46,7 @@ type pageData struct {
 	Preview           paymentPreview
 	Payment           paymentJSON
 	Payments          []paymentJSON
+	Reason            string
 	PrevURL           string
 	NextURL           string
 	Key               string

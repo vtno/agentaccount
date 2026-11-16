@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-func TestWebPayableCashPaymentsFiltersHistoryReplayAndDetail(t *testing.T) {
+func TestWebPayableCashPaymentsFiltersHistoryReplayAndReversal(t *testing.T) {
 	handler := testServer(t)
 	expenseID := approvedExpenseForPayment(t, handler, paymentFixture(expenseInput, "WEB-PAYABLE-001"))
 	approver := loginWeb(t, handler, "demo-approver")
@@ -48,8 +48,10 @@ func TestWebPayableCashPaymentsFiltersHistoryReplayAndDetail(t *testing.T) {
 	}
 	paymentURL := created.Header().Get("Location")
 	detail := webRequest(t, handler, http.MethodGet, paymentURL, preparer, nil)
-	assertBodyContains(t, detail, "Outgoing cash payment", "bank_transfer", "100.00")
-	assertNoWebReversalControls(t, detail.Body.String())
+	assertBodyContains(t, detail, "Outgoing cash payment", "bank_transfer", "100.00", "Reversal requires an approver or owner")
+	if strings.Contains(detail.Body.String(), `id="reverse-payment"`) {
+		t.Fatal("preparer was offered payment reversal")
+	}
 	anonymous := webRequest(t, handler, http.MethodGet, paymentURL, nil, nil)
 	if anonymous.Code != http.StatusSeeOther || !strings.HasPrefix(anonymous.Header().Get("Location"), "/login") {
 		t.Fatalf("anonymous payment detail = %d %s", anonymous.Code, anonymous.Header().Get("Location"))
@@ -78,13 +80,29 @@ func TestWebPayableCashPaymentsFiltersHistoryReplayAndDetail(t *testing.T) {
 	}
 
 	firstDetail := webRequest(t, handler, http.MethodGet, paymentURL, approver, nil)
-	assertNoWebReversalControls(t, firstDetail.Body.String())
 	csrf := extractCSRF(t, firstDetail.Body.String())
-	reverse := webRequest(t, handler, http.MethodPost, paymentURL+"/reverse", approver, url.Values{"csrf": {csrf}, "idempotency_key": {"creation-stage-no-reverse"}, "reason": {"Not available in this stage"}, "confirm": {"yes"}})
-	if reverse.Code != http.StatusNotFound {
-		t.Fatalf("creation stage exposed reversal route = %d", reverse.Code)
+	invalidReverse := webRequest(t, handler, http.MethodPost, paymentURL+"/reverse", approver, url.Values{"csrf": {csrf}, "idempotency_key": {"web-reverse-invalid"}, "reason": {""}, "confirm": {"yes"}})
+	assertInlineError(t, invalidReverse.Body.String(), "error-reason")
+	missingConfirmation := webRequest(t, handler, http.MethodPost, paymentURL+"/reverse", approver, url.Values{"csrf": {csrf}, "idempotency_key": {"web-reverse-no-confirm"}, "reason": {"Duplicate observed transfer"}})
+	assertInlineError(t, missingConfirmation.Body.String(), "error-confirm")
+	reverseForm := url.Values{"csrf": {csrf}, "idempotency_key": {"web-reverse-1"}, "reason": {"Duplicate observed transfer"}, "confirm": {"yes"}}
+	reversed := webRequest(t, handler, http.MethodPost, paymentURL+"/reverse", approver, reverseForm)
+	if reversed.Code != http.StatusSeeOther || reversed.Header().Get("Location") != paymentURL {
+		t.Fatalf("web reversal = %d %s", reversed.Code, reversed.Body.String())
 	}
-	assertNoWebReversalControls(t, history.Body.String())
+	reverseReplay := webRequest(t, handler, http.MethodPost, paymentURL+"/reverse", approver, reverseForm)
+	if reverseReplay.Code != http.StatusSeeOther {
+		t.Fatalf("web reversal replay = %d %s", reverseReplay.Code, reverseReplay.Body.String())
+	}
+	reversedDetail := webRequest(t, handler, http.MethodGet, paymentURL, approver, nil)
+	assertBodyContains(t, reversedDetail, "↶ Reversed", "Duplicate observed transfer", "-100.00", "Append-only reversal history")
+	afterReverse := webRequest(t, handler, http.MethodGet, "/payables?status=partially_paid", approver, nil)
+	assertBodyContains(t, afterReverse, "◐ Partially paid", `id="total-cash-paid">1027.30`, `id="total-outstanding">100.00`)
+	historyAfterReverse := webRequest(t, handler, http.MethodGet, "/expenses/"+expenseID+"/payments", preparer, nil)
+	assertBodyContains(t, historyAfterReverse, "Negative reversal", "-100.00", "Duplicate observed transfer", `id="history-outstanding-total">100.00`)
+	if count := strings.Count(historyAfterReverse.Body.String(), `class="card payment-history-record"`); count != 2 {
+		t.Fatal("reversal deleted or duplicated append-only payment history")
+	}
 }
 
 func TestWebMultipleAllocationsAndZeroCashWithholdingSettlement(t *testing.T) {
@@ -244,15 +262,6 @@ func assertBodyContains(t *testing.T, response *httptest.ResponseRecorder, value
 	for _, value := range values {
 		if !strings.Contains(response.Body.String(), value) {
 			t.Errorf("response does not contain %q: %s", value, response.Body.String())
-		}
-	}
-}
-
-func assertNoWebReversalControls(t *testing.T, html string) {
-	t.Helper()
-	for _, forbidden := range []string{`id="reverse-payment"`, `id="reverse-payment-panel"`, `id="reversal-error-summary"`, `/reverse"`} {
-		if strings.Contains(html, forbidden) {
-			t.Errorf("creation-only page contains reversal control %q: %s", forbidden, html)
 		}
 	}
 }
