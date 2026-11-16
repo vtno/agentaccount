@@ -145,6 +145,11 @@ func TestRealBrowserSupplierPaymentWorkflow(t *testing.T) {
 	if !condensedToolbar {
 		t.Fatal("payables filters are not a single condensed search/filter bar")
 	}
+	var mainTop float64
+	run(chromedp.Evaluate(`document.querySelector('.main').getBoundingClientRect().top`, &mainTop))
+	if mainTop != 0 {
+		t.Fatalf("main content starts %.2fpx from the top, want 0", mainTop)
+	}
 	click(`tr[data-expense-id="` + expenseID + `"] a[href^='/payments/new']`)
 	run(chromedp.WaitVisible("#payment-form"), chromedp.Poll(`document.readyState === 'complete' && typeof htmx !== 'undefined' && !!document.querySelector('#preview-payment')['htmx-internal-data']`, nil, chromedp.WithPollingTimeout(0)))
 	setValues(`document.querySelector('#reference').value = 'BROWSER-PAYMENT-1'; document.querySelector('#cash').value = '100.00'; document.querySelector('#allocation_0_cash').value = '100.00';`)
