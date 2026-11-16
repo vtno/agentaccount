@@ -246,6 +246,9 @@ func (s *Store) ReversePayment(ctx context.Context, record payment.Payment, targ
 		return payment.Payment{}, err
 	}
 	reversal := *record.Reversal
+	if err := validateReversalEffectsTx(ctx, tx, current, reversal); err != nil {
+		return payment.Payment{}, err
+	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO payment_reversals (id, company_id, payment_id, actor_id, reversed_at, reason)
 		VALUES (?, ?, ?, ?, ?, ?)`, reversal.ID, record.CompanyID, record.ID, reversal.ActorID, timeString(reversal.ReversedAt), reversal.Reason); err != nil {
 		return payment.Payment{}, paymentConstraintError(err)
@@ -278,6 +281,54 @@ func (s *Store) ReversePayment(ctx context.Context, record payment.Payment, targ
 		return payment.Payment{}, err
 	}
 	return cloneStoredPayment(record), nil
+}
+
+func validateReversalEffectsTx(ctx context.Context, tx *sql.Tx, current payment.Payment, reversal payment.Reversal) error {
+	if len(reversal.Allocations) == 0 {
+		return reversalValidationError(-1, "allocations", "at least one reversal allocation is required")
+	}
+	originals := make(map[string]payment.Allocation, len(current.Allocations))
+	for _, allocation := range current.Allocations {
+		originals[allocation.ID] = allocation
+	}
+	for i, effect := range reversal.Allocations {
+		original, ok := originals[effect.ID]
+		switch {
+		case !ok:
+			return reversalValidationError(i, "target", "reversal allocation does not reference an original allocation")
+		case effect.Document != original.Document:
+			return reversalValidationError(i, "target", "reversal allocation document does not match the original allocation")
+		case effect.Cash > 0:
+			return reversalValidationError(i, "cash", "reversal cash must not be positive")
+		case effect.ConfirmedWithholding > 0:
+			return reversalValidationError(i, "confirmed_withholding", "reversal withholding must not be positive")
+		}
+		var previousCash, previousWithholding int64
+		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(SUM(cash_satang), 0), COALESCE(SUM(confirmed_withholding_satang), 0)
+			FROM payment_reversal_allocations WHERE company_id = ? AND payment_id = ? AND allocation_id = ?`,
+			current.CompanyID, current.ID, effect.ID).Scan(&previousCash, &previousWithholding); err != nil {
+			return err
+		}
+		totalCash, err := money.THB(previousCash).Add(effect.Cash)
+		if err != nil {
+			return payment.NewValidationError(i, "cash", err)
+		}
+		if totalCash < -original.Cash {
+			return reversalValidationError(i, "cash", "reversed cash %s exceeds original allocation %s", totalCash, original.Cash)
+		}
+		totalWithholding, err := money.THB(previousWithholding).Add(effect.ConfirmedWithholding)
+		if err != nil {
+			return payment.NewValidationError(i, "confirmed_withholding", err)
+		}
+		if totalWithholding < -original.ConfirmedWithholding {
+			return reversalValidationError(i, "confirmed_withholding", "reversed withholding %s exceeds original allocation %s", totalWithholding, original.ConfirmedWithholding)
+		}
+	}
+	return nil
+}
+
+func reversalValidationError(allocation int, field, format string, args ...any) error {
+	return payment.NewValidationError(allocation, field, fmt.Errorf("%w: %s", payment.ErrInvalid, fmt.Sprintf(format, args...)))
 }
 
 func validatePaymentTargetsTx(ctx context.Context, tx *sql.Tx, companyID string, targets []payment.Target) error {

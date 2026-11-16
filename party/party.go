@@ -29,6 +29,10 @@ func (a Actor) CanApprove() bool {
 	return a.Authenticated() && (a.Role == RoleApprover || a.Role == RoleOwner)
 }
 
+func (a Actor) CanPay() bool {
+	return a.Authenticated() && (a.Role == RoleApprover || a.Role == RoleOwner)
+}
+
 type SupplierSnapshot struct {
 	SupplierID string
 	LegalName  string

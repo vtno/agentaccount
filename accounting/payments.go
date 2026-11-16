@@ -150,7 +150,7 @@ func (s *Payments) RecordWithholding(ctx context.Context, actor party.Actor, inp
 }
 
 func (s *Payments) record(ctx context.Context, actor party.Actor, input RecordPaymentInput, idempotencyKey string, kind payment.Kind) (payment.Payment, error) {
-	if !actor.Authenticated() {
+	if !actor.CanPay() {
 		return payment.Payment{}, ErrPaymentPermission
 	}
 	action := "payment.record_cash"
@@ -207,7 +207,7 @@ func (s *Payments) record(ctx context.Context, actor party.Actor, input RecordPa
 }
 
 func (s *Payments) Reverse(ctx context.Context, actor party.Actor, paymentID, reason, idempotencyKey string) (payment.Payment, error) {
-	if !actor.Authenticated() {
+	if !actor.CanPay() {
 		return payment.Payment{}, ErrPaymentPermission
 	}
 	key := makeIdempotency(actor.CompanyID, idempotencyKey, "payment.reverse", struct {
