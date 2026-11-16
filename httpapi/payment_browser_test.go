@@ -145,6 +145,11 @@ func TestRealBrowserSupplierPaymentWorkflow(t *testing.T) {
 	if !condensedToolbar {
 		t.Fatal("payables filters are not a single condensed search/filter bar")
 	}
+	var compactControls bool
+	run(chromedp.Evaluate(`parseFloat(getComputedStyle(document.documentElement).fontSize) === 12 && parseFloat(getComputedStyle(document.body).fontSize) === 12 && document.querySelector('#party').getBoundingClientRect().height === 36 && getComputedStyle(document.querySelector('#sort')).appearance === 'none' && getComputedStyle(document.querySelector('#sort')).fontSize === getComputedStyle(document.querySelector('.filter-menu summary')).fontSize`, &compactControls))
+	if !compactControls {
+		t.Fatal("toolbar does not use the 12px/rem scale, compact inputs, and matching sort/filter controls")
+	}
 	var mainTop float64
 	run(chromedp.Evaluate(`document.querySelector('.main').getBoundingClientRect().top`, &mainTop))
 	if mainTop != 0 {
