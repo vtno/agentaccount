@@ -113,6 +113,11 @@ func TestRealBrowserSupplierPaymentWorkflow(t *testing.T) {
 	if loginGap < 24 {
 		t.Fatalf("login identity-to-button gap = %.2fpx, want at least 24px", loginGap)
 	}
+	var loginFooterGap float64
+	run(chromedp.Evaluate(`document.querySelector('.login form + p').getBoundingClientRect().top - document.querySelector('.login button[type=submit]').getBoundingClientRect().bottom`, &loginFooterGap))
+	if loginFooterGap < 24 {
+		t.Fatalf("login button-to-footer gap = %.2fpx, want at least 24px", loginFooterGap)
+	}
 	click("button[type=submit]")
 	run(chromedp.WaitVisible("#expense-results"), chromedp.Navigate(server.URL+"/payables"), chromedp.WaitVisible("#payable-results"))
 	var payablesNavLines int
