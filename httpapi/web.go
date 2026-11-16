@@ -17,29 +17,36 @@ import (
 const sessionCookie = "kimi_demo_session"
 
 type pageData struct {
-	Actor       party.Actor
-	CSRF        string
-	Error       string
-	FieldErrors map[string]string
-	Expenses    []expenseJSON
-	Expense     expenseJSON
-	Audit       []auditJSON
-	Report      accounting.ApprovedReport
-	Totals      totalsJSON
-	Input       draftJSON
-	Version     uint64
-	Status      string
-	Query       string
-	Party       string
-	Project     string
-	From        string
-	To          string
-	Sort        string
-	Pagination  accounting.ExpensePage
-	PrevURL     string
-	NextURL     string
-	Key         string
-	Next        string
+	Actor             party.Actor
+	CSRF              string
+	Section           string
+	Error             string
+	FieldErrors       map[string]string
+	Expenses          []expenseJSON
+	Expense           expenseJSON
+	Audit             []auditJSON
+	Report            accounting.ApprovedReport
+	Totals            totalsJSON
+	Input             draftJSON
+	Version           uint64
+	Status            string
+	Query             string
+	Party             string
+	Project           string
+	From              string
+	To                string
+	Sort              string
+	Pagination        accounting.ExpensePage
+	Payables          []payableJSON
+	Payable           *payableJSON
+	PayableTotals     payableTotalsJSON
+	PayablePagination accounting.PayablePage
+	OutstandingOnly   bool
+	Payments          []paymentJSON
+	PrevURL           string
+	NextURL           string
+	Key               string
+	Next              string
 }
 
 func (s *Server) browserSession(r *http.Request) (session, bool) {
@@ -178,6 +185,10 @@ func (s *Server) webExpense(w http.ResponseWriter, r *http.Request, current sess
 		s.webDetail(w, r, current, id, "")
 		return
 	}
+	if len(parts) == 2 && parts[1] == "payments" && r.Method == http.MethodGet && s.payments != nil {
+		s.webPaymentHistory(w, r, current, id)
+		return
+	}
 	if len(parts) == 2 && parts[1] == "edit" {
 		switch r.Method {
 		case http.MethodGet:
@@ -258,11 +269,19 @@ func (s *Server) webDetail(w http.ResponseWriter, r *http.Request, current sessi
 		s.webError(w, r, current, err)
 		return
 	}
+	var payable *payableJSON
+	if record.Status == expense.StatusApproved && s.payments != nil {
+		payable, err = s.expensePayable(r.Context(), current.actor, record)
+		if err != nil {
+			s.webError(w, r, current, err)
+			return
+		}
+	}
 	status := http.StatusOK
 	if message != "" && !isHTMX(r) {
 		status = http.StatusConflict
 	}
-	s.render(w, status, "detail", pageData{Actor: current.actor, CSRF: current.csrf, Expense: fromExpense(record, current.actor), Audit: fromAudit(events), Error: message, Key: mustToken()})
+	s.render(w, status, "detail", pageData{Actor: current.actor, CSRF: current.csrf, Expense: fromExpense(record, current.actor), Payable: payable, Audit: fromAudit(events), Error: message, Key: mustToken()})
 }
 
 func (s *Server) renderEditor(w http.ResponseWriter, r *http.Request, status int, current session, input draftJSON, record expenseJSON, validation error, totals *totalsJSON) {

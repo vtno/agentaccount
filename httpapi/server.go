@@ -98,11 +98,15 @@ func (s *Server) web(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == http.MethodPost && !s.validCSRF(r, current) {
-		http.Error(w, "The form expired. Return to the expense and try again.", http.StatusForbidden)
+		http.Error(w, "The form expired. Return to the record and try again.", http.StatusForbidden)
 		return
 	}
 	path := strings.TrimSuffix(r.URL.Path, "/")
 	switch {
+	case path == "/payables" && r.Method == http.MethodGet && s.payments != nil:
+		s.webPayables(w, r, current, false)
+	case path == "/payables/outstanding" && r.Method == http.MethodGet && s.payments != nil:
+		s.webPayables(w, r, current, true)
 	case path == "/expenses" && r.Method == http.MethodGet:
 		s.webList(w, r, current)
 	case path == "/expenses/new" && r.Method == http.MethodGet:
