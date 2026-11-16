@@ -3,7 +3,7 @@ package httpapi_test
 import (
 	"encoding/json"
 	"net/http"
-	"regexp"
+	"strings"
 	"testing"
 )
 
@@ -56,19 +56,14 @@ func TestApprovedTotalsUseEveryActiveListFilter(t *testing.T) {
 	}
 	cookie := loginWeb(t, handler, "demo-preparer")
 	page := webRequest(t, handler, http.MethodGet, "/expenses?party=sup-001&project=Project+X&status=draft", cookie, nil)
-	if metric := firstSummaryMetric(page.Body.String()); metric != "0.00" {
-		t.Fatalf("draft-filtered web approved gross = %s", metric)
+	if !strings.Contains(page.Body.String(), "FILTER-B") || strings.Contains(page.Body.String(), "FILTER-A") {
+		t.Fatal("draft-filtered web list did not show the matching draft")
 	}
 	page = webRequest(t, handler, http.MethodGet, "/expenses?party=sup-001&project=Project+X", cookie, nil)
-	if metric := firstSummaryMetric(page.Body.String()); metric != "1160.00" {
-		t.Fatalf("party/project-filtered web approved gross = %s", metric)
+	if !strings.Contains(page.Body.String(), "FILTER-A") || strings.Contains(page.Body.String(), "FILTER-C") {
+		t.Fatal("party/project-filtered web list did not show only the matching approved expense")
 	}
-}
-
-func firstSummaryMetric(html string) string {
-	match := regexp.MustCompile(`<div class="metric">([^<]+)</div>`).FindStringSubmatch(html)
-	if len(match) != 2 {
-		return ""
+	if strings.Contains(page.Body.String(), `class="summary"`) || strings.Contains(page.Body.String(), `class="metric"`) {
+		t.Fatal("expense list still contains overview metric cards")
 	}
-	return match[1]
 }

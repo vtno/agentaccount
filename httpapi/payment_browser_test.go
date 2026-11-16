@@ -135,8 +135,16 @@ func TestRealBrowserSupplierPaymentWorkflow(t *testing.T) {
 	assertText(`tr[data-expense-id="`+withheldID+`"] td[data-label="Expected withholding THB"]`, "1090.00")
 	assertText(`tr[data-expense-id="`+withheldID+`"] td[data-label="Outstanding withholding THB"]`, "1090.00")
 	filter("sup-001", "unpaid", expenseID)
-	assertText("#total-gross", "1160.00")
-	assertText("#total-outstanding", "1160.00")
+	var noiseCards int
+	run(chromedp.Evaluate(`document.querySelectorAll('.summary, .metric').length`, &noiseCards))
+	if noiseCards != 0 {
+		t.Fatalf("payables page contains %d overview metric elements", noiseCards)
+	}
+	var condensedToolbar bool
+	run(chromedp.Evaluate(`document.querySelectorAll('form.search-bar').length === 1 && document.querySelectorAll('form.search-bar > .field').length === 0 && document.querySelectorAll('form.search-bar .filter-menu').length === 1`, &condensedToolbar))
+	if !condensedToolbar {
+		t.Fatal("payables filters are not a single condensed search/filter bar")
+	}
 	click(`tr[data-expense-id="` + expenseID + `"] a[href^='/payments/new']`)
 	run(chromedp.WaitVisible("#payment-form"), chromedp.Poll(`document.readyState === 'complete' && typeof htmx !== 'undefined' && !!document.querySelector('#preview-payment')['htmx-internal-data']`, nil, chromedp.WithPollingTimeout(0)))
 	setValues(`document.querySelector('#reference').value = 'BROWSER-PAYMENT-1'; document.querySelector('#cash').value = '100.00'; document.querySelector('#allocation_0_cash').value = '100.00';`)
@@ -160,8 +168,6 @@ func TestRealBrowserSupplierPaymentWorkflow(t *testing.T) {
 	run(chromedp.Navigate(server.URL+"/payables"), chromedp.WaitVisible("#payable-results"))
 	filter("sup-001", "settled", expenseID)
 	assertText(".status-settled", "✓ Settled")
-	assertText("#total-cash-paid", "1127.30")
-	assertText("#total-outstanding", "0.00")
 	click(`a[href='/expenses/` + expenseID + `/payments']`)
 	run(chromedp.WaitVisible(".payment-history-record"))
 	var historyCount int
@@ -193,7 +199,6 @@ func TestRealBrowserSupplierPaymentWorkflow(t *testing.T) {
 
 	run(chromedp.Navigate(server.URL+"/payables"), chromedp.WaitVisible("#payable-results"))
 	filter("sup-001", "partially_paid", expenseID)
-	assertText("#total-outstanding", "100.00")
 	run(chromedp.Navigate(server.URL+"/payables"), chromedp.WaitVisible("#payable-results"))
 	filter("sup-wht", "unpaid", withheldID)
 	click(`tr[data-expense-id="` + withheldID + `"] a[href^='/payments/new']`)
@@ -210,8 +215,6 @@ func TestRealBrowserSupplierPaymentWorkflow(t *testing.T) {
 	assertText("#payment-detail .total-row.grand strong", "0.00")
 	run(chromedp.Navigate(server.URL+"/payables"), chromedp.WaitVisible("#payable-results"))
 	filter("sup-wht", "settled", withheldID)
-	assertText("#total-cash-paid", "0.00")
-	assertText("#total-outstanding", "0.00")
 
 	click(".nav-footer button[type=submit]")
 	run(chromedp.WaitVisible("#identity"), chromedp.SetValue("#identity", "demo-preparer"))

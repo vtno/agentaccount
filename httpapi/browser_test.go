@@ -132,6 +132,11 @@ func TestRealBrowserHTMXMultiLineWorkflowAndUIStandards(t *testing.T) {
 	run(chromedp.WaitVisible("#expense-detail .status-approved"))
 	click(".nav-links a[href='/expenses']")
 	run(chromedp.WaitVisible("#expense-results"))
+	var condensedExpenseList bool
+	run(chromedp.Evaluate(`document.querySelectorAll('.summary, .metric').length === 0 && document.querySelectorAll('form.search-bar').length === 1 && document.querySelectorAll('form.search-bar > .field').length === 0 && document.querySelectorAll('form.search-bar .filter-menu').length === 1`, &condensedExpenseList))
+	if !condensedExpenseList {
+		t.Fatal("expense list does not use a condensed toolbar without overview metrics")
+	}
 	waitForFilter := func(party, selector string) {
 		t.Helper()
 		select {

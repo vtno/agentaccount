@@ -261,8 +261,8 @@ func TestWebLoginMultiLineSubmitApproveAndEscaping(t *testing.T) {
 		t.Fatalf("web approve = %d %s", approved.Code, approved.Body.String())
 	}
 	list := webRequest(t, handler, http.MethodGet, "/expenses?status=approved&from=2026-11-01&to=2026-11-30", approverCookie, nil)
-	if !strings.Contains(list.Body.String(), "Approved gross") || !strings.Contains(list.Body.String(), "1160.00") {
-		t.Fatal("approved web total missing")
+	if !strings.Contains(list.Body.String(), "approved") || !strings.Contains(list.Body.String(), "1160.00") {
+		t.Fatal("approved web expense missing")
 	}
 	withoutCSRF := webRequest(t, handler, http.MethodPost, "/expenses/exp-test-001/approve", approverCookie, url.Values{"version": {"4"}})
 	if withoutCSRF.Code != http.StatusForbidden {

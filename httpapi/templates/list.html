@@ -4,24 +4,21 @@
   {{if .Actor.CanPrepare}}<a class="button button-primary" href="/expenses/new">Add expense manually</a>{{end}}
 </div>
 {{if .Error}}<div class="alert" role="alert">{{.Error}}</div>{{end}}
-<section class="summary" aria-label="Approved expense totals">
-  <div class="card metric-accent"><p class="muted">Approved gross</p><div class="metric">{{.Totals.Gross}}</div><p class="small muted">THB · {{.Report.Count}} approved expenses</p></div>
-  <div class="card"><p class="muted">Taxable base</p><div class="metric">{{.Totals.TaxableBase}}</div><p class="small muted">THB after discounts</p></div>
-  <div class="card"><p class="muted">VAT</p><div class="metric">{{.Totals.VAT}}</div><p class="small muted">THB</p></div>
-  <div class="card"><p class="muted">Expected net</p><div class="metric">{{.Totals.Net}}</div><p class="small muted">THB · gross less {{.Totals.Withholding}} withholding</p></div>
-</section>
 <section class="card" id="expense-results">
   <h2>Find expenses</h2>
-  <form class="filters" method="get" action="/expenses">
-    <div class="field"><label for="q">Search</label><input id="q" name="q" value="{{.Query}}" placeholder="Number or reference"></div>
-    <div class="field"><label for="party">Party ID or exact legal name</label><input id="party" name="party" value="{{.Party}}"></div>
-    <div class="field"><label for="project">Project</label><input id="project" name="project" value="{{.Project}}"></div>
-    <div class="field"><label for="status">Status</label><select id="status" name="status"><option value="">All statuses</option><option value="draft" {{if eq .Status "draft"}}selected{{end}}>Draft</option><option value="submitted" {{if eq .Status "submitted"}}selected{{end}}>Submitted</option><option value="approved" {{if eq .Status "approved"}}selected{{end}}>Approved</option><option value="rejected" {{if eq .Status "rejected"}}selected{{end}}>Rejected</option></select></div>
-    <div class="field"><label for="from">From</label><input id="from" name="from" type="date" value="{{.From}}"></div>
-    <div class="field"><label for="to">To</label><input id="to" name="to" type="date" value="{{.To}}"></div>
-    <div class="field"><label for="sort">Sort</label><select id="sort" name="sort"><option value="document_date_desc" {{if eq .Sort "document_date_desc"}}selected{{end}}>Newest document date</option><option value="document_date_asc" {{if eq .Sort "document_date_asc"}}selected{{end}}>Oldest document date</option><option value="supplier_asc" {{if eq .Sort "supplier_asc"}}selected{{end}}>Supplier A–Z</option><option value="gross_asc" {{if eq .Sort "gross_asc"}}selected{{end}}>Gross low to high</option><option value="gross_desc" {{if eq .Sort "gross_desc"}}selected{{end}}>Gross high to low</option></select></div>
-    <div class="field"><label for="page_size">Rows per page</label><select id="page_size" name="page_size"><option {{if eq .Pagination.PageSize 20}}selected{{end}}>20</option><option {{if eq .Pagination.PageSize 50}}selected{{end}}>50</option><option {{if eq .Pagination.PageSize 100}}selected{{end}}>100</option></select></div>
-    <button class="button button-dark" type="submit">Apply filters</button><a class="button" href="/expenses">Clear</a>
+  <form class="filters search-bar" method="get" action="/expenses">
+    <div class="search-field"><label class="sr-only" for="q">Search expenses</label><input id="q" name="q" value="{{.Query}}" placeholder="Search number or reference..."></div>
+    <button class="button button-dark search-submit" type="submit">Search</button>
+    <div class="sort-field"><label for="sort">Sort</label><select id="sort" name="sort"><option value="document_date_desc" {{if eq .Sort "document_date_desc"}}selected{{end}}>Newest</option><option value="document_date_asc" {{if eq .Sort "document_date_asc"}}selected{{end}}>Oldest</option><option value="supplier_asc" {{if eq .Sort "supplier_asc"}}selected{{end}}>Supplier A–Z</option><option value="gross_asc" {{if eq .Sort "gross_asc"}}selected{{end}}>Gross low to high</option><option value="gross_desc" {{if eq .Sort "gross_desc"}}selected{{end}}>Gross high to low</option></select></div>
+    <details class="filter-menu"><summary class="button">Filters</summary><div class="filter-panel card">
+      <div class="field"><label for="party">Party ID or exact legal name</label><input id="party" name="party" value="{{.Party}}"></div>
+      <div class="field"><label for="project">Project</label><input id="project" name="project" value="{{.Project}}"></div>
+      <div class="field"><label for="status">Status</label><select id="status" name="status"><option value="">All statuses</option><option value="draft" {{if eq .Status "draft"}}selected{{end}}>Draft</option><option value="submitted" {{if eq .Status "submitted"}}selected{{end}}>Submitted</option><option value="approved" {{if eq .Status "approved"}}selected{{end}}>Approved</option><option value="rejected" {{if eq .Status "rejected"}}selected{{end}}>Rejected</option></select></div>
+      <div class="field"><label for="from">From</label><input id="from" name="from" type="date" value="{{.From}}"></div>
+      <div class="field"><label for="to">To</label><input id="to" name="to" type="date" value="{{.To}}"></div>
+      <div class="field"><label for="page_size">Rows per page</label><select id="page_size" name="page_size"><option {{if eq .Pagination.PageSize 20}}selected{{end}}>20</option><option {{if eq .Pagination.PageSize 50}}selected{{end}}>50</option><option {{if eq .Pagination.PageSize 100}}selected{{end}}>100</option></select></div>
+      <div class="button-row filter-actions"><button class="button button-primary" type="submit">Apply filters</button><a class="button" href="/expenses">Clear</a></div>
+    </div></details>
   </form>
   <p class="small muted" aria-live="polite">{{.Pagination.Total}} matching expenses · page {{.Pagination.Page}} of {{if .Pagination.TotalPages}}{{.Pagination.TotalPages}}{{else}}0{{end}}</p>
   <div class="table-wrap">
