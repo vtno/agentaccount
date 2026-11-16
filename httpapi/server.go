@@ -55,6 +55,7 @@ func (s *Server) Handler() http.Handler {
 		_, _ = w.Write([]byte("ok\n"))
 	})
 	mux.HandleFunc("GET /static/app.css", s.staticCSS)
+	mux.HandleFunc("GET /static/app.js", s.staticAppJS)
 	mux.HandleFunc("GET /static/htmx.min.js", s.staticHTMX)
 	mux.HandleFunc("GET /login", s.loginPage)
 	mux.HandleFunc("POST /login", s.login)
@@ -67,19 +68,26 @@ func (s *Server) Handler() http.Handler {
 func (s *Server) staticCSS(w http.ResponseWriter, _ *http.Request) {
 	content, _ := assets.ReadFile("static/app.css")
 	w.Header().Set("Content-Type", "text/css; charset=utf-8")
-	w.Header().Set("Cache-Control", "public, max-age=3600")
+	_, _ = w.Write(content)
+}
+
+func (s *Server) staticAppJS(w http.ResponseWriter, _ *http.Request) {
+	content, _ := assets.ReadFile("static/app.js")
+	w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
 	_, _ = w.Write(content)
 }
 
 func (s *Server) staticHTMX(w http.ResponseWriter, _ *http.Request) {
 	content, _ := assets.ReadFile("static/htmx-2.0.4.min.js")
 	w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
-	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 	_, _ = w.Write(content)
 }
 
 func securityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store, max-age=0")
+		w.Header().Set("Pragma", "no-cache")
+		w.Header().Set("Expires", "0")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "same-origin")
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; base-uri 'self'; frame-ancestors 'none'; form-action 'self'")

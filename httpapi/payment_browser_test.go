@@ -125,6 +125,11 @@ func TestRealBrowserSupplierPaymentWorkflow(t *testing.T) {
 	if payablesNavLines != 1 {
 		t.Fatalf("active Payables nav uses %d lines, want 1", payablesNavLines)
 	}
+	var cacheDisabled bool
+	run(chromedp.Evaluate(`htmx.config.getCacheBusterParam === true && htmx.config.historyCacheSize === 0 && htmx.config.refreshOnHistoryMiss === true`, &cacheDisabled))
+	if !cacheDisabled {
+		t.Fatal("htmx cache configuration was not applied in the real browser")
+	}
 	assertText(`tr[data-expense-id="`+expenseID+`"] td[data-label="Expected withholding THB"]`, "32.70")
 	assertText(`tr[data-expense-id="`+expenseID+`"] td[data-label="Outstanding withholding THB"]`, "32.70")
 	assertText(`tr[data-expense-id="`+withheldID+`"] td[data-label="Expected withholding THB"]`, "1090.00")
