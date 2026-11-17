@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"agentaccount/accounting"
-	"agentaccount/money"
 	"agentaccount/purchase"
 )
 
@@ -89,15 +88,15 @@ func (s *Store) ListPurchases(ctx context.Context, companyID string, filter acco
 	if page.PageSize > 100 {
 		page.PageSize = 100
 	}
-	var subtotal, discount, base, vat, gross, withholding, net int64
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(subtotal_satang), 0), COALESCE(SUM(discount_satang), 0),
-		COALESCE(SUM(taxable_base_satang), 0), COALESCE(SUM(vat_satang), 0), COALESCE(SUM(gross_satang), 0),
-		COALESCE(SUM(withholding_satang), 0), COALESCE(SUM(net_satang), 0)`+where, args...).Scan(
-		&page.Totals.Count, &subtotal, &discount, &base, &vat, &gross, &withholding, &net); err != nil {
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*)`+where, args...).Scan(&page.Total); err != nil {
 		return accounting.PurchasePage{}, err
 	}
-	page.Total = page.Totals.Count
-	page.Totals.Totals = purchase.Totals{Subtotal: money.THB(subtotal), Discount: money.THB(discount), TaxableBase: money.THB(base), VAT: money.THB(vat), Gross: money.THB(gross), Withholding: money.THB(withholding), Net: money.THB(net)}
+	page.Totals.Count = page.Total
+	totals, err := s.sumPurchaseTotals(ctx, where, args)
+	if err != nil {
+		return accounting.PurchasePage{}, err
+	}
+	page.Totals.Totals = totals
 	page.TotalPages = (page.Total + page.PageSize - 1) / page.PageSize
 	orders := map[string]string{
 		"document_date_desc": `document_date DESC, id ASC`,
@@ -174,4 +173,60 @@ func purchaseFilterWhere(companyID string, filter accounting.PurchaseFilter) (st
 		}
 	}
 	return where, args
+}
+
+func (s *Store) sumPurchaseTotals(ctx context.Context, where string, args []any) (purchase.Totals, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id`+where, args...)
+	if err != nil {
+		return purchase.Totals{}, err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return purchase.Totals{}, err
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return purchase.Totals{}, err
+	}
+	var companyID any
+	if len(args) > 0 {
+		companyID = args[0]
+	}
+	var result purchase.Totals
+	for _, id := range ids {
+		record, err := s.Purchase(ctx, companyID.(string), id)
+		if err != nil {
+			return purchase.Totals{}, err
+		}
+		totals, err := record.Totals()
+		if err != nil {
+			return purchase.Totals{}, err
+		}
+		if result.Subtotal, err = result.Subtotal.Add(totals.Subtotal); err != nil {
+			return purchase.Totals{}, fmt.Errorf("sum purchase subtotal: %w", err)
+		}
+		if result.Discount, err = result.Discount.Add(totals.Discount); err != nil {
+			return purchase.Totals{}, fmt.Errorf("sum purchase discount: %w", err)
+		}
+		if result.TaxableBase, err = result.TaxableBase.Add(totals.TaxableBase); err != nil {
+			return purchase.Totals{}, fmt.Errorf("sum purchase taxable base: %w", err)
+		}
+		if result.VAT, err = result.VAT.Add(totals.VAT); err != nil {
+			return purchase.Totals{}, fmt.Errorf("sum purchase VAT: %w", err)
+		}
+		if result.Gross, err = result.Gross.Add(totals.Gross); err != nil {
+			return purchase.Totals{}, fmt.Errorf("sum purchase gross: %w", err)
+		}
+		if result.Withholding, err = result.Withholding.Add(totals.Withholding); err != nil {
+			return purchase.Totals{}, fmt.Errorf("sum purchase withholding: %w", err)
+		}
+		if result.Net, err = result.Net.Add(totals.Net); err != nil {
+			return purchase.Totals{}, fmt.Errorf("sum purchase net: %w", err)
+		}
+	}
+	return result, nil
 }

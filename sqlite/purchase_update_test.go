@@ -9,6 +9,7 @@ import (
 	"agentaccount/accounting"
 	"agentaccount/money"
 	"agentaccount/purchase"
+	"agentaccount/tax"
 )
 
 func TestPurchaseUpdateReplayAuditAndList(t *testing.T) {
@@ -110,5 +111,46 @@ func TestPurchaseUpdateReplayAuditAndList(t *testing.T) {
 	page, err = service.List(context.Background(), other, accounting.PurchaseFilter{})
 	if err != nil || page.Total != 0 || len(page.Orders) != 0 {
 		t.Fatalf("cross-company page = %+v, %v", page, err)
+	}
+}
+
+func TestPurchaseLegacyReplayCannotReturnLaterState(t *testing.T) {
+	store := openTestStore(t)
+	service := accounting.NewPurchases(store, purchaseClock{now: testTime}, &purchaseIDs{})
+	input := purchaseDraftFixture()
+	created, err := service.Create(context.Background(), testPreparer, input, "legacy-create")
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated := input
+	updated.Lines = append([]purchase.Line(nil), input.Lines...)
+	updated.Lines[0].UnitPrice = money.THB(70000)
+	if _, err := service.Update(context.Background(), testPreparer, created.ID, 1, updated, "legacy-update"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.Exec(`UPDATE idempotency_keys SET response_json = '' WHERE company_id = ? AND key = ?`, created.CompanyID, "legacy-create"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Create(context.Background(), testPreparer, input, "legacy-create"); !errors.Is(err, accounting.ErrIdempotencyConflict) {
+		t.Fatalf("legacy replay = %v, want safe idempotency conflict", err)
+	}
+}
+
+func TestPurchaseListTotalsOverflowIsChecked(t *testing.T) {
+	store := openTestStore(t)
+	service := accounting.NewPurchases(store, purchaseClock{now: testTime}, &purchaseIDs{})
+	input := purchaseDraftFixture()
+	input.WithholdingRate = 0
+	quantity, _ := money.ParseDecimal("1")
+	input.Lines = []purchase.Line{{Number: 1, Description: "Maximum", Quantity: quantity, Unit: "item", UnitPrice: money.THB(9223372036854775807), UnitPriceSet: true, VATTreatment: tax.VATNone, VATRate: 0, VATRateSet: true}}
+	if _, err := service.Create(context.Background(), testPreparer, input, "max-gross"); err != nil {
+		t.Fatal(err)
+	}
+	input.Lines[0].UnitPrice = money.THB(1)
+	if _, err := service.Create(context.Background(), testPreparer, input, "one-satang"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.List(context.Background(), testPreparer, accounting.PurchaseFilter{}); !errors.Is(err, money.ErrInvalid) {
+		t.Fatalf("aggregate overflow = %v, want checked money error", err)
 	}
 }

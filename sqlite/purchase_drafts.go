@@ -92,8 +92,7 @@ func replayPurchaseTx(ctx context.Context, q querier, companyID string, key acco
 		}
 		return record.Clone(), true, nil
 	}
-	record, err := readPurchase(ctx, q, companyID, recordID)
-	return record, err == nil, err
+	return purchase.Order{}, false, accounting.ErrIdempotencyConflict
 }
 
 func insertPurchase(ctx context.Context, tx *sql.Tx, record purchase.Order) error {
