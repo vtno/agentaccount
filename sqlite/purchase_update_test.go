@@ -29,8 +29,13 @@ func TestPurchaseUpdateReplayAuditAndList(t *testing.T) {
 	}
 
 	updatedInput := firstInput
+	updatedInput.Lines = append([]purchase.Line(nil), firstInput.Lines...)
 	updatedInput.Project = "Updated project"
 	updatedInput.Reference = "UPDATED-PO"
+	updatedInput.Buyer = "Updated Buyer"
+	updatedInput.DueDate = time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	updatedInput.CreditDays = 17
+	updatedInput.Warehouse = "Updated warehouse"
 	updatedInput.Lines[0].UnitPrice = money.THB(60000)
 	updated, err := service.Update(context.Background(), testPreparer, first.ID, 1, updatedInput, "update-first")
 	if err != nil {
@@ -47,22 +52,48 @@ func TestPurchaseUpdateReplayAuditAndList(t *testing.T) {
 	if err != nil || totals.Gross != money.THB(138400) {
 		t.Fatalf("updated totals = %+v, %v", totals, err)
 	}
+	nextInput := updatedInput
+	nextInput.Reference = "THIRD-PO"
+	if _, err := service.Update(context.Background(), testPreparer, first.ID, 2, nextInput, "update-third"); err != nil {
+		t.Fatal(err)
+	}
+	replayed, err = service.Update(context.Background(), testPreparer, first.ID, 1, updatedInput, "update-first")
+	if err != nil || replayed.Version != 2 || replayed.Reference != "UPDATED-PO" {
+		t.Fatalf("original update replay = %+v, %v", replayed, err)
+	}
+	createdReplay, err := service.Create(context.Background(), testPreparer, firstInput, "create-first")
+	if err != nil || createdReplay.Version != 1 || createdReplay.Reference != firstInput.Reference {
+		t.Fatalf("original create replay = %+v, %v", createdReplay, err)
+	}
 	if _, err := service.Update(context.Background(), testPreparer, first.ID, 1, updatedInput, "stale-update"); !errors.Is(err, purchase.ErrStaleVersion) {
 		t.Fatalf("stale update = %v", err)
 	}
 	var revision uint64
-	if err := store.db.QueryRow(`SELECT source_revision FROM registry_entries WHERE company_id = ? AND record_type = 'purchase_order' AND record_id = ?`, first.CompanyID, first.ID).Scan(&revision); err != nil || revision != 2 {
+	if err := store.db.QueryRow(`SELECT source_revision FROM registry_entries WHERE company_id = ? AND record_type = 'purchase_order' AND record_id = ?`, first.CompanyID, first.ID).Scan(&revision); err != nil || revision != 3 {
 		t.Fatalf("registry revision = %d, %v", revision, err)
 	}
 	events, err := store.AuditEvents(context.Background(), first.CompanyID, first.ID)
-	if err != nil || len(events) != 2 || events[1].Before.Version != 1 || events[1].After.Version != 2 || events[1].After.Project != "Updated project" {
+	if err != nil || len(events) != 3 || events[1].Before.Version != 1 || events[1].After.Version != 2 || events[1].After.Project != "Updated project" {
 		t.Fatalf("audit = %+v, %v", events, err)
+	}
+	if events[1].After.Buyer != "Updated Buyer" || events[1].After.DueDate != "2026-12-01" || events[1].After.CreditDays != 17 || events[1].After.Warehouse != "Updated warehouse" {
+		t.Fatalf("audit omitted editable purchase terms: %+v", events[1].After)
 	}
 
 	status := purchase.StatusDraft
 	page, err := service.List(context.Background(), testPreparer, accounting.PurchaseFilter{Status: &status, Party: "sup-purchase", Project: "Updated project", Sort: "gross_desc", PageSize: 1})
 	if err != nil || page.Total != 1 || len(page.Orders) != 1 || page.Orders[0].ID != first.ID {
 		t.Fatalf("filtered page = %+v, %v", page, err)
+	}
+	if page.Totals.Count != 1 || page.Totals.Totals.Gross != money.THB(138400) {
+		t.Fatalf("filtered totals = %+v", page.Totals)
+	}
+	page, err = service.List(context.Background(), testPreparer, accounting.PurchaseFilter{Query: "THIRD-PO", PageSize: 1})
+	if err != nil || page.Total != 1 || page.Orders[0].ID != first.ID {
+		t.Fatalf("search page = %+v, %v", page, err)
+	}
+	if _, err := service.List(context.Background(), testPreparer, accounting.PurchaseFilter{Page: int(^uint(0) >> 1), PageSize: 100}); err == nil {
+		t.Fatal("expected page offset overflow rejection")
 	}
 	from := time.Date(2026, 11, 14, 0, 0, 0, 0, time.UTC)
 	to := time.Date(2026, 11, 14, 0, 0, 0, 0, time.UTC)

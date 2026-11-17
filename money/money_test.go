@@ -1,6 +1,7 @@
 package money_test
 
 import (
+	"encoding/json"
 	"testing"
 
 	"agentaccount/money"
@@ -132,5 +133,18 @@ func TestDecimalStringHandlesMinimumCoefficient(t *testing.T) {
 	}
 	if _, err := money.ParseDecimal(result.String()); err != nil {
 		t.Fatalf("minimum result cannot be parsed: %v", err)
+	}
+}
+
+func TestDecimalJSONRoundTrip(t *testing.T) {
+	t.Parallel()
+	original, _ := money.ParseDecimal("-12.340001")
+	encoded, err := json.Marshal(original)
+	if err != nil || string(encoded) != `"-12.340001"` {
+		t.Fatalf("JSON = %s, %v", encoded, err)
+	}
+	var decoded money.Decimal
+	if err := json.Unmarshal(encoded, &decoded); err != nil || decoded.String() != original.String() {
+		t.Fatalf("round trip = %s, %v", decoded.String(), err)
 	}
 }

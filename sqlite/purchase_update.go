@@ -2,9 +2,12 @@ package sqlite
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"strings"
 
 	"agentaccount/accounting"
+	"agentaccount/money"
 	"agentaccount/purchase"
 )
 
@@ -51,8 +54,12 @@ func (s *Store) UpdatePurchase(ctx context.Context, record purchase.Order, expec
 		return purchase.Order{}, err
 	}
 	if key.Key != "" {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO idempotency_keys (company_id, key, fingerprint, record_id, created_at) VALUES (?, ?, ?, ?, ?)`,
-			record.CompanyID, key.Key, key.Fingerprint, record.ID, timeString(record.UpdatedAt)); err != nil {
+		responseJSON, err := json.Marshal(record)
+		if err != nil {
+			return purchase.Order{}, err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO idempotency_keys (company_id, key, fingerprint, record_id, created_at, response_json) VALUES (?, ?, ?, ?, ?, ?)`,
+			record.CompanyID, key.Key, key.Fingerprint, record.ID, timeString(record.UpdatedAt), responseJSON); err != nil {
 			if strings.Contains(err.Error(), "UNIQUE constraint failed") {
 				tx.Rollback()
 				replayed, _, replayErr := replayPurchaseTx(ctx, s.db, record.CompanyID, key)
@@ -82,9 +89,15 @@ func (s *Store) ListPurchases(ctx context.Context, companyID string, filter acco
 	if page.PageSize > 100 {
 		page.PageSize = 100
 	}
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*)`+where, args...).Scan(&page.Total); err != nil {
+	var subtotal, discount, base, vat, gross, withholding, net int64
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(subtotal_satang), 0), COALESCE(SUM(discount_satang), 0),
+		COALESCE(SUM(taxable_base_satang), 0), COALESCE(SUM(vat_satang), 0), COALESCE(SUM(gross_satang), 0),
+		COALESCE(SUM(withholding_satang), 0), COALESCE(SUM(net_satang), 0)`+where, args...).Scan(
+		&page.Totals.Count, &subtotal, &discount, &base, &vat, &gross, &withholding, &net); err != nil {
 		return accounting.PurchasePage{}, err
 	}
+	page.Total = page.Totals.Count
+	page.Totals.Totals = purchase.Totals{Subtotal: money.THB(subtotal), Discount: money.THB(discount), TaxableBase: money.THB(base), VAT: money.THB(vat), Gross: money.THB(gross), Withholding: money.THB(withholding), Net: money.THB(net)}
 	page.TotalPages = (page.Total + page.PageSize - 1) / page.PageSize
 	orders := map[string]string{
 		"document_date_desc": `document_date DESC, id ASC`,
@@ -97,7 +110,12 @@ func (s *Store) ListPurchases(ctx context.Context, companyID string, filter acco
 	if order == "" {
 		order = orders["document_date_desc"]
 	}
-	queryArgs := append(append([]any(nil), args...), page.PageSize, (page.Page-1)*page.PageSize)
+	maxInt := int(^uint(0) >> 1)
+	if page.Page > maxInt/page.PageSize {
+		return accounting.PurchasePage{}, purchase.NewValidationError(-1, "page", fmt.Errorf("page is too large"))
+	}
+	offset := (page.Page - 1) * page.PageSize
+	queryArgs := append(append([]any(nil), args...), page.PageSize, offset)
 	rows, err := s.db.QueryContext(ctx, `SELECT id`+where+` ORDER BY `+order+` LIMIT ? OFFSET ?`, queryArgs...)
 	if err != nil {
 		return accounting.PurchasePage{}, err
@@ -147,6 +165,13 @@ func purchaseFilterWhere(companyID string, filter accounting.PurchaseFilter) (st
 	if project := strings.TrimSpace(filter.Project); project != "" {
 		where += ` AND project = ?`
 		args = append(args, project)
+	}
+	if query := strings.TrimSpace(filter.Query); query != "" {
+		where += ` AND (supplier_legal_name LIKE ? OR number LIKE ? OR id LIKE ? OR project LIKE ? OR reference LIKE ?)`
+		value := "%" + query + "%"
+		for range 5 {
+			args = append(args, value)
+		}
 	}
 	return where, args
 }

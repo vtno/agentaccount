@@ -31,6 +31,10 @@ type MaterialState struct {
 	Version         uint64           `json:"version"`
 	DocumentNumber  string           `json:"document_number"`
 	DocumentDate    string           `json:"document_date"`
+	Buyer           string           `json:"buyer"`
+	DueDate         string           `json:"due_date"`
+	CreditDays      int              `json:"credit_days"`
+	Warehouse       string           `json:"warehouse"`
 	Supplier        MaterialSupplier `json:"supplier"`
 	Project         string           `json:"project"`
 	Reference       string           `json:"reference"`

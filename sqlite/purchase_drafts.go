@@ -3,6 +3,7 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -35,8 +36,12 @@ func (s *Store) CreatePurchase(ctx context.Context, record purchase.Order, entry
 		return purchase.Order{}, err
 	}
 	if key.Key != "" {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO idempotency_keys (company_id, key, fingerprint, record_id, created_at) VALUES (?, ?, ?, ?, ?)`,
-			record.CompanyID, key.Key, key.Fingerprint, record.ID, timeString(record.UpdatedAt)); err != nil {
+		responseJSON, err := json.Marshal(record)
+		if err != nil {
+			return purchase.Order{}, err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO idempotency_keys (company_id, key, fingerprint, record_id, created_at, response_json) VALUES (?, ?, ?, ?, ?, ?)`,
+			record.CompanyID, key.Key, key.Fingerprint, record.ID, timeString(record.UpdatedAt), responseJSON); err != nil {
 			if strings.Contains(err.Error(), "UNIQUE constraint failed") {
 				tx.Rollback()
 				replayed, _, replayErr := replayPurchaseTx(ctx, s.db, record.CompanyID, key)
@@ -69,8 +74,8 @@ func replayPurchaseTx(ctx context.Context, q querier, companyID string, key acco
 	if key.Key == "" {
 		return purchase.Order{}, false, nil
 	}
-	var fingerprint, recordID string
-	err := q.QueryRowContext(ctx, `SELECT fingerprint, record_id FROM idempotency_keys WHERE company_id = ? AND key = ?`, companyID, key.Key).Scan(&fingerprint, &recordID)
+	var fingerprint, recordID, responseJSON string
+	err := q.QueryRowContext(ctx, `SELECT fingerprint, record_id, response_json FROM idempotency_keys WHERE company_id = ? AND key = ?`, companyID, key.Key).Scan(&fingerprint, &recordID, &responseJSON)
 	if errors.Is(err, sql.ErrNoRows) {
 		return purchase.Order{}, false, nil
 	}
@@ -79,6 +84,13 @@ func replayPurchaseTx(ctx context.Context, q querier, companyID string, key acco
 	}
 	if fingerprint != key.Fingerprint {
 		return purchase.Order{}, false, accounting.ErrIdempotencyConflict
+	}
+	if responseJSON != "" {
+		var record purchase.Order
+		if err := json.Unmarshal([]byte(responseJSON), &record); err != nil {
+			return purchase.Order{}, false, fmt.Errorf("decode idempotent purchase result: %w", err)
+		}
+		return record.Clone(), true, nil
 	}
 	record, err := readPurchase(ctx, q, companyID, recordID)
 	return record, err == nil, err

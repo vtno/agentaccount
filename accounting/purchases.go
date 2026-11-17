@@ -20,6 +20,7 @@ type PurchaseStore interface {
 
 type PurchaseFilter struct {
 	Status   *purchase.Status
+	Query    string
 	Party    string
 	Project  string
 	From     *time.Time
@@ -29,8 +30,14 @@ type PurchaseFilter struct {
 	PageSize int
 }
 
+type PurchaseTotals struct {
+	Count  int
+	Totals purchase.Totals
+}
+
 type PurchasePage struct {
 	Orders     []purchase.Order
+	Totals     PurchaseTotals
 	Total      int
 	Page       int
 	PageSize   int
@@ -160,8 +167,13 @@ func MaterialPurchase(record purchase.Order) MaterialState {
 	if !record.DocumentDate.IsZero() {
 		documentDate = record.DocumentDate.Format("2006-01-02")
 	}
+	dueDate := ""
+	if !record.DueDate.IsZero() {
+		dueDate = record.DueDate.Format("2006-01-02")
+	}
 	return MaterialState{
 		Status: expense.Status(record.Status), Version: record.Version, DocumentNumber: record.Number, DocumentDate: documentDate,
+		Buyer: record.Buyer, DueDate: dueDate, CreditDays: record.CreditDays, Warehouse: record.Warehouse,
 		Supplier: MaterialSupplier{SupplierID: record.Supplier.SupplierID, LegalName: record.Supplier.LegalName, TaxID: record.Supplier.TaxID, Branch: record.Supplier.Branch},
 		Project:  record.Project, Reference: record.Reference, Remarks: record.Remarks, InternalNotes: internalNotes,
 		WithholdingRate: record.WithholdingRate.String(), RoundingPolicy: record.RoundingPolicy, Lines: lines,
