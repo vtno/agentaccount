@@ -3,6 +3,7 @@ package accounting
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"agentaccount/expense"
 	"agentaccount/party"
@@ -11,8 +12,29 @@ import (
 
 type PurchaseStore interface {
 	Purchase(ctx context.Context, companyID, id string) (purchase.Order, error)
+	ListPurchases(ctx context.Context, companyID string, filter PurchaseFilter) (PurchasePage, error)
 	FindIdempotentPurchase(ctx context.Context, companyID string, idempotency Idempotency) (purchase.Order, bool, error)
 	CreatePurchase(ctx context.Context, record purchase.Order, entry RegistryEntry, event AuditEvent, idempotency Idempotency) (purchase.Order, error)
+	UpdatePurchase(ctx context.Context, record purchase.Order, expectedVersion uint64, entry RegistryEntry, event AuditEvent, idempotency Idempotency) (purchase.Order, error)
+}
+
+type PurchaseFilter struct {
+	Status   *purchase.Status
+	Party    string
+	Project  string
+	From     *time.Time
+	To       *time.Time
+	Sort     string
+	Page     int
+	PageSize int
+}
+
+type PurchasePage struct {
+	Orders     []purchase.Order
+	Total      int
+	Page       int
+	PageSize   int
+	TotalPages int
 }
 
 type Purchases struct {
@@ -56,6 +78,43 @@ func (s *Purchases) Get(ctx context.Context, actor party.Actor, id string) (purc
 		return purchase.Order{}, purchase.ErrPermission
 	}
 	return s.store.Purchase(ctx, actor.CompanyID, id)
+}
+
+func (s *Purchases) Update(ctx context.Context, actor party.Actor, id string, expectedVersion uint64, input purchase.Draft, idempotencyKey string) (purchase.Order, error) {
+	if !actor.CanPrepare() {
+		return purchase.Order{}, purchase.ErrPermission
+	}
+	idempotency := makeIdempotency(actor.CompanyID, idempotencyKey, "purchase.update", struct {
+		ID      string
+		Version uint64
+		Input   purchase.Draft
+	}{id, expectedVersion, input})
+	if idempotency.Key != "" {
+		record, ok, err := s.store.FindIdempotentPurchase(ctx, actor.CompanyID, idempotency)
+		if err != nil || ok {
+			return record, err
+		}
+	}
+	before, err := s.store.Purchase(ctx, actor.CompanyID, id)
+	if err != nil {
+		return purchase.Order{}, err
+	}
+	record := before.Clone()
+	if err := record.Edit(actor, expectedVersion, input, s.clock.Now()); err != nil {
+		return purchase.Order{}, err
+	}
+	event, err := s.purchaseAudit(actor, record, "purchase.update", MaterialPurchase(before), MaterialPurchase(record), idempotency.Key)
+	if err != nil {
+		return purchase.Order{}, err
+	}
+	return s.store.UpdatePurchase(ctx, record, before.Version, PurchaseRegistryFor(record), event, idempotency)
+}
+
+func (s *Purchases) List(ctx context.Context, actor party.Actor, filter PurchaseFilter) (PurchasePage, error) {
+	if !actor.Authenticated() {
+		return PurchasePage{}, purchase.ErrPermission
+	}
+	return s.store.ListPurchases(ctx, actor.CompanyID, filter)
 }
 
 func (s *Purchases) purchaseAudit(actor party.Actor, record purchase.Order, action string, before, after MaterialState, requestID string) (AuditEvent, error) {
