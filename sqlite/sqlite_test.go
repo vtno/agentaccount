@@ -33,7 +33,17 @@ func openTestStore(t *testing.T) *Store {
 			t.Error(err)
 		}
 	})
+	if err := store.CreateCompanyProfile(context.Background(), companyProfileFixture("company-a")); err != nil {
+		t.Fatal(err)
+	}
 	return store
+}
+
+func companyProfileFixture(companyID string) party.CompanyProfile {
+	return party.CompanyProfile{
+		CompanyID: companyID, LegalName: "Fictional Buyer Co.", Address: "123 Fictional Road", TaxID: "0105551111111", Branch: "00000",
+		OutputLanguage: "en", IncludeSignature: true, IncludeStamp: true,
+	}
 }
 
 func sqliteDraft() expense.Draft {

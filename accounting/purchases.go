@@ -12,6 +12,7 @@ import (
 )
 
 type PurchaseStore interface {
+	CompanyProfile(ctx context.Context, companyID string) (party.CompanyProfile, error)
 	Purchase(ctx context.Context, companyID, id string) (purchase.Order, error)
 	ListPurchases(ctx context.Context, companyID string, filter PurchaseFilter) (PurchasePage, error)
 	FindIdempotentPurchase(ctx context.Context, companyID string, idempotency Idempotency) (purchase.Order, bool, error)
@@ -119,7 +120,7 @@ func (s *Purchases) Update(ctx context.Context, actor party.Actor, id string, ex
 	return s.store.UpdatePurchase(ctx, record, before.Version, PurchaseRegistryFor(record), event, idempotency)
 }
 
-func (s *Purchases) Issue(ctx context.Context, actor party.Actor, id string, expectedVersion uint64, number string, issuer purchase.IssuerSnapshot, reason, idempotencyKey string) (purchase.Order, error) {
+func (s *Purchases) Issue(ctx context.Context, actor party.Actor, id string, expectedVersion uint64, number, reason, idempotencyKey string) (purchase.Order, error) {
 	if !actor.CanPrepare() {
 		return purchase.Order{}, purchase.ErrPermission
 	}
@@ -129,14 +130,21 @@ func (s *Purchases) Issue(ctx context.Context, actor party.Actor, id string, exp
 		ID      string
 		Version uint64
 		Number  string
-		Issuer  purchase.IssuerSnapshot
 		Reason  string
-	}{id, expectedVersion, number, issuer, reason})
+	}{id, expectedVersion, number, reason})
 	if idempotency.Key != "" {
 		record, ok, err := s.store.FindIdempotentPurchase(ctx, actor.CompanyID, idempotency)
 		if err != nil || ok {
 			return record, err
 		}
+	}
+	profile, err := s.store.CompanyProfile(ctx, actor.CompanyID)
+	if err != nil {
+		return purchase.Order{}, err
+	}
+	issuer := purchase.IssuerSnapshot{
+		LegalName: profile.LegalName, Address: profile.Address, TaxID: profile.TaxID, Branch: profile.Branch,
+		Language: profile.OutputLanguage, IncludeSignature: profile.IncludeSignature, IncludeStamp: profile.IncludeStamp,
 	}
 	now := s.clock.Now()
 	event, err := s.purchaseAudit(actor, purchase.Order{ID: id, UpdatedAt: now}, "purchase.issue", MaterialState{}, MaterialState{}, idempotency.Key, reason)
@@ -243,11 +251,21 @@ func MaterialPurchase(record purchase.Order) MaterialState {
 	if !record.DueDate.IsZero() {
 		dueDate = record.DueDate.Format("2006-01-02")
 	}
+	issuedAt := ""
+	var issuer *MaterialIssuer
+	if !record.IssuedAt.IsZero() {
+		issuedAt = record.IssuedAt.UTC().Format(time.RFC3339Nano)
+		issuer = &MaterialIssuer{
+			LegalName: record.Issuer.LegalName, Address: record.Issuer.Address, TaxID: record.Issuer.TaxID, Branch: record.Issuer.Branch,
+			OutputLanguage: record.Issuer.Language, IncludeSignature: record.Issuer.IncludeSignature, IncludeStamp: record.Issuer.IncludeStamp,
+		}
+	}
 	return MaterialState{
 		Status: expense.Status(record.Status), Version: record.Version, DocumentNumber: record.Number, DocumentDate: documentDate,
 		Buyer: record.Buyer, DueDate: dueDate, CreditDays: record.CreditDays, Warehouse: record.Warehouse,
 		Supplier: MaterialSupplier{SupplierID: record.Supplier.SupplierID, LegalName: record.Supplier.LegalName, TaxID: record.Supplier.TaxID, Branch: record.Supplier.Branch},
-		Project:  record.Project, Reference: record.Reference, Remarks: record.Remarks, InternalNotes: internalNotes,
+		Issuer:   issuer, IssuedAt: issuedAt,
+		Project: record.Project, Reference: record.Reference, Remarks: record.Remarks, InternalNotes: internalNotes,
 		WithholdingRate: record.WithholdingRate.String(), RoundingPolicy: record.RoundingPolicy, Lines: lines,
 		Totals:    MaterialTotals{Subtotal: totals.Subtotal.String(), Discount: totals.Discount.String(), TaxableBase: totals.TaxableBase.String(), VAT: totals.VAT.String(), Gross: totals.Gross.String(), Withholding: totals.Withholding.String(), Net: totals.Net.String()},
 		CreatedBy: record.CreatedBy, SubmittedBy: record.IssuedBy,

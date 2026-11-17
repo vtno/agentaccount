@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"agentaccount/accounting"
+	"agentaccount/document"
 	"agentaccount/party"
 	"agentaccount/purchase"
 )
@@ -55,16 +56,26 @@ func (s *Store) IssuePurchase(ctx context.Context, actor party.Actor, id string,
 }
 
 func allocatePurchaseNumberTx(ctx context.Context, tx *sql.Tx, record purchase.Order) (string, error) {
-	period := record.DocumentDate.Format("200601")
+	policy, err := readNumberingPolicy(ctx, tx, record.CompanyID, document.TypePurchaseOrder)
+	if err != nil {
+		return "", err
+	}
+	period, err := policy.Period(record.DocumentDate)
+	if err != nil {
+		return "", err
+	}
 	for {
 		var next uint64
 		if err := tx.QueryRowContext(ctx, `INSERT INTO numbering_sequences (company_id, document_type, period, next_value)
-			VALUES (?, 'purchase_order', ?, 2)
+			VALUES (?, ?, ?, ?)
 			ON CONFLICT(company_id, document_type, period) DO UPDATE SET next_value = next_value + 1
-			RETURNING next_value`, record.CompanyID, period).Scan(&next); err != nil {
+			RETURNING next_value`, record.CompanyID, policy.DocumentType, period, policy.NextValue+1).Scan(&next); err != nil {
 			return "", fmt.Errorf("allocate purchase order number: %w", err)
 		}
-		number := fmt.Sprintf("PO-%s-%04d", period, next-1)
+		number, err := policy.Number(record.DocumentDate, next-1)
+		if err != nil {
+			return "", err
+		}
 		var occupied bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM purchase_orders WHERE company_id = ? AND number = ?)`, record.CompanyID, number).Scan(&occupied); err != nil {
 			return "", err

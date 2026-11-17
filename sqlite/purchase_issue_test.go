@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"agentaccount/accounting"
+	"agentaccount/document"
 	"agentaccount/party"
 	"agentaccount/purchase"
 )
@@ -41,7 +42,7 @@ func TestPurchaseIssueGeneratedNumberSnapshotsAuditAndOriginalReplay(t *testing.
 		t.Fatalf("draft number = %q, want empty", created.Number)
 	}
 	issuer := purchaseIssuerFixture()
-	issued, err := service.Issue(context.Background(), actor, created.ID, 1, " ", issuer, "  Ready to order  ", "issue-original")
+	issued, err := service.Issue(context.Background(), actor, created.ID, 1, " ", "  Ready to order  ", "issue-original")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,6 +57,9 @@ func TestPurchaseIssueGeneratedNumberSnapshotsAuditAndOriginalReplay(t *testing.
 	persisted, err := service.Get(context.Background(), actor, issued.ID)
 	if err != nil || !samePurchaseJSON(persisted.Clone(), issued.Clone()) {
 		t.Fatalf("persisted issue = %+v, %v, want %+v", persisted, err, issued)
+	}
+	if _, err := store.db.Exec(`UPDATE company_profiles SET legal_name = 'Changed Company Identity' WHERE company_id = ?`, actor.CompanyID); err != nil {
+		t.Fatal(err)
 	}
 	changed := input
 	changed.Lines = append([]purchase.Line(nil), input.Lines...)
@@ -88,24 +92,73 @@ func TestPurchaseIssueGeneratedNumberSnapshotsAuditAndOriginalReplay(t *testing.
 		string(event.After.Status) != string(purchase.StatusIssued) || event.After.SubmittedBy != actor.UserID {
 		t.Fatalf("issue audit metadata = %+v", event)
 	}
+	wantAuditIssuer := accounting.MaterialIssuer{
+		LegalName: issuer.LegalName, Address: issuer.Address, TaxID: issuer.TaxID, Branch: issuer.Branch,
+		OutputLanguage: issuer.Language, IncludeSignature: issuer.IncludeSignature, IncludeStamp: issuer.IncludeStamp,
+	}
+	if event.Before.Issuer != nil || event.After.Issuer == nil || *event.After.Issuer != wantAuditIssuer ||
+		event.After.IssuedAt != "2026-11-15T12:00:00Z" {
+		t.Fatalf("issue audit issuer = %+v at %q, want %+v", event.After.Issuer, event.After.IssuedAt, wantAuditIssuer)
+	}
 	if _, err := service.Close(context.Background(), testApprover, issued.ID, 2, "Completed", "issue-close"); err != nil {
 		t.Fatal(err)
 	}
-	replayed, err := service.Issue(context.Background(), actor, created.ID, 1, "", issuer, "Ready to order", "issue-original")
+	replayed, err := service.Issue(context.Background(), actor, created.ID, 1, "", "Ready to order", "issue-original")
 	if err != nil || !samePurchaseJSON(replayed, issued) {
 		t.Fatalf("original issue replay = %+v, %v, want %+v", replayed, err, issued)
 	}
-	if _, err := service.Issue(context.Background(), testApprover, created.ID, 1, "", issuer, "Ready to order", "issue-original"); !errors.Is(err, purchase.ErrPermission) {
+	if _, err := service.Issue(context.Background(), testApprover, created.ID, 1, "", "Ready to order", "issue-original"); !errors.Is(err, purchase.ErrPermission) {
 		t.Fatalf("approver replay = %v, want permission denial", err)
 	}
-	if _, err := service.Issue(context.Background(), actor, created.ID, 1, "PO-CHANGED", issuer, "Ready to order", "issue-original"); !errors.Is(err, accounting.ErrIdempotencyConflict) {
+	if _, err := service.Issue(context.Background(), actor, created.ID, 1, "PO-CHANGED", "Ready to order", "issue-original"); !errors.Is(err, accounting.ErrIdempotencyConflict) {
 		t.Fatalf("changed issue replay = %v", err)
 	}
 	if _, err := store.db.Exec(`UPDATE idempotency_keys SET response_json = '' WHERE company_id = ? AND key = ?`, actor.CompanyID, "issue-original"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := service.Issue(context.Background(), actor, created.ID, 1, "", issuer, "Ready to order", "issue-original"); !errors.Is(err, accounting.ErrIdempotencyConflict) {
+	if _, err := service.Issue(context.Background(), actor, created.ID, 1, "", "Ready to order", "issue-original"); !errors.Is(err, accounting.ErrIdempotencyConflict) {
 		t.Fatalf("legacy issue replay = %v, want safe conflict", err)
+	}
+}
+
+func TestCompanyProfileSeedAndMissingProfileIssue(t *testing.T) {
+	store := openTestStore(t)
+	profile, err := store.CompanyProfile(context.Background(), "company-demo-th")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantProfile := party.CompanyProfile{
+		CompanyID: "company-demo-th", LegalName: "Demo Company Co., Ltd.", Address: "123 Fictional Road, Bangkok",
+		TaxID: "0105550000000", Branch: "00000", OutputLanguage: "en", IncludeSignature: true, IncludeStamp: true,
+	}
+	if profile != wantProfile {
+		t.Fatalf("demo profile = %+v, want %+v", profile, wantProfile)
+	}
+	policy, err := readNumberingPolicy(context.Background(), store.db, "company-demo-th", document.TypePurchaseOrder)
+	if err != nil || policy != document.DefaultNumberingPolicy("company-demo-th", document.TypePurchaseOrder) {
+		t.Fatalf("demo numbering policy = %+v, %v", policy, err)
+	}
+	missing := testPreparer
+	missing.CompanyID = "company-missing"
+	service := accounting.NewPurchases(store, purchaseClock{now: testTime}, &purchaseIDs{})
+	created, err := service.Create(context.Background(), missing, purchaseDraftFixture(), "missing-profile-create")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Issue(context.Background(), missing, created.ID, 1, "", "", "missing-profile-issue"); !errors.Is(err, accounting.ErrNotFound) {
+		t.Fatalf("missing profile issue = %v", err)
+	}
+	persisted, err := service.Get(context.Background(), missing, created.ID)
+	if err != nil || persisted.Status != purchase.StatusDraft || persisted.Version != 1 || persisted.Number != "" {
+		t.Fatalf("missing profile changed draft = %+v, %v", persisted, err)
+	}
+	events, err := store.AuditEvents(context.Background(), missing.CompanyID, created.ID)
+	if err != nil || len(events) != 1 {
+		t.Fatalf("missing profile audit = %+v, %v", events, err)
+	}
+	var sequences int
+	if err := store.db.QueryRow(`SELECT COUNT(*) FROM numbering_sequences WHERE company_id = ?`, missing.CompanyID).Scan(&sequences); err != nil || sequences != 0 {
+		t.Fatalf("missing profile persisted %d sequences, %v", sequences, err)
 	}
 }
 
@@ -116,12 +169,11 @@ func TestPurchaseIssueExplicitNumberValidationPermissionsAndCompanyIsolation(t *
 	if err != nil {
 		t.Fatal(err)
 	}
-	issuer := purchaseIssuerFixture()
-	if _, err := service.Issue(context.Background(), testApprover, created.ID, 1, "PO-DENIED", issuer, "", "issue-denied"); !errors.Is(err, purchase.ErrPermission) {
+	if _, err := service.Issue(context.Background(), testApprover, created.ID, 1, "PO-DENIED", "", "issue-denied"); !errors.Is(err, purchase.ErrPermission) {
 		t.Fatalf("approver issue = %v", err)
 	}
 	owner := party.Actor{UserID: "owner", CompanyID: testPreparer.CompanyID, Role: party.RoleOwner}
-	issued, err := service.Issue(context.Background(), owner, created.ID, 1, "  PO-IMPORT-001  ", issuer, "", "issue-owner")
+	issued, err := service.Issue(context.Background(), owner, created.ID, 1, "  PO-IMPORT-001  ", "", "issue-owner")
 	if err != nil || issued.Number != "PO-IMPORT-001" || issued.IssuedBy != owner.UserID {
 		t.Fatalf("owner issue = %+v, %v", issued, err)
 	}
@@ -129,7 +181,7 @@ func TestPurchaseIssueExplicitNumberValidationPermissionsAndCompanyIsolation(t *
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := service.Issue(context.Background(), testPreparer, duplicate.ID, 1, "PO-IMPORT-001", issuer, "", "issue-duplicate"); !errors.Is(err, accounting.ErrConflict) {
+	if _, err := service.Issue(context.Background(), testPreparer, duplicate.ID, 1, "PO-IMPORT-001", "", "issue-duplicate"); !errors.Is(err, accounting.ErrConflict) {
 		t.Fatalf("duplicate supplied number = %v", err)
 	}
 	unchanged, err := service.Get(context.Background(), testPreparer, duplicate.ID)
@@ -140,7 +192,7 @@ func TestPurchaseIssueExplicitNumberValidationPermissionsAndCompanyIsolation(t *
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := service.Issue(context.Background(), testPreparer, partial.ID, 1, "", issuer, "", "issue-partial"); !errors.Is(err, purchase.ErrInvalid) {
+	if _, err := service.Issue(context.Background(), testPreparer, partial.ID, 1, "", "", "issue-partial"); !errors.Is(err, purchase.ErrInvalid) {
 		t.Fatalf("partial issue = %v", err)
 	}
 	unchanged, err = service.Get(context.Background(), testPreparer, partial.ID)
@@ -153,24 +205,48 @@ func TestPurchaseIssueExplicitNumberValidationPermissionsAndCompanyIsolation(t *
 	}
 	other := testPreparer
 	other.CompanyID = "company-b"
+	otherProfile := companyProfileFixture("company-b")
+	otherProfile.LegalName = "Other Stored Company"
+	otherProfile.Address = "456 Other Road"
+	otherProfile.TaxID = "0105552222222"
+	otherProfile.Branch = "00001"
+	otherProfile.OutputLanguage = "th"
+	otherProfile.IncludeSignature = false
+	otherProfile.IncludeStamp = false
+	if err := store.CreateCompanyProfile(context.Background(), otherProfile); err != nil {
+		t.Fatal(err)
+	}
 	otherOrder, err := service.Create(context.Background(), other, purchaseDraftFixture(), "issue-other-company-create")
 	if err != nil {
 		t.Fatal(err)
 	}
-	otherIssued, err := service.Issue(context.Background(), other, otherOrder.ID, 1, "PO-IMPORT-001", issuer, "", "issue-other-company")
-	if err != nil || otherIssued.Number != "PO-IMPORT-001" {
-		t.Fatalf("cross-company supplied number = %+v, %v", otherIssued, err)
+	otherIssued, err := service.Issue(context.Background(), other, otherOrder.ID, 1, "PO-IMPORT-001", "", "issue-other-company")
+	if err != nil || otherIssued.Number != "PO-IMPORT-001" || otherIssued.Issuer.LegalName != otherProfile.LegalName ||
+		otherIssued.Issuer.Address != otherProfile.Address || otherIssued.Issuer.TaxID != otherProfile.TaxID ||
+		otherIssued.Issuer.Branch != otherProfile.Branch || otherIssued.Issuer.Language != "th" ||
+		otherIssued.Issuer.IncludeSignature || otherIssued.Issuer.IncludeStamp {
+		t.Fatalf("cross-company supplied number/identity = %+v, %v", otherIssued, err)
 	}
-	if _, err := service.Issue(context.Background(), other, created.ID, 2, "PO-CROSS-COMPANY", issuer, "", "issue-cross-company"); !errors.Is(err, accounting.ErrNotFound) {
+	if _, err := service.Issue(context.Background(), other, created.ID, 2, "PO-CROSS-COMPANY", "", "issue-cross-company"); !errors.Is(err, accounting.ErrNotFound) {
 		t.Fatalf("cross-company issue = %v", err)
 	}
 }
 
-func TestPurchaseIssueNumberingIsolatedByCompanyAndMonth(t *testing.T) {
+func TestPurchaseIssueNumberingPoliciesAndCompanyIsolation(t *testing.T) {
 	store := openTestStore(t)
 	service := accounting.NewPurchases(store, purchaseClock{now: testTime}, &purchaseIDs{})
 	other := testPreparer
 	other.CompanyID = "company-b"
+	if err := store.CreateCompanyProfile(context.Background(), companyProfileFixture("company-b")); err != nil {
+		t.Fatal(err)
+	}
+	policy := document.DefaultNumberingPolicy("company-b", document.TypePurchaseOrder)
+	policy.Prefix = "BUY"
+	policy.PeriodRule = document.NumberingPeriodYearly
+	policy.NextValue = 3
+	if err := store.SaveNumberingPolicy(context.Background(), policy); err != nil {
+		t.Fatal(err)
+	}
 	october := purchaseDraftFixture()
 	october.DocumentDate = october.DocumentDate.AddDate(0, -1, 0)
 	october.DueDate = october.DueDate.AddDate(0, -1, 0)
@@ -183,14 +259,15 @@ func TestPurchaseIssueNumberingIsolatedByCompanyAndMonth(t *testing.T) {
 		{actor: testPreparer, input: purchaseDraftFixture(), number: "PO-202611-0001", want: "PO-202611-0001"},
 		{actor: testPreparer, input: purchaseDraftFixture(), want: "PO-202611-0002"},
 		{actor: testPreparer, input: october, want: "PO-202610-0001"},
-		{actor: other, input: purchaseDraftFixture(), want: "PO-202611-0001"},
+		{actor: other, input: purchaseDraftFixture(), want: "BUY-2026-0003"},
+		{actor: other, input: purchaseDraftFixture(), want: "BUY-2026-0004"},
 	}
 	for i, test := range tests {
 		created, err := service.Create(context.Background(), test.actor, test.input, fmt.Sprintf("issue-period-create-%d", i))
 		if err != nil {
 			t.Fatal(err)
 		}
-		issued, err := service.Issue(context.Background(), test.actor, created.ID, 1, test.number, purchaseIssuerFixture(), "", fmt.Sprintf("issue-period-%d", i))
+		issued, err := service.Issue(context.Background(), test.actor, created.ID, 1, test.number, "", fmt.Sprintf("issue-period-%d", i))
 		if err != nil || issued.Number != test.want {
 			t.Fatalf("issue %d number = %q, %v, want %q", i, issued.Number, err, test.want)
 		}
@@ -209,6 +286,9 @@ func TestConcurrentPurchaseIssueNumbersAndSameKeyReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer secondStore.Close()
+	if err := firstStore.CreateCompanyProfile(context.Background(), companyProfileFixture("company-a")); err != nil {
+		t.Fatal(err)
+	}
 	first := accounting.NewPurchases(firstStore, purchaseClock{now: testTime}, &prefixedPurchaseIDs{prefix: "po-issue-a"})
 	second := accounting.NewPurchases(secondStore, purchaseClock{now: testTime}, &prefixedPurchaseIDs{prefix: "po-issue-b"})
 	services := []*accounting.Purchases{first, second}
@@ -233,7 +313,7 @@ func TestConcurrentPurchaseIssueNumbersAndSameKeyReplay(t *testing.T) {
 			<-start
 			store := []*Store{firstStore, secondStore}[i%2]
 			service := accounting.NewPurchases(store, purchaseClock{now: testTime}, &prefixedPurchaseIDs{prefix: fmt.Sprintf("audit-issue-race-%d", i)})
-			record, err := service.Issue(context.Background(), testPreparer, order.ID, 1, "", purchaseIssuerFixture(), "", fmt.Sprintf("issue-race-%d", i))
+			record, err := service.Issue(context.Background(), testPreparer, order.ID, 1, "", "", fmt.Sprintf("issue-race-%d", i))
 			results <- result{record: record, err: err}
 		}(i, order)
 	}
@@ -266,7 +346,7 @@ func TestConcurrentPurchaseIssueNumbersAndSameKeyReplay(t *testing.T) {
 		go func(service *accounting.Purchases) {
 			defer wg.Done()
 			<-start
-			record, err := service.Issue(context.Background(), testPreparer, shared.ID, 1, "", purchaseIssuerFixture(), "Shared request", "issue-shared-key")
+			record, err := service.Issue(context.Background(), testPreparer, shared.ID, 1, "", "Shared request", "issue-shared-key")
 			results <- result{record: record, err: err}
 		}(service)
 	}

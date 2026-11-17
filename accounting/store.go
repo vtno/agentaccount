@@ -36,6 +36,8 @@ type MaterialState struct {
 	CreditDays      int              `json:"credit_days"`
 	Warehouse       string           `json:"warehouse"`
 	Supplier        MaterialSupplier `json:"supplier"`
+	Issuer          *MaterialIssuer  `json:"issuer,omitempty"`
+	IssuedAt        string           `json:"issued_at,omitempty"`
 	Project         string           `json:"project"`
 	Reference       string           `json:"reference"`
 	Remarks         string           `json:"remarks"`
@@ -56,6 +58,16 @@ type MaterialSupplier struct {
 	LegalName  string `json:"legal_name"`
 	TaxID      string `json:"tax_id"`
 	Branch     string `json:"branch"`
+}
+
+type MaterialIssuer struct {
+	LegalName        string `json:"legal_name"`
+	Address          string `json:"address"`
+	TaxID            string `json:"tax_id"`
+	Branch           string `json:"branch"`
+	OutputLanguage   string `json:"output_language"`
+	IncludeSignature bool   `json:"include_signature"`
+	IncludeStamp     bool   `json:"include_stamp"`
 }
 
 type MaterialLine struct {

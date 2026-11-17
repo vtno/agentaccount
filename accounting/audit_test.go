@@ -54,4 +54,7 @@ func TestAuditMaterialCapturesFinancialChangesAndRedactsNotes(t *testing.T) {
 	if strings.Contains(string(encoded), "confidential internal comment") || strings.Contains(string(encoded), "new confidential internal comment") {
 		t.Fatal("sensitive notes leaked into audit JSON")
 	}
+	if strings.Contains(string(encoded), `"issuer":`) || strings.Contains(string(encoded), `"issued_at":`) {
+		t.Fatalf("purchase-only issuer fields changed expense audit JSON: %s", encoded)
+	}
 }
