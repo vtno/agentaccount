@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -68,8 +69,12 @@ func TestPurchaseCreateGetReplayRegistryAndAudit(t *testing.T) {
 		t.Fatalf("totals = %+v, %v", totals, err)
 	}
 	var revision uint64
-	if err := store.db.QueryRow(`SELECT source_revision FROM registry_entries WHERE company_id = ? AND record_type = 'purchase_order' AND record_id = ?`, created.CompanyID, created.ID).Scan(&revision); err != nil || revision != 1 {
+	var documentNumber string
+	if err := store.db.QueryRow(`SELECT source_revision, document_number FROM registry_entries WHERE company_id = ? AND record_type = 'purchase_order' AND record_id = ?`, created.CompanyID, created.ID).Scan(&revision, &documentNumber); err != nil || revision != 1 {
 		t.Fatalf("registry revision = %d, %v", revision, err)
+	}
+	if documentNumber != "" {
+		t.Fatalf("draft registry invented document number %q", documentNumber)
 	}
 	events, err := store.AuditEvents(context.Background(), created.CompanyID, created.ID)
 	if err != nil || len(events) != 1 || events[0].After.Totals.Gross != "1170.00" || events[0].After.InternalNotes != "[redacted]" {
@@ -113,5 +118,63 @@ func TestPurchaseCreatePartialDraftAndPermission(t *testing.T) {
 	other.CompanyID = "company-b"
 	if _, err := service.Get(context.Background(), other, created.ID); !errors.Is(err, accounting.ErrNotFound) {
 		t.Fatalf("cross-company partial get = %v", err)
+	}
+}
+
+type prefixedPurchaseIDs struct {
+	prefix string
+	next   int
+}
+
+func (g *prefixedPurchaseIDs) NewID() (string, error) {
+	g.next++
+	return fmt.Sprintf("%s-%03d", g.prefix, g.next), nil
+}
+
+func TestConcurrentPurchaseIdempotentCreateReturnsOriginal(t *testing.T) {
+	path := t.TempDir() + "/purchase-race.db"
+	firstStore, err := Open(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer firstStore.Close()
+	secondStore, err := Open(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer secondStore.Close()
+	first := accounting.NewPurchases(firstStore, purchaseClock{now: testTime}, &prefixedPurchaseIDs{prefix: "po-a"})
+	second := accounting.NewPurchases(secondStore, purchaseClock{now: testTime}, &prefixedPurchaseIDs{prefix: "po-b"})
+	input := purchaseDraftFixture()
+	start := make(chan struct{})
+	results := make(chan struct {
+		id  string
+		err error
+	}, 2)
+	var wg sync.WaitGroup
+	for _, service := range []*accounting.Purchases{first, second} {
+		wg.Add(1)
+		go func(service *accounting.Purchases) {
+			defer wg.Done()
+			<-start
+			record, err := service.Create(context.Background(), testPreparer, input, "shared-race-key")
+			results <- struct {
+				id  string
+				err error
+			}{id: record.ID, err: err}
+		}(service)
+	}
+	close(start)
+	wg.Wait()
+	close(results)
+	var ids []string
+	for result := range results {
+		if result.err != nil {
+			t.Fatalf("concurrent idempotent create = %v", result.err)
+		}
+		ids = append(ids, result.id)
+	}
+	if len(ids) != 2 || ids[0] != ids[1] {
+		t.Fatalf("idempotent create returned IDs %v, want one original", ids)
 	}
 }

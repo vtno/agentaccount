@@ -37,6 +37,14 @@ func (s *Store) CreatePurchase(ctx context.Context, record purchase.Order, entry
 	if key.Key != "" {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO idempotency_keys (company_id, key, fingerprint, record_id, created_at) VALUES (?, ?, ?, ?, ?)`,
 			record.CompanyID, key.Key, key.Fingerprint, record.ID, timeString(record.UpdatedAt)); err != nil {
+			if strings.Contains(err.Error(), "UNIQUE constraint failed") {
+				tx.Rollback()
+				replayed, _, replayErr := replayPurchaseTx(ctx, s.db, record.CompanyID, key)
+				if replayErr == nil {
+					return replayed, nil
+				}
+				return purchase.Order{}, replayErr
+			}
 			return purchase.Order{}, err
 		}
 	}

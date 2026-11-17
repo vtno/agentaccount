@@ -72,13 +72,9 @@ func (s *Purchases) purchaseAudit(actor party.Actor, record purchase.Order, acti
 }
 
 func PurchaseRegistryFor(record purchase.Order) RegistryEntry {
-	number := record.Number
-	if number == "" {
-		number = record.ID
-	}
 	return RegistryEntry{
 		ID: "registry-" + record.ID, CompanyID: record.CompanyID, RecordType: "purchase_order", RecordID: record.ID,
-		DocumentNumber: number, Status: string(record.Status), OccurredOn: record.DocumentDate, SourceRevision: record.Version,
+		DocumentNumber: record.Number, Status: string(record.Status), OccurredOn: record.DocumentDate, SourceRevision: record.Version,
 	}
 }
 
