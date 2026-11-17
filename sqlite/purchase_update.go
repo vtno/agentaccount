@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -19,9 +20,20 @@ func (s *Store) UpdatePurchase(ctx context.Context, record purchase.Order, expec
 	if replay, ok, err := replayPurchaseTx(ctx, tx, record.CompanyID, key); err != nil || ok {
 		return replay, err
 	}
+	updated, finished, err := s.updatePurchaseTx(ctx, tx, record, expectedVersion, entry, event, key)
+	if err != nil || finished {
+		return updated, err
+	}
+	if err := tx.Commit(); err != nil {
+		return purchase.Order{}, err
+	}
+	return updated, nil
+}
+
+func (s *Store) updatePurchaseTx(ctx context.Context, tx *sql.Tx, record purchase.Order, expectedVersion uint64, entry accounting.RegistryEntry, event accounting.AuditEvent, key accounting.Idempotency) (purchase.Order, bool, error) {
 	totals, err := record.Totals()
 	if err != nil {
-		return purchase.Order{}, err
+		return purchase.Order{}, false, err
 	}
 	result, err := tx.ExecContext(ctx, `UPDATE purchase_orders SET version = ?, status = ?, number = ?,
 		issuer_legal_name = ?, issuer_address = ?, issuer_tax_id = ?, issuer_branch = ?, issuer_language = ?, issuer_include_signature = ?, issuer_include_stamp = ?,
@@ -40,45 +52,48 @@ func (s *Store) UpdatePurchase(ctx context.Context, record purchase.Order, expec
 		record.IssuedBy, nullableTimeString(record.IssuedAt), record.ClosedBy, nullableTimeString(record.ClosedAt), record.CloseReason,
 		record.VoidedBy, nullableTimeString(record.VoidedAt), record.VoidReason, record.CompanyID, record.ID, expectedVersion)
 	if err != nil {
-		return purchase.Order{}, err
+		if strings.Contains(err.Error(), "UNIQUE constraint failed") {
+			return purchase.Order{}, false, accounting.ErrConflict
+		}
+		return purchase.Order{}, false, err
 	}
 	if affected, err := result.RowsAffected(); err != nil || affected != 1 {
-		return purchase.Order{}, accounting.ErrConflict
+		return purchase.Order{}, false, accounting.ErrConflict
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM purchase_order_lines WHERE company_id = ? AND purchase_order_id = ?`, record.CompanyID, record.ID); err != nil {
-		return purchase.Order{}, err
+		return purchase.Order{}, false, err
 	}
 	if err := insertPurchaseLines(ctx, tx, record); err != nil {
-		return purchase.Order{}, err
+		return purchase.Order{}, false, err
 	}
 	if err := registerTx(ctx, tx, entry); err != nil {
-		return purchase.Order{}, err
+		return purchase.Order{}, false, err
 	}
 	if err := auditTx(ctx, tx, event); err != nil {
-		return purchase.Order{}, err
+		return purchase.Order{}, false, err
 	}
 	if key.Key != "" {
 		responseJSON, err := json.Marshal(record)
 		if err != nil {
-			return purchase.Order{}, err
+			return purchase.Order{}, false, err
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO idempotency_keys (company_id, key, fingerprint, record_id, created_at, response_json) VALUES (?, ?, ?, ?, ?, ?)`,
 			record.CompanyID, key.Key, key.Fingerprint, record.ID, timeString(record.UpdatedAt), responseJSON); err != nil {
 			if strings.Contains(err.Error(), "UNIQUE constraint failed") {
 				tx.Rollback()
-				replayed, _, replayErr := replayPurchaseTx(ctx, s.db, record.CompanyID, key)
-				if replayErr == nil {
-					return replayed, nil
+				replayed, ok, replayErr := replayPurchaseTx(ctx, s.db, record.CompanyID, key)
+				if replayErr != nil {
+					return purchase.Order{}, true, replayErr
 				}
-				return purchase.Order{}, replayErr
+				if !ok {
+					return purchase.Order{}, true, accounting.ErrConflict
+				}
+				return replayed, true, nil
 			}
-			return purchase.Order{}, err
+			return purchase.Order{}, false, err
 		}
 	}
-	if err := tx.Commit(); err != nil {
-		return purchase.Order{}, err
-	}
-	return record.Clone(), nil
+	return record.Clone(), false, nil
 }
 
 func (s *Store) ListPurchases(ctx context.Context, companyID string, filter accounting.PurchaseFilter) (accounting.PurchasePage, error) {

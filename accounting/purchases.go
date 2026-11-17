@@ -17,6 +17,7 @@ type PurchaseStore interface {
 	FindIdempotentPurchase(ctx context.Context, companyID string, idempotency Idempotency) (purchase.Order, bool, error)
 	CreatePurchase(ctx context.Context, record purchase.Order, entry RegistryEntry, event AuditEvent, idempotency Idempotency) (purchase.Order, error)
 	UpdatePurchase(ctx context.Context, record purchase.Order, expectedVersion uint64, entry RegistryEntry, event AuditEvent, idempotency Idempotency) (purchase.Order, error)
+	IssuePurchase(ctx context.Context, actor party.Actor, id string, expectedVersion uint64, number string, issuer purchase.IssuerSnapshot, now time.Time, event AuditEvent, idempotency Idempotency) (purchase.Order, error)
 }
 
 type PurchaseFilter struct {
@@ -116,6 +117,33 @@ func (s *Purchases) Update(ctx context.Context, actor party.Actor, id string, ex
 		return purchase.Order{}, err
 	}
 	return s.store.UpdatePurchase(ctx, record, before.Version, PurchaseRegistryFor(record), event, idempotency)
+}
+
+func (s *Purchases) Issue(ctx context.Context, actor party.Actor, id string, expectedVersion uint64, number string, issuer purchase.IssuerSnapshot, reason, idempotencyKey string) (purchase.Order, error) {
+	if !actor.CanPrepare() {
+		return purchase.Order{}, purchase.ErrPermission
+	}
+	number = strings.TrimSpace(number)
+	reason = strings.TrimSpace(reason)
+	idempotency := makeIdempotency(actor.CompanyID, idempotencyKey, "purchase.issue", struct {
+		ID      string
+		Version uint64
+		Number  string
+		Issuer  purchase.IssuerSnapshot
+		Reason  string
+	}{id, expectedVersion, number, issuer, reason})
+	if idempotency.Key != "" {
+		record, ok, err := s.store.FindIdempotentPurchase(ctx, actor.CompanyID, idempotency)
+		if err != nil || ok {
+			return record, err
+		}
+	}
+	now := s.clock.Now()
+	event, err := s.purchaseAudit(actor, purchase.Order{ID: id, UpdatedAt: now}, "purchase.issue", MaterialState{}, MaterialState{}, idempotency.Key, reason)
+	if err != nil {
+		return purchase.Order{}, err
+	}
+	return s.store.IssuePurchase(ctx, actor, id, expectedVersion, number, issuer, now, event, idempotency)
 }
 
 func (s *Purchases) Close(ctx context.Context, actor party.Actor, id string, expectedVersion uint64, reason, idempotencyKey string) (purchase.Order, error) {
