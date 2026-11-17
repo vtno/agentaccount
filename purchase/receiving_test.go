@@ -251,3 +251,18 @@ func TestReceivingAllowsOptionalWarehouse(t *testing.T) {
 	}
 	assertDecimal(t, remaining, "8.75")
 }
+
+func TestReceivingRejectsDuplicateReceiptID(t *testing.T) {
+	t.Parallel()
+	order := receivingOrder(t)
+	input := purchase.ReceiptInput{ID: "gr-unique", ReceiptDate: fixedDocOn, Lines: []purchase.GoodsReceiptLine{{LineNumber: 1, Quantity: decimal(t, "1")}}}
+	if _, err := order.Receive(preparer, 2, input, fixedNow); err != nil {
+		t.Fatal(err)
+	}
+	before := order.Clone()
+	_, err := order.Receive(preparer, 3, input, fixedNow.Add(time.Minute))
+	assertValidationError(t, err, -1, "id")
+	if !reflect.DeepEqual(order, before) {
+		t.Fatal("duplicate receipt ID mutated the order")
+	}
+}

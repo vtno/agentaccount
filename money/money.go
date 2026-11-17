@@ -118,11 +118,17 @@ func ParseDecimal(value string) (Decimal, error) {
 	if digitsOnly == "" {
 		digitsOnly = "0"
 	}
-	coefficient, err := strconv.ParseInt(digitsOnly, 10, 64)
-	if err != nil {
+	coefficient, ok := new(big.Int).SetString(digitsOnly, 10)
+	if !ok || (sign > 0 && !coefficient.IsInt64()) {
 		return Decimal{}, fmt.Errorf("%w: decimal overflows int64", ErrInvalid)
 	}
-	return Decimal{coefficient: sign * coefficient, scale: uint32(len(fraction))}, nil
+	if sign < 0 {
+		coefficient.Neg(coefficient)
+	}
+	if !coefficient.IsInt64() {
+		return Decimal{}, fmt.Errorf("%w: decimal overflows int64", ErrInvalid)
+	}
+	return Decimal{coefficient: coefficient.Int64(), scale: uint32(len(fraction))}, nil
 }
 
 func digits(value string) bool {
@@ -139,12 +145,14 @@ func (d Decimal) String() string {
 		return strconv.FormatInt(d.coefficient, 10)
 	}
 	sign := ""
-	coefficient := int64(d.coefficient)
-	if coefficient < 0 {
+	var magnitude uint64
+	if d.coefficient < 0 {
 		sign = "-"
-		coefficient = -coefficient
+		magnitude = uint64(-(d.coefficient + 1)) + 1
+	} else {
+		magnitude = uint64(d.coefficient)
 	}
-	text := strconv.FormatInt(coefficient, 10)
+	text := strconv.FormatUint(magnitude, 10)
 	for len(text) <= int(d.scale) {
 		text = "0" + text
 	}
@@ -184,15 +192,15 @@ func (d Decimal) aligned(other Decimal) (*big.Int, *big.Int, uint32, error) {
 	if other.scale > scale {
 		scale = other.scale
 	}
-	left, err := d.rescale(scale)
-	if err != nil {
-		return nil, nil, 0, err
+	left := big.NewInt(d.coefficient)
+	right := big.NewInt(other.coefficient)
+	for i := d.scale; i < scale; i++ {
+		left.Mul(left, big.NewInt(10))
 	}
-	right, err := other.rescale(scale)
-	if err != nil {
-		return nil, nil, 0, err
+	for i := other.scale; i < scale; i++ {
+		right.Mul(right, big.NewInt(10))
 	}
-	return big.NewInt(left.coefficient), big.NewInt(right.coefficient), scale, nil
+	return left, right, scale, nil
 }
 
 func (d Decimal) operate(other Decimal, operation func(result, left, right *big.Int)) (Decimal, error) {
@@ -202,15 +210,15 @@ func (d Decimal) operate(other Decimal, operation func(result, left, right *big.
 	}
 	result := new(big.Int)
 	operation(result, left, right)
-	if !result.IsInt64() {
+	coefficient := new(big.Int).Set(result)
+	for scale > 0 && new(big.Int).Rem(coefficient, big.NewInt(10)).Sign() == 0 {
+		coefficient.Quo(coefficient, big.NewInt(10))
+		scale--
+	}
+	if !coefficient.IsInt64() {
 		return Decimal{}, fmt.Errorf("%w: decimal overflows int64", ErrInvalid)
 	}
-	value := Decimal{coefficient: result.Int64(), scale: scale}
-	for value.scale > 0 && value.coefficient%10 == 0 {
-		value.coefficient /= 10
-		value.scale--
-	}
-	return value, nil
+	return Decimal{coefficient: coefficient.Int64(), scale: scale}, nil
 }
 
 func (d Decimal) rat() *big.Rat {

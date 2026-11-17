@@ -67,6 +67,11 @@ func (o *Order) Receive(actor party.Actor, expectedVersion uint64, input Receipt
 	case len(receipt.Lines) == 0:
 		return GoodsReceipt{}, validationError(-1, "lines", "at least one receipt line is required")
 	}
+	for _, existing := range o.Receipts {
+		if existing.ID == receipt.ID {
+			return GoodsReceipt{}, validationError(-1, "id", "goods receipt ID already exists")
+		}
+	}
 
 	seen := make(map[int]bool)
 	for i := range receipt.Lines {

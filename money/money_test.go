@@ -103,3 +103,34 @@ func TestDecimalArithmeticOverflow(t *testing.T) {
 		t.Fatalf("valid subtraction overflowed: %v", err)
 	}
 }
+
+func TestDecimalAlignmentAvoidsIntermediateOverflow(t *testing.T) {
+	t.Parallel()
+	max, _ := money.ParseDecimal("9223372036854775807")
+	zero, _ := money.ParseDecimal("0.0")
+	sum, err := max.Add(zero)
+	if err != nil || sum.String() != max.String() {
+		t.Fatalf("max plus scaled zero = %s, %v", sum, err)
+	}
+	comparison, err := max.Cmp(zero)
+	if err != nil || comparison != 1 {
+		t.Fatalf("max compared with scaled zero = %d, %v", comparison, err)
+	}
+}
+
+func TestDecimalStringHandlesMinimumCoefficient(t *testing.T) {
+	t.Parallel()
+	minimum, _ := money.ParseDecimal("-922337203685477580.7")
+	fraction, _ := money.ParseDecimal("0.1")
+	result, err := minimum.Sub(fraction)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const expected = "-922337203685477580.8"
+	if result.String() != expected {
+		t.Fatalf("minimum subtraction = %q, want %q", result.String(), expected)
+	}
+	if _, err := money.ParseDecimal(result.String()); err != nil {
+		t.Fatalf("minimum result cannot be parsed: %v", err)
+	}
+}
