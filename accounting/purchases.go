@@ -73,7 +73,7 @@ func (s *Purchases) Create(ctx context.Context, actor party.Actor, input purchas
 	if err != nil {
 		return purchase.Order{}, err
 	}
-	event, err := s.purchaseAudit(actor, record, "purchase.create", MaterialState{}, MaterialPurchase(record), idempotency.Key)
+	event, err := s.purchaseAudit(actor, record, "purchase.create", MaterialState{}, MaterialPurchase(record), idempotency.Key, "")
 	if err != nil {
 		return purchase.Order{}, err
 	}
@@ -110,7 +110,7 @@ func (s *Purchases) Update(ctx context.Context, actor party.Actor, id string, ex
 	if err := record.Edit(actor, expectedVersion, input, s.clock.Now()); err != nil {
 		return purchase.Order{}, err
 	}
-	event, err := s.purchaseAudit(actor, record, "purchase.update", MaterialPurchase(before), MaterialPurchase(record), idempotency.Key)
+	event, err := s.purchaseAudit(actor, record, "purchase.update", MaterialPurchase(before), MaterialPurchase(record), idempotency.Key, "")
 	if err != nil {
 		return purchase.Order{}, err
 	}
@@ -130,7 +130,7 @@ func (s *Purchases) Void(ctx context.Context, actor party.Actor, id string, expe
 }
 
 func (s *Purchases) transition(ctx context.Context, actor party.Actor, id string, expectedVersion uint64, reason, idempotencyKey, action string, change func(*purchase.Order, time.Time) error) (purchase.Order, error) {
-	if !actor.Authenticated() {
+	if !actor.CanApprove() {
 		return purchase.Order{}, purchase.ErrPermission
 	}
 	idempotency := makeIdempotency(actor.CompanyID, idempotencyKey, action, struct {
@@ -152,7 +152,7 @@ func (s *Purchases) transition(ctx context.Context, actor party.Actor, id string
 	if err := change(&record, s.clock.Now()); err != nil {
 		return purchase.Order{}, err
 	}
-	event, err := s.purchaseAudit(actor, record, action, MaterialPurchase(before), MaterialPurchase(record), idempotency.Key)
+	event, err := s.purchaseAudit(actor, record, action, MaterialPurchase(before), MaterialPurchase(record), idempotency.Key, reason)
 	if err != nil {
 		return purchase.Order{}, err
 	}
@@ -166,7 +166,7 @@ func (s *Purchases) List(ctx context.Context, actor party.Actor, filter Purchase
 	return s.store.ListPurchases(ctx, actor.CompanyID, filter)
 }
 
-func (s *Purchases) purchaseAudit(actor party.Actor, record purchase.Order, action string, before, after MaterialState, requestID string) (AuditEvent, error) {
+func (s *Purchases) purchaseAudit(actor party.Actor, record purchase.Order, action string, before, after MaterialState, requestID, reason string) (AuditEvent, error) {
 	id, err := s.ids.NewID()
 	if err != nil {
 		return AuditEvent{}, fmt.Errorf("generate audit ID: %w", err)
@@ -174,7 +174,7 @@ func (s *Purchases) purchaseAudit(actor party.Actor, record purchase.Order, acti
 	userID, agentID := ActorContext(actor)
 	return AuditEvent{
 		ID: id, CompanyID: actor.CompanyID, AggregateType: "purchase_order", AggregateID: record.ID,
-		Action: action, ActorUserID: userID, AgentID: agentID, RequestID: requestID,
+		Action: action, ActorUserID: userID, AgentID: agentID, RequestID: requestID, Reason: reason,
 		Before: before, After: after, OccurredAt: record.UpdatedAt,
 	}, nil
 }

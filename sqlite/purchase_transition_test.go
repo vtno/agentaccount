@@ -44,13 +44,20 @@ func TestPurchaseCloseAndVoidPersistence(t *testing.T) {
 		if err != nil || replayed.Version != 3 || replayed.Status != purchase.StatusClosed {
 			t.Fatalf("close replay = %+v, %v", replayed, err)
 		}
+		if _, err := service.Close(context.Background(), testPreparer, issued.ID, 2, "Received in full", "close-key"); !errors.Is(err, purchase.ErrPermission) {
+			t.Fatalf("unauthorized close replay = %v", err)
+		}
+		reloaded, err := service.Get(context.Background(), testApprover, issued.ID)
+		if err != nil || reloaded.Status != purchase.StatusClosed || reloaded.ClosedBy != testApprover.UserID || reloaded.CloseReason != "Received in full" || reloaded.ClosedAt.IsZero() {
+			t.Fatalf("reloaded close = %+v, %v", reloaded, err)
+		}
 		var status string
 		var revision uint64
 		if err := store.db.QueryRow(`SELECT status, source_revision FROM registry_entries WHERE company_id = ? AND record_type = 'purchase_order' AND record_id = ?`, issued.CompanyID, issued.ID).Scan(&status, &revision); err != nil || status != "closed" || revision != 3 {
 			t.Fatalf("registry = %s/%d, %v", status, revision, err)
 		}
 		events, err := store.AuditEvents(context.Background(), issued.CompanyID, issued.ID)
-		if err != nil || len(events) != 3 || events[2].Action != "purchase.close" || events[2].After.Status != "closed" {
+		if err != nil || len(events) != 3 || events[2].Action != "purchase.close" || events[2].After.Status != "closed" || events[2].Reason != "Received in full" {
 			t.Fatalf("audit = %+v, %v", events, err)
 		}
 	})
@@ -69,6 +76,17 @@ func TestPurchaseCloseAndVoidPersistence(t *testing.T) {
 		replayed, err := service.Void(context.Background(), testApprover, issued.ID, 2, "Supplier cancelled", "void-key")
 		if err != nil || replayed.Status != purchase.StatusVoid {
 			t.Fatalf("void replay = %+v, %v", replayed, err)
+		}
+		if _, err := service.Void(context.Background(), testPreparer, issued.ID, 2, "Supplier cancelled", "void-key"); !errors.Is(err, purchase.ErrPermission) {
+			t.Fatalf("unauthorized void replay = %v", err)
+		}
+		reloaded, err := service.Get(context.Background(), testApprover, issued.ID)
+		if err != nil || reloaded.Status != purchase.StatusVoid || reloaded.VoidedBy != testApprover.UserID || reloaded.VoidReason != "Supplier cancelled" || reloaded.VoidedAt.IsZero() {
+			t.Fatalf("reloaded void = %+v, %v", reloaded, err)
+		}
+		events, err := store.AuditEvents(context.Background(), issued.CompanyID, issued.ID)
+		if err != nil || len(events) != 3 || events[2].Reason != "Supplier cancelled" {
+			t.Fatalf("void audit = %+v, %v", events, err)
 		}
 		if _, err := service.Void(context.Background(), testApprover, issued.ID, 3, "Supplier cancelled", "void-key-2"); !errors.Is(err, purchase.ErrInvalidTransition) {
 			t.Fatalf("second void = %v", err)
