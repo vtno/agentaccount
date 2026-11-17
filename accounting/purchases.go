@@ -117,6 +117,48 @@ func (s *Purchases) Update(ctx context.Context, actor party.Actor, id string, ex
 	return s.store.UpdatePurchase(ctx, record, before.Version, PurchaseRegistryFor(record), event, idempotency)
 }
 
+func (s *Purchases) Close(ctx context.Context, actor party.Actor, id string, expectedVersion uint64, reason, idempotencyKey string) (purchase.Order, error) {
+	return s.transition(ctx, actor, id, expectedVersion, reason, idempotencyKey, "purchase.close", func(record *purchase.Order, now time.Time) error {
+		return record.Close(actor, expectedVersion, reason, now)
+	})
+}
+
+func (s *Purchases) Void(ctx context.Context, actor party.Actor, id string, expectedVersion uint64, reason, idempotencyKey string) (purchase.Order, error) {
+	return s.transition(ctx, actor, id, expectedVersion, reason, idempotencyKey, "purchase.void", func(record *purchase.Order, now time.Time) error {
+		return record.Void(actor, expectedVersion, reason, now)
+	})
+}
+
+func (s *Purchases) transition(ctx context.Context, actor party.Actor, id string, expectedVersion uint64, reason, idempotencyKey, action string, change func(*purchase.Order, time.Time) error) (purchase.Order, error) {
+	if !actor.Authenticated() {
+		return purchase.Order{}, purchase.ErrPermission
+	}
+	idempotency := makeIdempotency(actor.CompanyID, idempotencyKey, action, struct {
+		ID      string
+		Version uint64
+		Reason  string
+	}{id, expectedVersion, reason})
+	if idempotency.Key != "" {
+		record, ok, err := s.store.FindIdempotentPurchase(ctx, actor.CompanyID, idempotency)
+		if err != nil || ok {
+			return record, err
+		}
+	}
+	before, err := s.store.Purchase(ctx, actor.CompanyID, id)
+	if err != nil {
+		return purchase.Order{}, err
+	}
+	record := before.Clone()
+	if err := change(&record, s.clock.Now()); err != nil {
+		return purchase.Order{}, err
+	}
+	event, err := s.purchaseAudit(actor, record, action, MaterialPurchase(before), MaterialPurchase(record), idempotency.Key)
+	if err != nil {
+		return purchase.Order{}, err
+	}
+	return s.store.UpdatePurchase(ctx, record, before.Version, PurchaseRegistryFor(record), event, idempotency)
+}
+
 func (s *Purchases) List(ctx context.Context, actor party.Actor, filter PurchaseFilter) (PurchasePage, error) {
 	if !actor.Authenticated() {
 		return PurchasePage{}, purchase.ErrPermission

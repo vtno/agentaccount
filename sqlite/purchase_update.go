@@ -23,17 +23,22 @@ func (s *Store) UpdatePurchase(ctx context.Context, record purchase.Order, expec
 	if err != nil {
 		return purchase.Order{}, err
 	}
-	result, err := tx.ExecContext(ctx, `UPDATE purchase_orders SET version = ?, status = ?,
+	result, err := tx.ExecContext(ctx, `UPDATE purchase_orders SET version = ?, status = ?, number = ?,
+		issuer_legal_name = ?, issuer_address = ?, issuer_tax_id = ?, issuer_branch = ?, issuer_language = ?, issuer_include_signature = ?, issuer_include_stamp = ?,
 		supplier_id = ?, supplier_legal_name = ?, supplier_tax_id = ?, supplier_branch = ?, supplier_address = ?, buyer = ?,
 		document_date = ?, due_date = ?, credit_days = ?, project = ?, reference = ?, remarks = ?, internal_notes = ?, warehouse = ?,
 		withholding_rate_bp = ?, rounding_policy = ?, subtotal_satang = ?, discount_satang = ?, taxable_base_satang = ?,
-		vat_satang = ?, gross_satang = ?, withholding_satang = ?, net_satang = ?, updated_at = ?
-		WHERE company_id = ? AND id = ? AND version = ?`, record.Version, record.Status,
+		vat_satang = ?, gross_satang = ?, withholding_satang = ?, net_satang = ?, updated_at = ?,
+		issued_by = ?, issued_at = ?, closed_by = ?, closed_at = ?, close_reason = ?, voided_by = ?, voided_at = ?, void_reason = ?
+		WHERE company_id = ? AND id = ? AND version = ?`, record.Version, record.Status, nullableText(record.Number),
+		record.Issuer.LegalName, record.Issuer.Address, record.Issuer.TaxID, record.Issuer.Branch, record.Issuer.Language, record.Issuer.IncludeSignature, record.Issuer.IncludeStamp,
 		record.Supplier.SupplierID, record.Supplier.LegalName, record.Supplier.TaxID, record.Supplier.Branch, record.Supplier.Address, record.Buyer,
 		dateString(record.DocumentDate), dateString(record.DueDate), record.CreditDays, record.Project, record.Reference, record.Remarks,
 		record.InternalNotes, record.Warehouse, record.WithholdingRate.BasisPoints(), record.RoundingPolicy,
 		totals.Subtotal.Satang(), totals.Discount.Satang(), totals.TaxableBase.Satang(), totals.VAT.Satang(), totals.Gross.Satang(),
-		totals.Withholding.Satang(), totals.Net.Satang(), timeString(record.UpdatedAt), record.CompanyID, record.ID, expectedVersion)
+		totals.Withholding.Satang(), totals.Net.Satang(), timeString(record.UpdatedAt),
+		record.IssuedBy, nullableTimeString(record.IssuedAt), record.ClosedBy, nullableTimeString(record.ClosedAt), record.CloseReason,
+		record.VoidedBy, nullableTimeString(record.VoidedAt), record.VoidReason, record.CompanyID, record.ID, expectedVersion)
 	if err != nil {
 		return purchase.Order{}, err
 	}
