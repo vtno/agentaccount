@@ -114,7 +114,6 @@ func TestReceivingValidation(t *testing.T) {
 	}{
 		{name: "ID", change: func(r *purchase.ReceiptInput) { r.ID = " " }, wantLine: -1, wantField: "id"},
 		{name: "date", change: func(r *purchase.ReceiptInput) { r.ReceiptDate = time.Time{} }, wantLine: -1, wantField: "receipt_date"},
-		{name: "warehouse", change: func(r *purchase.ReceiptInput) { r.Warehouse = "" }, wantLine: -1, wantField: "warehouse"},
 		{name: "lines", change: func(r *purchase.ReceiptInput) { r.Lines = nil }, wantLine: -1, wantField: "lines"},
 		{name: "unknown line", change: func(r *purchase.ReceiptInput) { r.Lines[0].LineNumber = 99 }, wantLine: 0, wantField: "line_number"},
 		{name: "zero quantity", change: func(r *purchase.ReceiptInput) { r.Lines[0].Quantity = money.Decimal{} }, wantLine: 0, wantField: "quantity"},
@@ -231,4 +230,24 @@ func assertDecimal(t *testing.T, got money.Decimal, want string) {
 	if got.String() != want {
 		t.Fatalf("quantity = %s, want %s", got, want)
 	}
+}
+
+func TestReceivingAllowsOptionalWarehouse(t *testing.T) {
+	t.Parallel()
+	order := receivingOrder(t)
+	receipt, err := order.Receive(preparer, 2, purchase.ReceiptInput{
+		ID: "gr-no-warehouse", ReceiptDate: fixedDocOn,
+		Lines: []purchase.GoodsReceiptLine{{LineNumber: 1, Quantity: decimal(t, "1.25")}},
+	}, fixedNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if receipt.Warehouse != "" || receipt.Lines[0].Warehouse != "" {
+		t.Fatalf("optional warehouse was populated unexpectedly: %+v", receipt)
+	}
+	remaining, err := order.Remaining(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertDecimal(t, remaining, "8.75")
 }

@@ -1,8 +1,6 @@
 package purchase
 
 import (
-	"fmt"
-	"math/big"
 	"strings"
 	"time"
 
@@ -66,8 +64,6 @@ func (o *Order) Receive(actor party.Actor, expectedVersion uint64, input Receipt
 		return GoodsReceipt{}, validationError(-1, "id", "goods receipt ID is required")
 	case receipt.ReceiptDate.IsZero():
 		return GoodsReceipt{}, validationError(-1, "receipt_date", "receipt date is required")
-	case receipt.Warehouse == "":
-		return GoodsReceipt{}, validationError(-1, "warehouse", "receipt warehouse is required")
 	case len(receipt.Lines) == 0:
 		return GoodsReceipt{}, validationError(-1, "lines", "at least one receipt line is required")
 	}
@@ -91,12 +87,16 @@ func (o *Order) Receive(actor party.Actor, expectedVersion uint64, input Receipt
 		if err != nil {
 			return GoodsReceipt{}, err
 		}
-		cumulative, err := addDecimals(received, line.Quantity)
+		cumulative, err := received.Add(line.Quantity)
 		if err != nil {
 			return GoodsReceipt{}, NewValidationError(i, "quantity", err)
 		}
-		if compareDecimals(cumulative, ordered.Quantity) > 0 {
-			remaining, err := subtractDecimals(ordered.Quantity, received)
+		comparison, err := cumulative.Cmp(ordered.Quantity)
+		if err != nil {
+			return GoodsReceipt{}, NewValidationError(i, "quantity", err)
+		}
+		if comparison > 0 {
+			remaining, err := ordered.Quantity.Sub(received)
 			if err != nil {
 				return GoodsReceipt{}, NewValidationError(i, "quantity", err)
 			}
@@ -119,7 +119,7 @@ func (o Order) Remaining(lineNumber int) (money.Decimal, error) {
 	if err != nil {
 		return money.Decimal{}, err
 	}
-	remaining, err := subtractDecimals(ordered.Quantity, received)
+	remaining, err := ordered.Quantity.Sub(received)
 	if err != nil {
 		return money.Decimal{}, NewValidationError(-1, "quantity", err)
 	}
@@ -155,49 +155,13 @@ func (o Order) receivedQuantity(lineNumber int) (money.Decimal, error) {
 				continue
 			}
 			var err error
-			received, err = addDecimals(received, line.Quantity)
+			received, err = received.Add(line.Quantity)
 			if err != nil {
 				return money.Decimal{}, NewValidationError(-1, "quantity", err)
 			}
 		}
 	}
 	return received, nil
-}
-
-func addDecimals(left, right money.Decimal) (money.Decimal, error) {
-	return decimalOperation(left, right, func(result, left, right *big.Rat) { result.Add(left, right) })
-}
-
-func subtractDecimals(left, right money.Decimal) (money.Decimal, error) {
-	return decimalOperation(left, right, func(result, left, right *big.Rat) { result.Sub(left, right) })
-}
-
-func decimalOperation(left, right money.Decimal, operate func(result, left, right *big.Rat)) (money.Decimal, error) {
-	leftRat, ok := new(big.Rat).SetString(left.String())
-	if !ok {
-		return money.Decimal{}, fmt.Errorf("%w: invalid quantity %q", money.ErrInvalid, left)
-	}
-	rightRat, ok := new(big.Rat).SetString(right.String())
-	if !ok {
-		return money.Decimal{}, fmt.Errorf("%w: invalid quantity %q", money.ErrInvalid, right)
-	}
-	result := new(big.Rat)
-	operate(result, leftRat, rightRat)
-	scaled := new(big.Rat).Mul(result, new(big.Rat).SetInt64(1_000_000))
-	if !scaled.IsInt() || !scaled.Num().IsInt64() {
-		return money.Decimal{}, fmt.Errorf("%w: quantity exceeds supported precision or range", money.ErrInvalid)
-	}
-	text := strings.TrimRight(strings.TrimRight(result.FloatString(6), "0"), ".")
-	if text == "" || text == "-" {
-		text = "0"
-	}
-	return money.ParseDecimal(text)
-}
-
-func compareDecimals(left, right money.Decimal) int {
-	leftRat, _ := new(big.Rat).SetString(left.String())
-	rightRat, _ := new(big.Rat).SetString(right.String())
-	return leftRat.Cmp(rightRat)
 }
 
 func cloneReceipt(receipt GoodsReceipt) GoodsReceipt {

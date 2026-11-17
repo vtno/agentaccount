@@ -56,3 +56,50 @@ func TestQuantityMultiplicationRoundsHalfUp(t *testing.T) {
 		t.Fatalf("got %s, want -1.01", negative)
 	}
 }
+
+func TestDecimalAddSubAndCmp(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name        string
+		left        string
+		right       string
+		wantSum     string
+		wantDiff    string
+		wantCompare int
+	}{
+		{name: "different scales", left: "1.5", right: "0.25", wantSum: "1.75", wantDiff: "1.25", wantCompare: 1},
+		{name: "negative result", left: "0.25", right: "1.5", wantSum: "1.75", wantDiff: "-1.25", wantCompare: -1},
+		{name: "equal", left: "2.0", right: "2", wantSum: "4", wantDiff: "0", wantCompare: 0},
+		{name: "six place precision", left: "0.000001", right: "0.000009", wantSum: "0.00001", wantDiff: "-0.000008", wantCompare: -1},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			left, _ := money.ParseDecimal(test.left)
+			right, _ := money.ParseDecimal(test.right)
+			sum, err := left.Add(right)
+			if err != nil || sum.String() != test.wantSum {
+				t.Fatalf("sum = %s, %v; want %s", sum, err, test.wantSum)
+			}
+			difference, err := left.Sub(right)
+			if err != nil || difference.String() != test.wantDiff {
+				t.Fatalf("difference = %s, %v; want %s", difference, err, test.wantDiff)
+			}
+			comparison, err := left.Cmp(right)
+			if err != nil || comparison != test.wantCompare {
+				t.Fatalf("comparison = %d, %v; want %d", comparison, err, test.wantCompare)
+			}
+		})
+	}
+}
+
+func TestDecimalArithmeticOverflow(t *testing.T) {
+	t.Parallel()
+	max, _ := money.ParseDecimal("9223372036854775807")
+	one, _ := money.ParseDecimal("1")
+	if _, err := max.Add(one); err == nil {
+		t.Fatal("expected addition overflow")
+	}
+	if _, err := max.Sub(money.Decimal{}); err != nil {
+		t.Fatalf("valid subtraction overflowed: %v", err)
+	}
+}

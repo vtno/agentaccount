@@ -163,6 +163,56 @@ func (d Decimal) Sign() int {
 	}
 }
 
+func (d Decimal) Add(other Decimal) (Decimal, error) {
+	return d.operate(other, func(result, left, right *big.Int) { result.Add(left, right) })
+}
+
+func (d Decimal) Sub(other Decimal) (Decimal, error) {
+	return d.operate(other, func(result, left, right *big.Int) { result.Sub(left, right) })
+}
+
+func (d Decimal) Cmp(other Decimal) (int, error) {
+	left, right, _, err := d.aligned(other)
+	if err != nil {
+		return 0, err
+	}
+	return left.Cmp(right), nil
+}
+
+func (d Decimal) aligned(other Decimal) (*big.Int, *big.Int, uint32, error) {
+	scale := d.scale
+	if other.scale > scale {
+		scale = other.scale
+	}
+	left, err := d.rescale(scale)
+	if err != nil {
+		return nil, nil, 0, err
+	}
+	right, err := other.rescale(scale)
+	if err != nil {
+		return nil, nil, 0, err
+	}
+	return big.NewInt(left.coefficient), big.NewInt(right.coefficient), scale, nil
+}
+
+func (d Decimal) operate(other Decimal, operation func(result, left, right *big.Int)) (Decimal, error) {
+	left, right, scale, err := d.aligned(other)
+	if err != nil {
+		return Decimal{}, err
+	}
+	result := new(big.Int)
+	operation(result, left, right)
+	if !result.IsInt64() {
+		return Decimal{}, fmt.Errorf("%w: decimal overflows int64", ErrInvalid)
+	}
+	value := Decimal{coefficient: result.Int64(), scale: scale}
+	for value.scale > 0 && value.coefficient%10 == 0 {
+		value.coefficient /= 10
+		value.scale--
+	}
+	return value, nil
+}
+
 func (d Decimal) rat() *big.Rat {
 	denominator := new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(d.scale)), nil)
 	return new(big.Rat).SetFrac(big.NewInt(d.coefficient), denominator)
