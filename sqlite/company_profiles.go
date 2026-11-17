@@ -74,6 +74,11 @@ func saveNumberingPolicyTx(ctx context.Context, tx *sql.Tx, policy document.Numb
 		prefix = excluded.prefix, period_rule = excluded.period_rule, next_value = excluded.next_value,
 		format = excluded.format, version = excluded.version`,
 		policy.CompanyID, policy.DocumentType, policy.Prefix, policy.PeriodRule, policy.NextValue, policy.Format, policy.Version)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE numbering_sequences SET next_value = MAX(next_value, ?)
+		WHERE company_id = ? AND document_type = ?`, policy.NextValue, policy.CompanyID, policy.DocumentType)
 	return err
 }
 

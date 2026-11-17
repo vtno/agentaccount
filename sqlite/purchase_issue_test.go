@@ -274,6 +274,46 @@ func TestPurchaseIssueNumberingPoliciesAndCompanyIsolation(t *testing.T) {
 	}
 }
 
+func TestPurchaseIssueNumberingPolicyNextValueDoesNotMoveBackwards(t *testing.T) {
+	store := openTestStore(t)
+	service := accounting.NewPurchases(store, purchaseClock{now: testTime}, &purchaseIDs{})
+	issue := func(key string) purchase.Order {
+		t.Helper()
+		created, err := service.Create(context.Background(), testPreparer, purchaseDraftFixture(), key+"-create")
+		if err != nil {
+			t.Fatal(err)
+		}
+		issued, err := service.Issue(context.Background(), testPreparer, created.ID, 1, "", "", key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return issued
+	}
+	if issued := issue("policy-forward-0001"); issued.Number != "PO-202611-0001" {
+		t.Fatalf("initial number = %q", issued.Number)
+	}
+	policy := document.DefaultNumberingPolicy(testPreparer.CompanyID, document.TypePurchaseOrder)
+	policy.NextValue = 10
+	if err := store.SaveNumberingPolicy(context.Background(), policy); err != nil {
+		t.Fatal(err)
+	}
+	if issued := issue("policy-forward-0010"); issued.Number != "PO-202611-0010" {
+		t.Fatalf("raised-next-value number = %q", issued.Number)
+	}
+	policy.NextValue = 2
+	if err := store.SaveNumberingPolicy(context.Background(), policy); err != nil {
+		t.Fatal(err)
+	}
+	if issued := issue("policy-forward-lowered"); issued.Number != "PO-202611-0011" {
+		t.Fatalf("lowered-next-value number = %q, want no backwards numbering", issued.Number)
+	}
+	var next int
+	if err := store.db.QueryRow(`SELECT next_value FROM numbering_sequences
+		WHERE company_id = ? AND document_type = 'purchase_order' AND period = '202611'`, testPreparer.CompanyID).Scan(&next); err != nil || next != 12 {
+		t.Fatalf("next sequence = %d, %v, want 12", next, err)
+	}
+}
+
 func TestConcurrentPurchaseIssueNumbersAndSameKeyReplay(t *testing.T) {
 	path := t.TempDir() + "/purchase-issue-race.db"
 	firstStore, err := Open(context.Background(), path)
