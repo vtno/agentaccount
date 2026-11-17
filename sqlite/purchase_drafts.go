@@ -221,7 +221,14 @@ func readPurchase(ctx context.Context, q querier, companyID, id string) (purchas
 		record.Lines = append(record.Lines, line)
 		record.LineTotalSnapshots = append(record.LineTotalSnapshots, purchase.LineTotals{Subtotal: money.THB(subtotal), Base: money.THB(base), VAT: money.THB(vat), Gross: money.THB(gross)})
 	}
-	return record, rows.Err()
+	if err := rows.Err(); err != nil {
+		return purchase.Order{}, err
+	}
+	if err := rows.Close(); err != nil {
+		return purchase.Order{}, err
+	}
+	record.Receipts, err = readGoodsReceipts(ctx, q, companyID, id)
+	return record, err
 }
 
 func parsePurchaseDate(value string) (time.Time, error) {

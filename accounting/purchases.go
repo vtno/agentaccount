@@ -19,6 +19,12 @@ type PurchaseStore interface {
 	CreatePurchase(ctx context.Context, record purchase.Order, entry RegistryEntry, event AuditEvent, idempotency Idempotency) (purchase.Order, error)
 	UpdatePurchase(ctx context.Context, record purchase.Order, expectedVersion uint64, entry RegistryEntry, event AuditEvent, idempotency Idempotency) (purchase.Order, error)
 	IssuePurchase(ctx context.Context, actor party.Actor, id string, expectedVersion uint64, number string, issuer purchase.IssuerSnapshot, now time.Time, event AuditEvent, idempotency Idempotency) (purchase.Order, error)
+	ReceivePurchase(ctx context.Context, actor party.Actor, id string, expectedVersion uint64, input purchase.ReceiptInput, now time.Time, event AuditEvent, idempotency Idempotency) (ReceiveResult, error)
+}
+
+type ReceiveResult struct {
+	Receipt purchase.GoodsReceipt
+	Order   purchase.Order
 }
 
 type PurchaseFilter struct {
@@ -154,6 +160,23 @@ func (s *Purchases) Issue(ctx context.Context, actor party.Actor, id string, exp
 	return s.store.IssuePurchase(ctx, actor, id, expectedVersion, number, issuer, now, event, idempotency)
 }
 
+func (s *Purchases) Receive(ctx context.Context, actor party.Actor, id string, expectedVersion uint64, input purchase.ReceiptInput, idempotencyKey string) (ReceiveResult, error) {
+	if !actor.CanPrepare() {
+		return ReceiveResult{}, purchase.ErrPermission
+	}
+	idempotency := makeIdempotency(actor.CompanyID, idempotencyKey, "purchase.receive", struct {
+		ID      string
+		Version uint64
+		Input   purchase.ReceiptInput
+	}{id, expectedVersion, input})
+	now := s.clock.Now()
+	event, err := s.purchaseAudit(actor, purchase.Order{ID: id, UpdatedAt: now}, "purchase.receive", MaterialState{}, MaterialState{}, idempotency.Key, "")
+	if err != nil {
+		return ReceiveResult{}, err
+	}
+	return s.store.ReceivePurchase(ctx, actor, id, expectedVersion, input, now, event, idempotency)
+}
+
 func (s *Purchases) Close(ctx context.Context, actor party.Actor, id string, expectedVersion uint64, reason, idempotencyKey string) (purchase.Order, error) {
 	return s.transition(ctx, actor, id, expectedVersion, reason, idempotencyKey, "purchase.close", func(record *purchase.Order, now time.Time) error {
 		return record.Close(actor, expectedVersion, reason, now)
@@ -224,6 +247,13 @@ func PurchaseRegistryFor(record purchase.Order) RegistryEntry {
 	}
 }
 
+func GoodsReceiptRegistryFor(record purchase.GoodsReceipt) RegistryEntry {
+	return RegistryEntry{
+		ID: "registry-goods-receipt-" + record.ID, CompanyID: record.CompanyID, RecordType: "goods_receipt", RecordID: record.ID,
+		DocumentNumber: record.ID, Status: string(record.Status), OccurredOn: record.ReceiptDate, SourceRevision: record.Version,
+	}
+}
+
 func MaterialPurchase(record purchase.Order) MaterialState {
 	totals, _ := record.Totals()
 	lineTotals, _ := record.LineTotals()
@@ -268,6 +298,29 @@ func MaterialPurchase(record purchase.Order) MaterialState {
 		Project: record.Project, Reference: record.Reference, Remarks: record.Remarks, InternalNotes: internalNotes,
 		WithholdingRate: record.WithholdingRate.String(), RoundingPolicy: record.RoundingPolicy, Lines: lines,
 		Totals:    MaterialTotals{Subtotal: totals.Subtotal.String(), Discount: totals.Discount.String(), TaxableBase: totals.TaxableBase.String(), VAT: totals.VAT.String(), Gross: totals.Gross.String(), Withholding: totals.Withholding.String(), Net: totals.Net.String()},
-		CreatedBy: record.CreatedBy, SubmittedBy: record.IssuedBy,
+		CreatedBy: record.CreatedBy, SubmittedBy: record.IssuedBy, Receipts: materialReceipts(record.Receipts),
 	}
+}
+
+func materialReceipts(receipts []purchase.GoodsReceipt) []MaterialReceipt {
+	if len(receipts) == 0 {
+		return nil
+	}
+	result := make([]MaterialReceipt, len(receipts))
+	for i, receipt := range receipts {
+		lines := make([]MaterialReceiptLine, len(receipt.Lines))
+		for j, line := range receipt.Lines {
+			lines[j] = MaterialReceiptLine{LineNumber: line.LineNumber, Quantity: line.Quantity.String(), Warehouse: line.Warehouse}
+		}
+		result[i] = MaterialReceipt{
+			ID: receipt.ID, PurchaseOrderID: receipt.PurchaseOrderID, Version: receipt.Version, Status: string(receipt.Status),
+			Supplier: MaterialSupplier{
+				SupplierID: receipt.Supplier.SupplierID, LegalName: receipt.Supplier.LegalName, TaxID: receipt.Supplier.TaxID,
+				Branch: receipt.Supplier.Branch, Address: receipt.Supplier.Address,
+			},
+			ReceiptDate: receipt.ReceiptDate.Format("2006-01-02"), Warehouse: receipt.Warehouse, Note: receipt.Note, Lines: lines,
+			CreatedBy: receipt.CreatedBy, CreatedAt: receipt.CreatedAt.UTC().Format(time.RFC3339Nano), UpdatedAt: receipt.UpdatedAt.UTC().Format(time.RFC3339Nano),
+		}
+	}
+	return result
 }

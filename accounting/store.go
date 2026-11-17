@@ -27,30 +27,52 @@ type RegistryEntry struct {
 }
 
 type MaterialState struct {
-	Status          expense.Status   `json:"status"`
-	Version         uint64           `json:"version"`
-	DocumentNumber  string           `json:"document_number"`
-	DocumentDate    string           `json:"document_date"`
-	Buyer           string           `json:"buyer"`
-	DueDate         string           `json:"due_date"`
-	CreditDays      int              `json:"credit_days"`
-	Warehouse       string           `json:"warehouse"`
-	Supplier        MaterialSupplier `json:"supplier"`
-	Issuer          *MaterialIssuer  `json:"issuer,omitempty"`
-	IssuedAt        string           `json:"issued_at,omitempty"`
-	Project         string           `json:"project"`
-	Reference       string           `json:"reference"`
-	Remarks         string           `json:"remarks"`
-	InternalNotes   string           `json:"internal_notes"`
-	WithholdingRate string           `json:"withholding_rate"`
-	RoundingPolicy  string           `json:"rounding_policy"`
-	Lines           []MaterialLine   `json:"lines"`
-	Totals          MaterialTotals   `json:"totals"`
-	CreatedBy       string           `json:"created_by"`
-	SubmittedBy     string           `json:"submitted_by"`
-	ApprovedBy      string           `json:"approved_by"`
-	RejectedBy      string           `json:"rejected_by"`
-	RejectionReason string           `json:"rejection_reason"`
+	Status          expense.Status    `json:"status"`
+	Version         uint64            `json:"version"`
+	DocumentNumber  string            `json:"document_number"`
+	DocumentDate    string            `json:"document_date"`
+	Buyer           string            `json:"buyer"`
+	DueDate         string            `json:"due_date"`
+	CreditDays      int               `json:"credit_days"`
+	Warehouse       string            `json:"warehouse"`
+	Supplier        MaterialSupplier  `json:"supplier"`
+	Issuer          *MaterialIssuer   `json:"issuer,omitempty"`
+	IssuedAt        string            `json:"issued_at,omitempty"`
+	Project         string            `json:"project"`
+	Reference       string            `json:"reference"`
+	Remarks         string            `json:"remarks"`
+	InternalNotes   string            `json:"internal_notes"`
+	WithholdingRate string            `json:"withholding_rate"`
+	RoundingPolicy  string            `json:"rounding_policy"`
+	Lines           []MaterialLine    `json:"lines"`
+	Totals          MaterialTotals    `json:"totals"`
+	CreatedBy       string            `json:"created_by"`
+	SubmittedBy     string            `json:"submitted_by"`
+	ApprovedBy      string            `json:"approved_by"`
+	RejectedBy      string            `json:"rejected_by"`
+	RejectionReason string            `json:"rejection_reason"`
+	Receipts        []MaterialReceipt `json:"receipts,omitempty"`
+}
+
+type MaterialReceipt struct {
+	ID              string                `json:"id"`
+	PurchaseOrderID string                `json:"purchase_order_id"`
+	Version         uint64                `json:"version"`
+	Status          string                `json:"status"`
+	Supplier        MaterialSupplier      `json:"supplier"`
+	ReceiptDate     string                `json:"receipt_date"`
+	Warehouse       string                `json:"warehouse"`
+	Note            string                `json:"note"`
+	Lines           []MaterialReceiptLine `json:"lines"`
+	CreatedBy       string                `json:"created_by"`
+	CreatedAt       string                `json:"created_at"`
+	UpdatedAt       string                `json:"updated_at"`
+}
+
+type MaterialReceiptLine struct {
+	LineNumber int    `json:"line_number"`
+	Quantity   string `json:"quantity"`
+	Warehouse  string `json:"warehouse"`
 }
 
 type MaterialSupplier struct {
@@ -58,6 +80,7 @@ type MaterialSupplier struct {
 	LegalName  string `json:"legal_name"`
 	TaxID      string `json:"tax_id"`
 	Branch     string `json:"branch"`
+	Address    string `json:"address,omitempty"`
 }
 
 type MaterialIssuer struct {

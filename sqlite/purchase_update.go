@@ -60,11 +60,13 @@ func (s *Store) updatePurchaseTx(ctx context.Context, tx *sql.Tx, record purchas
 	if affected, err := result.RowsAffected(); err != nil || affected != 1 {
 		return purchase.Order{}, false, accounting.ErrConflict
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM purchase_order_lines WHERE company_id = ? AND purchase_order_id = ?`, record.CompanyID, record.ID); err != nil {
-		return purchase.Order{}, false, err
-	}
-	if err := insertPurchaseLines(ctx, tx, record); err != nil {
-		return purchase.Order{}, false, err
+	if len(record.Receipts) == 0 {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM purchase_order_lines WHERE company_id = ? AND purchase_order_id = ?`, record.CompanyID, record.ID); err != nil {
+			return purchase.Order{}, false, err
+		}
+		if err := insertPurchaseLines(ctx, tx, record); err != nil {
+			return purchase.Order{}, false, err
+		}
 	}
 	if err := registerTx(ctx, tx, entry); err != nil {
 		return purchase.Order{}, false, err
