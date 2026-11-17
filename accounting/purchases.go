@@ -1,0 +1,116 @@
+package accounting
+
+import (
+	"context"
+	"fmt"
+
+	"agentaccount/expense"
+	"agentaccount/party"
+	"agentaccount/purchase"
+)
+
+type PurchaseStore interface {
+	Purchase(ctx context.Context, companyID, id string) (purchase.Order, error)
+	FindIdempotentPurchase(ctx context.Context, companyID string, idempotency Idempotency) (purchase.Order, bool, error)
+	CreatePurchase(ctx context.Context, record purchase.Order, entry RegistryEntry, event AuditEvent, idempotency Idempotency) (purchase.Order, error)
+}
+
+type Purchases struct {
+	store PurchaseStore
+	clock Clock
+	ids   IDGenerator
+}
+
+func NewPurchases(store PurchaseStore, clock Clock, ids IDGenerator) *Purchases {
+	return &Purchases{store: store, clock: clock, ids: ids}
+}
+
+func (s *Purchases) Create(ctx context.Context, actor party.Actor, input purchase.Draft, idempotencyKey string) (purchase.Order, error) {
+	if !actor.CanPrepare() {
+		return purchase.Order{}, purchase.ErrPermission
+	}
+	idempotency := makeIdempotency(actor.CompanyID, idempotencyKey, "purchase.create", input)
+	if idempotency.Key != "" {
+		record, ok, err := s.store.FindIdempotentPurchase(ctx, actor.CompanyID, idempotency)
+		if err != nil || ok {
+			return record, err
+		}
+	}
+	id, err := s.ids.NewID()
+	if err != nil {
+		return purchase.Order{}, fmt.Errorf("generate purchase order ID: %w", err)
+	}
+	record, err := purchase.New(id, actor, input, s.clock.Now())
+	if err != nil {
+		return purchase.Order{}, err
+	}
+	event, err := s.purchaseAudit(actor, record, "purchase.create", MaterialState{}, MaterialPurchase(record), idempotency.Key)
+	if err != nil {
+		return purchase.Order{}, err
+	}
+	return s.store.CreatePurchase(ctx, record, PurchaseRegistryFor(record), event, idempotency)
+}
+
+func (s *Purchases) Get(ctx context.Context, actor party.Actor, id string) (purchase.Order, error) {
+	if !actor.Authenticated() {
+		return purchase.Order{}, purchase.ErrPermission
+	}
+	return s.store.Purchase(ctx, actor.CompanyID, id)
+}
+
+func (s *Purchases) purchaseAudit(actor party.Actor, record purchase.Order, action string, before, after MaterialState, requestID string) (AuditEvent, error) {
+	id, err := s.ids.NewID()
+	if err != nil {
+		return AuditEvent{}, fmt.Errorf("generate audit ID: %w", err)
+	}
+	userID, agentID := ActorContext(actor)
+	return AuditEvent{
+		ID: id, CompanyID: actor.CompanyID, AggregateType: "purchase_order", AggregateID: record.ID,
+		Action: action, ActorUserID: userID, AgentID: agentID, RequestID: requestID,
+		Before: before, After: after, OccurredAt: record.UpdatedAt,
+	}, nil
+}
+
+func PurchaseRegistryFor(record purchase.Order) RegistryEntry {
+	number := record.Number
+	if number == "" {
+		number = record.ID
+	}
+	return RegistryEntry{
+		ID: "registry-" + record.ID, CompanyID: record.CompanyID, RecordType: "purchase_order", RecordID: record.ID,
+		DocumentNumber: number, Status: string(record.Status), OccurredOn: record.DocumentDate, SourceRevision: record.Version,
+	}
+}
+
+func MaterialPurchase(record purchase.Order) MaterialState {
+	totals, _ := record.Totals()
+	lineTotals, _ := record.LineTotals()
+	if len(lineTotals) != len(record.Lines) {
+		lineTotals = make([]purchase.LineTotals, len(record.Lines))
+	}
+	lines := make([]MaterialLine, len(record.Lines))
+	for i, line := range record.Lines {
+		lines[i] = MaterialLine{
+			Number: line.Number, Description: line.Description, CategoryCode: line.CategoryCode, CategoryName: line.CategoryName,
+			Quantity: line.Quantity.String(), Unit: line.Unit, UnitPrice: line.UnitPrice.String(), UnitPriceSet: line.UnitPriceSet || line.UnitPrice != 0,
+			Discount: line.Discount.String(), VATTreatment: string(line.VATTreatment), VATRate: line.VATRate.String(), VATRateSet: line.VATRateSet || line.VATRate != 0,
+			Subtotal: lineTotals[i].Subtotal.String(), TaxableBase: lineTotals[i].Base.String(), VAT: lineTotals[i].VAT.String(), Gross: lineTotals[i].Gross.String(),
+		}
+	}
+	internalNotes := ""
+	if record.InternalNotes != "" {
+		internalNotes = "[redacted]"
+	}
+	documentDate := ""
+	if !record.DocumentDate.IsZero() {
+		documentDate = record.DocumentDate.Format("2006-01-02")
+	}
+	return MaterialState{
+		Status: expense.Status(record.Status), Version: record.Version, DocumentNumber: record.Number, DocumentDate: documentDate,
+		Supplier: MaterialSupplier{SupplierID: record.Supplier.SupplierID, LegalName: record.Supplier.LegalName, TaxID: record.Supplier.TaxID, Branch: record.Supplier.Branch},
+		Project:  record.Project, Reference: record.Reference, Remarks: record.Remarks, InternalNotes: internalNotes,
+		WithholdingRate: record.WithholdingRate.String(), RoundingPolicy: record.RoundingPolicy, Lines: lines,
+		Totals:    MaterialTotals{Subtotal: totals.Subtotal.String(), Discount: totals.Discount.String(), TaxableBase: totals.TaxableBase.String(), VAT: totals.VAT.String(), Gross: totals.Gross.String(), Withholding: totals.Withholding.String(), Net: totals.Net.String()},
+		CreatedBy: record.CreatedBy, SubmittedBy: record.IssuedBy,
+	}
+}

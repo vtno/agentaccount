@@ -480,6 +480,8 @@ func validateSourceTx(ctx context.Context, tx *sql.Tx, companyID, recordType, re
 		sourceTable = "expenses"
 	case "payment":
 		sourceTable = "payments"
+	case "purchase_order":
+		sourceTable = "purchase_orders"
 	default:
 		return fmt.Errorf("unsupported registered record type %q", recordType)
 	}
