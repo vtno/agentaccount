@@ -113,3 +113,24 @@ func TestPurchaseCloseVoidPermissionsAndVersions(t *testing.T) {
 		t.Fatalf("cross-company void = %v", err)
 	}
 }
+
+func TestPurchaseLifecycleReasonNormalization(t *testing.T) {
+	store := openTestStore(t)
+	service := accounting.NewPurchases(store, purchaseClock{now: testTime}, &purchaseIDs{})
+	issued := issuePurchaseForTransition(t, store, service, "normalize-seed")
+	closed, err := service.Close(context.Background(), testApprover, issued.ID, 2, "  Received in full  ", "normalize-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if closed.CloseReason != "Received in full" {
+		t.Fatalf("normalized close reason = %q", closed.CloseReason)
+	}
+	replayed, err := service.Close(context.Background(), testApprover, issued.ID, 2, "Received in full", "normalize-key")
+	if err != nil || replayed.Version != closed.Version {
+		t.Fatalf("normalized replay = %+v, %v", replayed, err)
+	}
+	events, err := store.AuditEvents(context.Background(), issued.CompanyID, issued.ID)
+	if err != nil || len(events) != 3 || events[2].Reason != "Received in full" {
+		t.Fatalf("normalized audit reason = %+v, %v", events, err)
+	}
+}

@@ -3,6 +3,7 @@ package accounting
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"agentaccount/expense"
@@ -130,6 +131,7 @@ func (s *Purchases) Void(ctx context.Context, actor party.Actor, id string, expe
 }
 
 func (s *Purchases) transition(ctx context.Context, actor party.Actor, id string, expectedVersion uint64, reason, idempotencyKey, action string, change func(*purchase.Order, time.Time) error) (purchase.Order, error) {
+	reason = strings.TrimSpace(reason)
 	if !actor.CanApprove() {
 		return purchase.Order{}, purchase.ErrPermission
 	}
