@@ -17,5 +17,5 @@ document.addEventListener("submit", event => {
   form.dataset.pending = "true";
   form.setAttribute("aria-busy", "true");
   form.querySelector("#confirm-issue-purchase").disabled = true;
-  form.querySelector("#purchase-issue-pending").hidden = false;
+  document.querySelector("#purchase-issue-pending").textContent = "Issuing purchase order…";
 }, true);

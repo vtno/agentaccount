@@ -1,11 +1,15 @@
 package httpapi_test
 
 import (
+	"context"
+	"fmt"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/chromedp/cdproto/accessibility"
 	"github.com/chromedp/cdproto/emulation"
+	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 )
 
@@ -75,6 +79,19 @@ func TestRealBrowserPurchaseIssueWorkflow(t *testing.T) {
 	if !accessibleCompact {
 		t.Fatal("browser issue confirmation has overflow, small controls, or missing labels")
 	}
+	var initialLiveRegion struct {
+		Empty   bool `json:"empty"`
+		Outside bool `json:"outside"`
+	}
+	run(chromedp.Evaluate(`({
+		empty: document.querySelector('#purchase-issue-pending').textContent === '',
+		outside: document.querySelector('#purchase-issue-pending').closest('#purchase-issue-form') === null
+	})`, &initialLiveRegion))
+	if !initialLiveRegion.Empty || !initialLiveRegion.Outside {
+		t.Fatalf("initial purchase issue live region = %+v, want empty and outside the form", initialLiveRegion)
+	}
+	assertPurchaseIssueLiveRegionAX(t, run)
+
 	run(chromedp.Evaluate(`
 		window.issueSubmitEvents = [];
 		document.querySelector('#purchase-issue-form').addEventListener('submit', event => {
@@ -82,12 +99,12 @@ func TestRealBrowserPurchaseIssueWorkflow(t *testing.T) {
 			event.preventDefault();
 		});
 	`, nil))
-	run(chromedp.Click("#confirm-issue-purchase"), chromedp.WaitVisible("#purchase-issue-pending"))
+	run(chromedp.Click("#confirm-issue-purchase"))
 	var pending struct {
 		Events   []bool `json:"events"`
 		Busy     bool   `json:"busy"`
 		Disabled bool   `json:"disabled"`
-		Visible  bool   `json:"visible"`
+		Outside  bool   `json:"outside"`
 		Status   string `json:"status"`
 		Key      string `json:"key"`
 	}
@@ -95,11 +112,11 @@ func TestRealBrowserPurchaseIssueWorkflow(t *testing.T) {
 		events: window.issueSubmitEvents,
 		busy: document.querySelector('#purchase-issue-form').getAttribute('aria-busy') === 'true',
 		disabled: document.querySelector('#confirm-issue-purchase').disabled,
-		visible: !document.querySelector('#purchase-issue-pending').hidden,
+		outside: document.querySelector('#purchase-issue-pending').closest('#purchase-issue-form') === null,
 		status: document.querySelector('#purchase-issue-pending').textContent,
 		key: document.querySelector('input[name="idempotency_key"]').value
 	})`, &pending))
-	if len(pending.Events) != 1 || pending.Events[0] || !pending.Busy || !pending.Disabled || !pending.Visible || pending.Status != "Issuing purchase order…" || pending.Key != key {
+	if len(pending.Events) != 1 || pending.Events[0] || !pending.Busy || !pending.Disabled || !pending.Outside || pending.Status != "Issuing purchase order…" || pending.Key != key {
 		t.Fatalf("first native issue submission pending state = %+v, retained key = %t", pending, pending.Key == key)
 	}
 
@@ -119,20 +136,23 @@ func TestRealBrowserPurchaseIssueWorkflow(t *testing.T) {
 
 	run(chromedp.Navigate(issueURL), chromedp.WaitVisible("#purchase-issue-form"))
 	var fresh struct {
-		Disabled      bool   `json:"disabled"`
-		Busy          bool   `json:"busy"`
-		PendingHidden bool   `json:"pendingHidden"`
-		Key           string `json:"key"`
+		Disabled       bool   `json:"disabled"`
+		Busy           bool   `json:"busy"`
+		PendingEmpty   bool   `json:"pendingEmpty"`
+		PendingOutside bool   `json:"pendingOutside"`
+		Key            string `json:"key"`
 	}
 	run(chromedp.Evaluate(`({
 		disabled: document.querySelector('#confirm-issue-purchase').disabled,
 		busy: document.querySelector('#purchase-issue-form').hasAttribute('aria-busy'),
-		pendingHidden: document.querySelector('#purchase-issue-pending').hidden,
+		pendingEmpty: document.querySelector('#purchase-issue-pending').textContent === '',
+		pendingOutside: document.querySelector('#purchase-issue-pending').closest('#purchase-issue-form') === null,
 		key: document.querySelector('input[name="idempotency_key"]').value
 	})`, &fresh))
-	if fresh.Disabled || fresh.Busy || !fresh.PendingHidden || fresh.Key == "" {
+	if fresh.Disabled || fresh.Busy || !fresh.PendingEmpty || !fresh.PendingOutside || fresh.Key == "" {
 		t.Fatalf("fresh native issue confirmation state = %+v", fresh)
 	}
+	assertPurchaseIssueLiveRegionAX(t, run)
 
 	run(chromedp.SetValue("#reason", "Ready for supplier ordering"), chromedp.Click("#confirm-issue-purchase"), chromedp.WaitVisible("#purchase-detail .status-issued"))
 	assertPurchaseDraftBrowserText(t, run, "#purchase-detail h1", "PO-202611-0001")
@@ -184,4 +204,44 @@ func TestRealBrowserPurchaseIssueWorkflow(t *testing.T) {
 	if !strings.Contains(forbidden, "A preparer or owner role is required to issue purchase orders.") {
 		t.Fatalf("approver direct browser issue was not forbidden: %s", forbidden)
 	}
+}
+
+func assertPurchaseIssueLiveRegionAX(t *testing.T, run purchaseDraftBrowserRun) {
+	t.Helper()
+	run(chromedp.ActionFunc(func(ctx context.Context) error {
+		object, exception, err := runtime.Evaluate(`document.querySelector('#purchase-issue-pending')`).Do(ctx)
+		if err != nil {
+			return err
+		}
+		if exception != nil {
+			return fmt.Errorf("purchase issue live region evaluation failed: %v", exception)
+		}
+		if object == nil || object.ObjectID == "" {
+			return fmt.Errorf("purchase issue live region DOM node was not found")
+		}
+		nodes, err := accessibility.GetPartialAXTree().WithObjectID(object.ObjectID).WithFetchRelatives(false).Do(ctx)
+		if err != nil {
+			return err
+		}
+		if len(nodes) != 1 {
+			return fmt.Errorf("purchase issue live region accessibility nodes = %d, want 1", len(nodes))
+		}
+		node := nodes[0]
+		if node.Ignored {
+			return fmt.Errorf("purchase issue live region is ignored: %v", node.IgnoredReasons)
+		}
+		if node.Role == nil || node.Role.Value.String() != `"status"` {
+			return fmt.Errorf("purchase issue live region role = %v, want status", node.Role)
+		}
+		live := ""
+		for _, property := range node.Properties {
+			if property.Name == accessibility.PropertyNameLive && property.Value != nil {
+				live = property.Value.Value.String()
+			}
+		}
+		if live != `"polite"` {
+			return fmt.Errorf("purchase issue live region live property = %s, want polite", live)
+		}
+		return nil
+	}))
 }
