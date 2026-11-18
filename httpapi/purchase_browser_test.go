@@ -78,6 +78,15 @@ func TestRealBrowserPurchaseReadWorkflow(t *testing.T) {
 			t.Fatalf("%s = %q, want %q", selector, actual, expected)
 		}
 	}
+	assertSort := func(expected string) {
+		t.Helper()
+		assertText(".sort-menu summary", expected)
+		var closed bool
+		run(chromedp.Evaluate(`!document.querySelector('.sort-menu').open`, &closed))
+		if !closed {
+			t.Fatal("purchase sort menu is open while checking its selected label")
+		}
+	}
 	assertSingleLinePurchaseNav := func() {
 		t.Helper()
 		var lines int
@@ -90,7 +99,7 @@ func TestRealBrowserPurchaseReadWorkflow(t *testing.T) {
 		t.Helper()
 		select {
 		case query := <-filterRequests:
-			for name, expected := range map[string]string{"q": "PO-REF-042", "party": "sup-001", "project": "Office", "status": "issued", "from": "2026-11-14", "to": "2026-11-14"} {
+			for name, expected := range map[string]string{"q": "PO-REF-042", "party": "sup-001", "project": "Office", "status": "issued", "from": "2026-11-14", "to": "2026-11-14", "page_size": "50"} {
 				if query.Get(name) != expected {
 					t.Fatalf("purchase filter %s = %q, want %q (%s)", name, query.Get(name), expected, query.Encode())
 				}
@@ -107,6 +116,7 @@ func TestRealBrowserPurchaseReadWorkflow(t *testing.T) {
 	click(".nav-links a[href='/purchases']")
 	run(chromedp.WaitVisible("#purchase-results"))
 	assertSingleLinePurchaseNav()
+	assertSort("Sort: Newest")
 	var compactReadOnlyList bool
 	run(chromedp.Evaluate(`
 		parseFloat(getComputedStyle(document.documentElement).fontSize) === 12 &&
@@ -114,6 +124,7 @@ func TestRealBrowserPurchaseReadWorkflow(t *testing.T) {
 		document.querySelectorAll('#purchase-results form.search-bar').length === 1 &&
 		document.querySelectorAll('#purchase-results form.search-bar > .field').length === 0 &&
 		document.querySelectorAll('#purchase-results .dropdown').length === 2 &&
+		document.querySelector('#active-purchase-filters') === null &&
 		document.querySelector('#party').getBoundingClientRect().height === 36 &&
 		Array.from(['q','party','project','status','from','to','page_size']).every(id => !!document.querySelector('label[for="' + id + '"]'))
 	`, &compactReadOnlyList))
@@ -128,10 +139,19 @@ func TestRealBrowserPurchaseReadWorkflow(t *testing.T) {
 		document.querySelector('#status').value = 'issued';
 		document.querySelector('#from').value = '2026-11-14';
 		document.querySelector('#to').value = '2026-11-14';
+		document.querySelector('#page_size').value = '50';
 	`)
 	click("#apply-purchase-filters")
 	waitFilter()
 	run(chromedp.Poll(`location.search.includes('q=PO-REF-042') && location.search.includes('status=issued') && location.search.includes('project=Office')`, nil, chromedp.WithPollingTimeout(0)))
+	assertSort("Sort: Newest")
+	var activeFilterText string
+	run(chromedp.Text("#active-purchase-filters", &activeFilterText))
+	for _, expected := range []string{"Search: PO-REF-042", "Status: Issued", "Supplier: sup-001", "Project: Office", "From: 2026-11-14", "To: 2026-11-14", "Rows per page: 50", "Clear all"} {
+		if !strings.Contains(activeFilterText, expected) {
+			t.Fatalf("visible purchase filters missing %q: %s", expected, activeFilterText)
+		}
+	}
 	var filteredRows int
 	run(chromedp.Evaluate(`document.querySelectorAll('#purchase-results tr[data-purchase-id]').length`, &filteredRows))
 	if filteredRows != 1 {
@@ -152,6 +172,7 @@ func TestRealBrowserPurchaseReadWorkflow(t *testing.T) {
 	click(".sort-menu .dropdown-apply")
 	waitFilter()
 	run(chromedp.Poll(`location.search.includes('sort=document_date_asc')`, nil, chromedp.WithPollingTimeout(0)))
+	assertSort("Sort: Oldest")
 
 	run(chromedp.EmulateViewport(390, 844), chromedp.WaitVisible(`tr[data-purchase-id="`+id+`"]`))
 	assertSingleLinePurchaseNav()
@@ -159,12 +180,40 @@ func TestRealBrowserPurchaseReadWorkflow(t *testing.T) {
 	run(chromedp.Evaluate(`
 		getComputedStyle(document.querySelector('.purchase-table tbody tr')).display === 'block' &&
 		document.documentElement.scrollWidth <= window.innerWidth &&
-		Array.from(document.querySelectorAll('button,input:not([type=hidden]):not([type=radio]),select,summary,.nav-links a'))
+		Array.from(document.querySelectorAll('button,input:not([type=hidden]):not([type=radio]),select,summary,.nav-links a,.active-filters a'))
 			.filter(element => element.getBoundingClientRect().width > 0 && element.getBoundingClientRect().height > 0)
 			.every(element => element.getBoundingClientRect().width >= 44 && element.getBoundingClientRect().height >= 44)
 	`, &mobileListValid))
 	if !mobileListValid {
 		t.Fatal("mobile purchase list has overflow, a non-card table, small controls, or wrapped navigation")
+	}
+
+	click(`[data-remove-filter="project"]`)
+	run(chromedp.WaitNotPresent(`[data-active-filter="project"]`), chromedp.WaitVisible(`[data-active-filter="party"]`))
+	run(chromedp.Poll(`['q=PO-REF-042','party=sup-001','status=issued','from=2026-11-14','to=2026-11-14','page_size=50','sort=document_date_asc'].every(value => location.search.includes(value)) && !location.search.includes('project=Office')`, nil, chromedp.WithPollingTimeout(0)))
+	assertSort("Sort: Oldest")
+	run(chromedp.Text("#active-purchase-filters", &activeFilterText))
+	for _, expected := range []string{"Search: PO-REF-042", "Status: Issued", "Supplier: sup-001", "From: 2026-11-14", "To: 2026-11-14", "Rows per page: 50"} {
+		if !strings.Contains(activeFilterText, expected) {
+			t.Fatalf("removing project dropped %q: %s", expected, activeFilterText)
+		}
+	}
+	if strings.Contains(activeFilterText, "Project:") {
+		t.Fatalf("removed project filter remains visible: %s", activeFilterText)
+	}
+
+	click("#clear-purchase-filters")
+	run(chromedp.WaitNotPresent("#active-purchase-filters"))
+	run(chromedp.Poll(`location.pathname === '/purchases' && location.search === ''`, nil, chromedp.WithPollingTimeout(0)))
+	assertSort("Sort: Newest")
+	var filtersReset bool
+	run(chromedp.Evaluate(`
+		['q','party','project','status','from','to'].every(id => document.querySelector('#' + id).value === '') &&
+		document.querySelector('#page_size').value === '20' &&
+		document.querySelector('input[name="sort"][value="document_date_desc"]').checked
+	`, &filtersReset))
+	if !filtersReset {
+		t.Fatal("clear all did not reset purchase filters, page size, and sort")
 	}
 
 	click(`tr[data-purchase-id="` + id + `"] a[href="` + webURL + `"]`)

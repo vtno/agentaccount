@@ -1,5 +1,5 @@
 {{define "dropdown-sort"}}<details class="dropdown sort-menu">
-  <summary class="button dropdown-summary">Sort by</summary>
+  <summary class="button dropdown-summary">{{if .SortLabel}}{{.SortLabel}}{{else}}Sort by{{end}}</summary>
   <div class="dropdown-panel card dropdown-options">
     <label class="dropdown-option"><input type="radio" name="sort" value="document_date_desc" {{if eq .Sort "document_date_desc"}}checked{{end}}>Newest</label>
     <label class="dropdown-option"><input type="radio" name="sort" value="document_date_asc" {{if eq .Sort "document_date_asc"}}checked{{end}}>Oldest</label>

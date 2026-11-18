@@ -3,6 +3,7 @@ package httpapi_test
 import (
 	"context"
 	"fmt"
+	"html"
 	"net/http"
 	"net/url"
 	"strings"
@@ -72,6 +73,68 @@ func TestWebPurchaseListFiltersTotalsPaginationAndSorting(t *testing.T) {
 
 	draft := webRequest(t, handler, http.MethodGet, first["web_url"].(string), cookie, nil)
 	assertBodyContains(t, draft, "No goods received", "The issuer snapshot is frozen when this draft is issued.", "Purchase order "+first["id"].(string))
+}
+
+func TestWebPurchaseActiveFilterLabelsAndRemovalURLs(t *testing.T) {
+	handler := testServer(t)
+	cookie := loginWeb(t, handler, "demo-preparer")
+	defaults := webRequest(t, handler, http.MethodGet, "/purchases?page=2&page_size=20", cookie, nil)
+	assertBodyContains(t, defaults, `class="button dropdown-summary">Sort: Newest</summary>`)
+	if strings.Contains(defaults.Body.String(), `id="active-purchase-filters"`) {
+		t.Fatal("default purchase filters rendered active-filter noise")
+	}
+
+	query := url.Values{
+		"q": {"PO & Co/100%"}, "status": {"issued"}, "party": {"sup + & co"}, "project": {"R&D / North"},
+		"from": {"2026-11-12"}, "to": {"2026-11-14"}, "page_size": {"50"}, "sort": {"document_date_asc"}, "page": {"2"},
+	}
+	page := webRequest(t, handler, http.MethodGet, "/purchases?"+query.Encode(), cookie, nil)
+	if page.Code != http.StatusOK {
+		t.Fatalf("active purchase filters = %d %s", page.Code, page.Body.String())
+	}
+	body := page.Body.String()
+	assertBodyContains(t, page, `class="button dropdown-summary">Sort: Oldest</summary>`, `id="clear-purchase-filters" href="/purchases">Clear all</a>`)
+	removalURLs := map[string]string{}
+	for _, expected := range []struct {
+		name  string
+		label string
+	}{
+		{"q", "Search: PO & Co/100%"}, {"status", "Status: Issued"}, {"party", "Supplier: sup + & co"},
+		{"project", "Project: R&D / North"}, {"from", "From: 2026-11-12"}, {"to", "To: 2026-11-14"}, {"page_size", "Rows per page: 50"},
+	} {
+		remaining := url.Values{}
+		for name, values := range query {
+			remaining[name] = append([]string(nil), values...)
+		}
+		remaining.Del(expected.name)
+		remaining.Del("page")
+		removeURL := "/purchases?" + remaining.Encode()
+		removalURLs[expected.name] = removeURL
+		label := strings.ReplaceAll(html.EscapeString(expected.label), "+", "&#43;")
+		escapedURL := strings.ReplaceAll(html.EscapeString(removeURL), "+", "&#43;")
+		chip := `<span class="filter-chip" data-active-filter="` + expected.name + `"><span>` + label +
+			`</span><a class="filter-remove" data-remove-filter="` + expected.name + `" href="` + escapedURL +
+			`" aria-label="Remove ` + label + `">×</a></span>`
+		if !strings.Contains(body, chip) {
+			t.Errorf("active filter %s is missing its exact label/removal link: want %s", expected.name, chip)
+		}
+	}
+	if count := strings.Count(body, `data-active-filter="`); count != 7 {
+		t.Fatalf("active purchase filter chip count = %d, want 7", count)
+	}
+
+	removed := webRequest(t, handler, http.MethodGet, removalURLs["party"], cookie, nil)
+	assertBodyContains(t, removed, "page 1 of 0", `data-active-filter="q"`, `data-active-filter="status"`,
+		`data-active-filter="project"`, `data-active-filter="from"`, `data-active-filter="to"`, `data-active-filter="page_size"`)
+	if strings.Contains(removed.Body.String(), `data-active-filter="party"`) {
+		t.Fatal("removing supplier retained its active-filter chip")
+	}
+	cleared := webRequest(t, handler, http.MethodGet, "/purchases", cookie, nil)
+	assertBodyContains(t, cleared, `id="q" name="q" value=""`, `value="20" selected`, `value="document_date_desc" checked`,
+		`class="button dropdown-summary">Sort: Newest</summary>`)
+	if strings.Contains(cleared.Body.String(), `id="active-purchase-filters"`) {
+		t.Fatal("clear all retained active purchase filters")
+	}
 }
 
 func TestWebPurchaseDetailSnapshotsReceivingAndSafeAudit(t *testing.T) {

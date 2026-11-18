@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -18,46 +19,48 @@ import (
 const sessionCookie = "kimi_demo_session"
 
 type pageData struct {
-	Actor              party.Actor
-	CSRF               string
-	Section            string
-	Error              string
-	FieldErrors        map[string]string
-	Expenses           []expenseJSON
-	Expense            expenseJSON
-	Audit              []auditJSON
-	Report             accounting.ApprovedReport
-	Totals             totalsJSON
-	Input              draftJSON
-	Version            uint64
-	Status             string
-	Query              string
-	Party              string
-	Project            string
-	From               string
-	To                 string
-	Sort               string
-	Pagination         accounting.ExpensePage
-	Payables           []payableJSON
-	Payable            *payableJSON
-	PayableTotals      payableTotalsJSON
-	PayablePagination  accounting.PayablePage
-	OutstandingOnly    bool
-	PaymentInput       paymentForm
-	Preview            paymentPreview
-	Payment            paymentJSON
-	Payments           []paymentJSON
-	Purchases          []purchaseOrderJSON
-	Purchase           purchaseOrderJSON
-	PurchaseLines      []purchaseLineView
-	PurchaseAudit      []purchaseAuditView
-	PurchaseTotals     purchaseTotalsJSON
-	PurchasePagination accounting.PurchasePage
-	Reason             string
-	PrevURL            string
-	NextURL            string
-	Key                string
-	Next               string
+	Actor                 party.Actor
+	CSRF                  string
+	Section               string
+	Error                 string
+	FieldErrors           map[string]string
+	Expenses              []expenseJSON
+	Expense               expenseJSON
+	Audit                 []auditJSON
+	Report                accounting.ApprovedReport
+	Totals                totalsJSON
+	Input                 draftJSON
+	Version               uint64
+	Status                string
+	Query                 string
+	Party                 string
+	Project               string
+	From                  string
+	To                    string
+	Sort                  string
+	SortLabel             string
+	Pagination            accounting.ExpensePage
+	Payables              []payableJSON
+	Payable               *payableJSON
+	PayableTotals         payableTotalsJSON
+	PayablePagination     accounting.PayablePage
+	OutstandingOnly       bool
+	PaymentInput          paymentForm
+	Preview               paymentPreview
+	Payment               paymentJSON
+	Payments              []paymentJSON
+	Purchases             []purchaseOrderJSON
+	Purchase              purchaseOrderJSON
+	PurchaseLines         []purchaseLineView
+	PurchaseAudit         []purchaseAuditView
+	PurchaseTotals        purchaseTotalsJSON
+	PurchasePagination    accounting.PurchasePage
+	PurchaseActiveFilters []purchaseActiveFilterView
+	Reason                string
+	PrevURL               string
+	NextURL               string
+	Key                   string
+	Next                  string
 }
 
 func (s *Server) browserSession(r *http.Request) (session, bool) {
@@ -418,5 +421,19 @@ func mustToken() string {
 func pageURL(r *http.Request, page int) string {
 	query := r.URL.Query()
 	query.Set("page", strconv.Itoa(page))
-	return r.URL.Path + "?" + query.Encode()
+	return queryURL(r, query)
+}
+
+func withoutQuery(r *http.Request, name string) string {
+	query := r.URL.Query()
+	query.Del(name)
+	query.Del("page")
+	return queryURL(r, query)
+}
+
+func queryURL(r *http.Request, query url.Values) string {
+	target := *r.URL
+	target.RawQuery = query.Encode()
+	target.ForceQuery = false
+	return target.RequestURI()
 }

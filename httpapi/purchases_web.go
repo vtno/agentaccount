@@ -15,6 +15,12 @@ type purchaseLineView struct {
 	Remaining string
 }
 
+type purchaseActiveFilterView struct {
+	Name      string
+	Label     string
+	RemoveURL string
+}
+
 type purchaseAuditStateView struct {
 	Status         string
 	Version        uint64
@@ -58,6 +64,7 @@ func (s *Server) webPurchases(w http.ResponseWriter, r *http.Request, current se
 	}
 	data := pageData{Actor: current.actor, CSRF: current.csrf, Section: "purchases", Purchases: result,
 		PurchaseTotals: fromPurchaseTotals(page.Totals), PurchasePagination: page,
+		PurchaseActiveFilters: purchaseActiveFilters(r, filter), SortLabel: purchaseSortLabel(filter.Sort),
 		Query: filter.Query, Status: r.URL.Query().Get("status"), Party: filter.Party, Project: filter.Project,
 		From: r.URL.Query().Get("from"), To: r.URL.Query().Get("to"), Sort: filter.Sort}
 	if page.Page > 1 {
@@ -67,6 +74,57 @@ func (s *Server) webPurchases(w http.ResponseWriter, r *http.Request, current se
 		data.NextURL = pageURL(r, page.Page+1)
 	}
 	s.render(w, http.StatusOK, "purchase-list", data)
+}
+
+func purchaseActiveFilters(r *http.Request, filter accounting.PurchaseFilter) []purchaseActiveFilterView {
+	status := ""
+	if filter.Status != nil {
+		status = string(*filter.Status)
+		status = strings.ToUpper(status[:1]) + status[1:]
+	}
+	pageSize := ""
+	if filter.PageSize != 20 {
+		pageSize = fmt.Sprintf("%d", filter.PageSize)
+	}
+	values := r.URL.Query()
+	active := []struct {
+		name  string
+		label string
+		value string
+	}{
+		{name: "q", label: "Search", value: filter.Query},
+		{name: "status", label: "Status", value: status},
+		{name: "party", label: "Supplier", value: filter.Party},
+		{name: "project", label: "Project", value: filter.Project},
+		{name: "from", label: "From", value: values.Get("from")},
+		{name: "to", label: "To", value: values.Get("to")},
+		{name: "page_size", label: "Rows per page", value: pageSize},
+	}
+	result := make([]purchaseActiveFilterView, 0, len(active))
+	for _, item := range active {
+		if item.value == "" {
+			continue
+		}
+		result = append(result, purchaseActiveFilterView{
+			Name: item.name, Label: item.label + ": " + item.value, RemoveURL: withoutQuery(r, item.name),
+		})
+	}
+	return result
+}
+
+func purchaseSortLabel(value string) string {
+	label := "Newest"
+	switch value {
+	case "document_date_asc":
+		label = "Oldest"
+	case "supplier_asc":
+		label = "Supplier A–Z"
+	case "gross_asc":
+		label = "Gross low to high"
+	case "gross_desc":
+		label = "Gross high to low"
+	}
+	return "Sort: " + label
 }
 
 func (s *Server) webPurchase(w http.ResponseWriter, r *http.Request, current session, remainder string) {
