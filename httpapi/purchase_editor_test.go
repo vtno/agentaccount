@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -13,7 +14,7 @@ func TestWebPurchaseEditorCreatePreviewLineChangesUpdateAndReplay(t *testing.T) 
 	handler := testServer(t)
 	cookie := loginWeb(t, handler, "demo-preparer")
 	list := webRequest(t, handler, http.MethodGet, "/purchases", cookie, nil)
-	assertBodyContains(t, list, `id="new-purchase" href="/purchases/new">New Purchase</a>`)
+	assertBodyContains(t, list, `id="new-purchase" href="/purchases/new">New purchase</a>`)
 
 	page := webRequest(t, handler, http.MethodGet, "/purchases/new", cookie, nil)
 	if page.Code != http.StatusOK || page.Header().Get("Cache-Control") != "no-store, max-age=0" {
@@ -62,10 +63,11 @@ func TestWebPurchaseEditorCreatePreviewLineChangesUpdateAndReplay(t *testing.T) 
 	if strings.Contains(boostedPreview.Body.String(), `class="nav"`) {
 		t.Fatal("targeted htmx preview returned the whole layout")
 	}
-	boostedAdd := purchaseHTMXRequest(t, handler, "/purchases/lines/add", cookie, form, "purchase-lines")
-	assertBodyContains(t, boostedAdd, `id="purchase-lines"`, `id="line_2_description"`, `name="line_0_description" value="เวิร์กช็อปวางแผน"`)
-	if strings.Contains(boostedAdd.Body.String(), `class="nav"`) || strings.Contains(boostedAdd.Body.String(), `id="purchase-editor"`) {
-		t.Fatal("targeted htmx add returned more than the line fragment")
+	boostedAdd := purchaseHTMXRequest(t, handler, "/purchases/lines/add", cookie, form, "purchase-editor")
+	assertBodyContains(t, boostedAdd, `id="purchase-editor"`, `id="purchase-lines"`, `id="line_2_description"`, `id="purchase-preview-gross">1160.00`,
+		`name="line_0_description" value="เวิร์กช็อปวางแผน"`, `name="line_2_number" value="3"`)
+	if strings.Contains(boostedAdd.Body.String(), `class="nav"`) {
+		t.Fatal("targeted htmx add returned the whole layout")
 	}
 
 	created := webRequest(t, handler, http.MethodPost, "/purchases", cookie, form)
@@ -90,7 +92,8 @@ func TestWebPurchaseEditorCreatePreviewLineChangesUpdateAndReplay(t *testing.T) 
 	assertBodyContains(t, detail, `id="edit-purchase" href="/purchases/exp-test-001/edit">Edit draft</a>`, "1160.00", "status-draft")
 	editor := webRequest(t, handler, http.MethodGet, "/purchases/exp-test-001/edit", cookie, nil)
 	assertBodyContains(t, editor, `name="version" value="1"`, `name="reference" value="PO-REF-042"`,
-		`name="warehouse" value="Bangkok"`, `name="credit_days" inputmode="numeric" value="6"`,
+		`name="warehouse" value="Bangkok"`, `name="credit_days" inputmode="numeric" value="6"`, `name="withholding_rate" inputmode="decimal" value="3.00"`,
+		`name="line_0_quantity" inputmode="decimal" value="2"`, `name="line_1_discount" inputmode="decimal" value="10.00"`,
 		`value="SERVICES|Services" selected`, `value="SUPPLIES|Supplies" selected`, `name="line_1_vat_rate" inputmode="decimal" value="0.00"`)
 
 	form.Set("version", "1")
@@ -114,6 +117,76 @@ func TestWebPurchaseEditorCreatePreviewLineChangesUpdateAndReplay(t *testing.T) 
 	}
 }
 
+func TestWebPurchaseEditorStableLineNumbersTotalsAndReceiving(t *testing.T) {
+	handler := testServer(t)
+	cookie := loginWeb(t, handler, "demo-preparer")
+	page := webRequest(t, handler, http.MethodGet, "/purchases/new", cookie, nil)
+	form := validPurchaseEditorForm(extractCSRF(t, page.Body.String()))
+	removed := purchaseHTMXRequest(t, handler, "/purchases/lines/remove?index=0", cookie, form, "purchase-editor")
+	assertBodyContains(t, removed, `id="purchase-editor"`, `data-line-number="2"`, `name="line_0_number" value="2"`,
+		`name="line_0_description" value="คู่มือพิมพ์"`, `aria-label="Remove line 2"`)
+	assertPurchasePreviewTotals(t, removed, "100.00", "10.00", "90.00", "0.00", "90.00", "2.70", "87.30")
+	if strings.Contains(removed.Body.String(), `data-line-number="1"`) || strings.Contains(removed.Body.String(), `class="nav"`) {
+		t.Fatal("htmx removal renumbered the survivor or returned the whole layout")
+	}
+
+	stable := url.Values{}
+	for name, values := range form {
+		if !strings.HasPrefix(name, "line_") {
+			stable[name] = append([]string(nil), values...)
+		}
+	}
+	copyLine := func(destination url.Values, destinationPrefix string, source url.Values, sourcePrefix string) {
+		for _, field := range []string{"present", "number", "description", "category", "quantity", "unit", "unit_price", "discount", "vat_treatment", "vat_rate"} {
+			destination.Set(destinationPrefix+field, source.Get(sourcePrefix+field))
+		}
+	}
+	copyLine(stable, "line_0_", form, "line_1_")
+	stable.Set("line_0_quantity", "2")
+	added := purchaseHTMXRequest(t, handler, "/purchases/lines/add", cookie, stable, "purchase-editor")
+	assertBodyContains(t, added, `name="line_0_number" value="2"`, `name="line_1_number" value="3"`,
+		`data-line-number="2"`, `data-line-number="3"`, `name="line_0_quantity" inputmode="decimal" value="2"`)
+	assertPurchasePreviewTotals(t, added, "200.00", "10.00", "190.00", "0.00", "190.00", "5.70", "184.30")
+	_, beforeSave := apiRequest(t, handler, http.MethodGet, "/api/v1/purchase-orders", "preparer-token", "", "")
+	if beforeSave["total"] != float64(0) {
+		t.Fatalf("stable line changes saved a purchase: %+v", beforeSave)
+	}
+
+	stable.Set("line_0_quantity", "1")
+	copyLine(stable, "line_1_", form, "line_0_")
+	stable.Set("line_1_number", "3")
+	created := webRequest(t, handler, http.MethodPost, "/purchases", cookie, stable)
+	if created.Code != http.StatusSeeOther {
+		t.Fatalf("stable line create = %d %s", created.Code, created.Body.String())
+	}
+	editor := webRequest(t, handler, http.MethodGet, "/purchases/exp-test-001/edit", cookie, nil)
+	assertBodyContains(t, editor, `name="line_0_number" value="2"`, `name="line_0_description" value="คู่มือพิมพ์"`,
+		`name="line_1_number" value="3"`, `name="line_1_description" value="เวิร์กช็อปวางแผน"`)
+	_, body := apiRequest(t, handler, http.MethodGet, "/api/v1/purchase-orders/exp-test-001", "preparer-token", "", "")
+	record := purchaseFrom(t, body)
+	lines := record["lines"].([]any)
+	first, second := lines[0].(map[string]any), lines[1].(map[string]any)
+	if first["number"] != float64(2) || first["description"] != "คู่มือพิมพ์" || second["number"] != float64(3) ||
+		second["description"] != "เวิร์กช็อปวางแผน" || record["totals"].(map[string]any)["gross"] != "1160.00" {
+		t.Fatalf("stable saved lines = %+v", record)
+	}
+	response, _ := apiRequest(t, handler, http.MethodPost, "/api/v1/purchase-orders/exp-test-001/issue", "preparer-token", "stable-line-issue", `{"expected_version":1,"number":"PO-STABLE-WEB"}`)
+	if response.Code != http.StatusOK {
+		t.Fatal(response.Body.String())
+	}
+	response, body = apiRequest(t, handler, http.MethodPost, "/api/v1/purchase-orders/exp-test-001/receipts", "preparer-token", "stable-line-receipt",
+		`{"expected_version":2,"receipt_date":"2026-11-15","lines":[{"line_number":2,"quantity":"1"}]}`)
+	if response.Code != http.StatusCreated {
+		t.Fatalf("stable line receipt = %d %s", response.Code, response.Body.String())
+	}
+	record = purchaseFrom(t, body)
+	first = record["lines"].([]any)[0].(map[string]any)
+	receiptLine := record["receipts"].([]any)[0].(map[string]any)["lines"].([]any)[0].(map[string]any)
+	if first["number"] != float64(2) || first["description"] != "คู่มือพิมพ์" || receiptLine["line_number"] != float64(2) {
+		t.Fatalf("receipt lost original line identity: order=%+v receipt=%+v", first, receiptLine)
+	}
+}
+
 func TestWebPurchaseEditorPartialThaiEnglishDraft(t *testing.T) {
 	handler := testServer(t)
 	cookie := loginWeb(t, handler, "demo-preparer")
@@ -122,7 +195,7 @@ func TestWebPurchaseEditorPartialThaiEnglishDraft(t *testing.T) {
 		"csrf": {extractCSRF(t, page.Body.String())}, "idempotency_key": {"web-partial-purchase"},
 		"supplier_name": {"บริษัท ตัวอย่าง จำกัด / Fictional Supplier"}, "reference": {"PARTIAL-001"},
 		"remarks": {"Draft only"}, "internal_notes": {"รอข้อมูล / Waiting for details"},
-		"line_0_present": {"1"}, "line_0_description": {"ค่าบริการรายเดือน / Monthly service"},
+		"line_0_present": {"1"}, "line_0_number": {"1"}, "line_0_description": {"ค่าบริการรายเดือน / Monthly service"},
 	}
 	created := webRequest(t, handler, http.MethodPost, "/purchases", cookie, form)
 	if created.Code != http.StatusSeeOther {
@@ -136,6 +209,10 @@ func TestWebPurchaseEditorPartialThaiEnglishDraft(t *testing.T) {
 		record["totals"].(map[string]any)["gross"] != "0.00" {
 		t.Fatalf("partial draft round trip = %+v", record)
 	}
+	editor := webRequest(t, handler, http.MethodGet, "/purchases/exp-test-001/edit", cookie, nil)
+	assertBodyContains(t, editor, `name="credit_days" inputmode="numeric" value=""`, `name="withholding_rate" inputmode="decimal" value=""`,
+		`name="line_0_quantity" inputmode="decimal" value=""`, `name="line_0_discount" inputmode="decimal" value=""`,
+		`name="line_0_unit_price" inputmode="decimal" value=""`, `name="line_0_vat_rate" inputmode="decimal" value=""`)
 }
 
 func TestWebPurchaseEditorValidationPreservesValuesKeysAndSafeFieldErrors(t *testing.T) {
@@ -175,7 +252,7 @@ func TestWebPurchaseEditorValidationPreservesValuesKeysAndSafeFieldErrors(t *tes
 	}
 }
 
-func TestWebPurchaseEditorStaleUpdateShowsCurrentVersionWithoutOverwriting(t *testing.T) {
+func TestWebPurchaseEditorStaleUpdatePreservesSubmissionForDeliberateSave(t *testing.T) {
 	handler := testServer(t)
 	cookie := loginWeb(t, handler, "demo-preparer")
 	page := webRequest(t, handler, http.MethodGet, "/purchases/new", cookie, nil)
@@ -193,14 +270,16 @@ func TestWebPurchaseEditorStaleUpdateShowsCurrentVersionWithoutOverwriting(t *te
 	form.Set("version", "1")
 	form.Set("idempotency_key", "stale-browser-update")
 	form.Set("reference", "STALE-REFERENCE")
+	form.Set("internal_notes", "Submitted but not saved")
 	stale := webRequest(t, handler, http.MethodPost, "/purchases/exp-test-001/edit", cookie, form)
 	if stale.Code != http.StatusConflict {
 		t.Fatalf("stale update = %d %s", stale.Code, stale.Body.String())
 	}
-	assertBodyContains(t, stale, "current draft version 2", `name="version" value="2"`, `name="reference" value="CURRENT-REFERENCE"`,
-		`name="idempotency_key" value="stale-browser-update"`)
-	if strings.Contains(stale.Body.String(), `value="STALE-REFERENCE"`) {
-		t.Fatal("stale values replaced the current draft in the recovery editor")
+	assertBodyContains(t, stale, "current record status is draft at version 2", `name="version" value="2"`,
+		`name="reference" value="STALE-REFERENCE"`, `name="line_0_description" value="เวิร์กช็อปวางแผน"`, "Submitted but not saved")
+	freshKey := purchaseEditorFormValue(t, stale.Body.String(), "idempotency_key")
+	if freshKey == "" || freshKey == "stale-browser-update" {
+		t.Fatalf("stale recovery idempotency key = %q", freshKey)
 	}
 	_, body := apiRequest(t, handler, http.MethodGet, "/api/v1/purchase-orders/exp-test-001", "preparer-token", "", "")
 	record := purchaseFrom(t, body)
@@ -208,12 +287,50 @@ func TestWebPurchaseEditorStaleUpdateShowsCurrentVersionWithoutOverwriting(t *te
 		t.Fatalf("stale browser update overwrote current state: %+v", record)
 	}
 
-	form.Set("version", "2")
-	form.Set("idempotency_key", "reviewed-current-update")
-	form.Set("reference", "REVIEWED-REFERENCE")
+	form.Set("version", purchaseEditorFormValue(t, stale.Body.String(), "version"))
+	form.Set("idempotency_key", freshKey)
 	updated := webRequest(t, handler, http.MethodPost, "/purchases/exp-test-001/edit", cookie, form)
 	if updated.Code != http.StatusSeeOther {
-		t.Fatalf("reviewed current update = %d %s", updated.Code, updated.Body.String())
+		t.Fatalf("deliberate current-version update = %d %s", updated.Code, updated.Body.String())
+	}
+	_, body = apiRequest(t, handler, http.MethodGet, "/api/v1/purchase-orders/exp-test-001", "preparer-token", "", "")
+	record = purchaseFrom(t, body)
+	if record["version"] != float64(3) || record["reference"] != "STALE-REFERENCE" || record["internal_notes"] != "Submitted but not saved" {
+		t.Fatalf("deliberately saved submission = %+v", record)
+	}
+}
+
+func TestWebPurchaseEditorConflictAfterIssuePreservesSubmissionWithoutSave(t *testing.T) {
+	handler := testServer(t)
+	cookie := loginWeb(t, handler, "demo-preparer")
+	page := webRequest(t, handler, http.MethodGet, "/purchases/new", cookie, nil)
+	form := validPurchaseEditorForm(extractCSRF(t, page.Body.String()))
+	created := webRequest(t, handler, http.MethodPost, "/purchases", cookie, form)
+	if created.Code != http.StatusSeeOther {
+		t.Fatal(created.Body.String())
+	}
+	response, _ := apiRequest(t, handler, http.MethodPost, "/api/v1/purchase-orders/exp-test-001/issue", "preparer-token", "issue-before-stale-edit", `{"expected_version":1,"number":"PO-STALE-001"}`)
+	if response.Code != http.StatusOK {
+		t.Fatal(response.Body.String())
+	}
+	form.Set("version", "1")
+	form.Set("idempotency_key", "issued-stale-browser-update")
+	form.Set("reference", "UNSAVED-ISSUED-REFERENCE")
+	form.Set("internal_notes", "Preserve after issue")
+	conflict := webRequest(t, handler, http.MethodPost, "/purchases/exp-test-001/edit", cookie, form)
+	if conflict.Code != http.StatusConflict {
+		t.Fatalf("issued conflict = %d %s", conflict.Code, conflict.Body.String())
+	}
+	assertBodyContains(t, conflict, "current record status is issued at version 2", "Current record: issued · version 2",
+		`name="version" value="2"`, `name="reference" value="UNSAVED-ISSUED-REFERENCE"`, "Preserve after issue",
+		`name="line_1_description" value="คู่มือพิมพ์"`)
+	if strings.Contains(conflict.Body.String(), `id="save-purchase"`) {
+		t.Fatal("non-draft conflict exposed a save control")
+	}
+	_, body := apiRequest(t, handler, http.MethodGet, "/api/v1/purchase-orders/exp-test-001", "preparer-token", "", "")
+	record := purchaseFrom(t, body)
+	if record["version"] != float64(2) || record["status"] != "issued" || record["reference"] != "PO-REF-042" {
+		t.Fatalf("issued conflict saved submitted values: %+v", record)
 	}
 }
 
@@ -224,7 +341,7 @@ func TestWebPurchaseEditorPermissionsCompanyIsolationCSRFAndControls(t *testing.
 	approver := loginWeb(t, handler, "demo-approver")
 	approverList := webRequest(t, handler, http.MethodGet, "/purchases", approver, nil)
 	if strings.Contains(approverList.Body.String(), `id="new-purchase"`) {
-		t.Fatal("approver saw New Purchase")
+		t.Fatal("approver saw New purchase")
 	}
 	if response := webRequest(t, handler, http.MethodGet, "/purchases/new", approver, nil); response.Code != http.StatusForbidden {
 		t.Fatalf("approver new = %d", response.Code)
@@ -285,6 +402,15 @@ func TestWebPurchaseEditorPermissionsCompanyIsolationCSRFAndControls(t *testing.
 	}
 }
 
+func purchaseEditorFormValue(t *testing.T, html, name string) string {
+	t.Helper()
+	match := regexp.MustCompile(`name="` + regexp.QuoteMeta(name) + `" value="([^"]*)"`).FindStringSubmatch(html)
+	if len(match) != 2 {
+		t.Fatalf("missing purchase editor field %q in %s", name, html)
+	}
+	return match[1]
+}
+
 func validPurchaseEditorForm(csrf string) url.Values {
 	return url.Values{
 		"csrf": {csrf}, "idempotency_key": {"web-purchase-create"},
@@ -293,10 +419,10 @@ func validPurchaseEditorForm(csrf string) url.Values {
 		"buyer": {"ฝ่ายจัดซื้อ"}, "document_date": {"2026-11-14"}, "due_date": {"2026-11-20"}, "credit_days": {"6"},
 		"project": {"Office"}, "reference": {"PO-REF-042"}, "remarks": {"Fictional purchase"}, "internal_notes": {"Internal only / ภายใน"},
 		"warehouse": {"Bangkok"}, "withholding_rate": {"3"},
-		"line_0_present": {"1"}, "line_0_description": {"เวิร์กช็อปวางแผน"}, "line_0_category": {"SERVICES|Services"},
+		"line_0_present": {"1"}, "line_0_number": {"1"}, "line_0_description": {"เวิร์กช็อปวางแผน"}, "line_0_category": {"SERVICES|Services"},
 		"line_0_quantity": {"2"}, "line_0_unit": {"day"}, "line_0_unit_price": {"500.00"}, "line_0_discount": {"0.00"},
 		"line_0_vat_treatment": {"excluded"}, "line_0_vat_rate": {"7"},
-		"line_1_present": {"1"}, "line_1_description": {"คู่มือพิมพ์"}, "line_1_category": {"SUPPLIES|Supplies"},
+		"line_1_present": {"1"}, "line_1_number": {"2"}, "line_1_description": {"คู่มือพิมพ์"}, "line_1_category": {"SUPPLIES|Supplies"},
 		"line_1_quantity": {"1"}, "line_1_unit": {"book"}, "line_1_unit_price": {"100.00"}, "line_1_discount": {"10.00"},
 		"line_1_vat_treatment": {"none"}, "line_1_vat_rate": {"0"},
 	}

@@ -4,10 +4,12 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 
 	"agentaccount/accounting"
+	"agentaccount/money"
 	"agentaccount/purchase"
 )
 
@@ -84,15 +86,11 @@ func (s *Server) webPurchaseUpdate(w http.ResponseWriter, r *http.Request, curre
 		s.webError(w, r, current, err)
 		return
 	}
-	if errors.Is(err, purchase.ErrStaleVersion) || errors.Is(err, accounting.ErrConflict) {
+	if errors.Is(err, purchase.ErrStaleVersion) || errors.Is(err, purchase.ErrInvalidTransition) ||
+		errors.Is(err, accounting.ErrConflict) || errors.Is(err, accounting.ErrIdempotencyConflict) {
 		currentRecord, getErr := s.purchases.Get(r.Context(), current.actor, id)
 		if getErr != nil {
 			s.webError(w, r, current, getErr)
-			return
-		}
-		if currentRecord.Status != purchase.StatusDraft {
-			s.render(w, http.StatusConflict, "error", pageData{Actor: current.actor, CSRF: current.csrf, Section: "purchases",
-				Error: fmt.Sprintf("The purchase order changed before this save. Current state is %s at version %d; no submitted values were saved.", currentRecord.Status, currentRecord.Version)})
 			return
 		}
 		view, viewErr := purchaseView(currentRecord, current.actor)
@@ -100,12 +98,14 @@ func (s *Server) webPurchaseUpdate(w http.ResponseWriter, r *http.Request, curre
 			s.webError(w, r, current, viewErr)
 			return
 		}
-		staleErr := fmt.Errorf("the purchase order changed before this save; current draft version %d is shown and no submitted values were saved", view.Version)
-		s.renderPurchaseEditor(w, r, http.StatusConflict, current, purchaseInputFromView(view), view, staleErr, nil)
-		return
-	}
-	if errors.Is(err, purchase.ErrInvalidTransition) {
-		s.render(w, http.StatusConflict, "error", pageData{Actor: current.actor, CSRF: current.csrf, Section: "purchases", Error: "Only draft purchase orders can be edited."})
+		message := fmt.Sprintf("the purchase order changed before this save; current record status is %s at version %d; your submitted values are preserved and were not saved", view.Status, view.Version)
+		if currentRecord.Status == purchase.StatusDraft {
+			r.Form.Set("idempotency_key", mustToken())
+			message += "; review them before saving again with the current version and a new idempotency key"
+		} else {
+			message += "; saving is disabled because the current record is no longer a draft"
+		}
+		s.renderPurchaseEditor(w, r, http.StatusConflict, current, input, view, errors.New(message), nil)
 		return
 	}
 	record := purchaseOrderJSON{ID: id, Version: version, Status: string(purchase.StatusDraft)}
@@ -125,7 +125,7 @@ func (s *Server) webPurchasePreview(w http.ResponseWriter, r *http.Request, curr
 
 func (s *Server) webPurchaseAddLine(w http.ResponseWriter, r *http.Request, current session) {
 	input := formPurchaseDraft(r)
-	input.Lines = append(input.Lines, lineJSON{Number: len(input.Lines) + 1})
+	input.Lines = append(input.Lines, lineJSON{Number: nextPurchaseLineNumber(input.Lines)})
 	s.renderPurchaseLineChange(w, r, current, input)
 }
 
@@ -139,13 +139,6 @@ func (s *Server) webPurchaseRemoveLine(w http.ResponseWriter, r *http.Request, c
 }
 
 func (s *Server) renderPurchaseLineChange(w http.ResponseWriter, r *http.Request, current session, input purchaseDraftJSON) {
-	for i := range input.Lines {
-		input.Lines[i].Number = i + 1
-	}
-	if isHTMX(r) {
-		s.render(w, http.StatusOK, "purchase-lines", pageData{Actor: current.actor, CSRF: current.csrf, Section: "purchases", PurchaseInput: input})
-		return
-	}
 	record := purchaseOrderJSON{ID: r.Form.Get("id"), Version: versionForm(r), Status: string(purchase.StatusDraft)}
 	s.renderPurchaseEditor(w, r, http.StatusOK, current, input, record, nil, nil)
 }
@@ -153,9 +146,6 @@ func (s *Server) renderPurchaseLineChange(w http.ResponseWriter, r *http.Request
 func (s *Server) renderPurchaseEditor(w http.ResponseWriter, r *http.Request, status int, current session, input purchaseDraftJSON, record purchaseOrderJSON, validation error, totals *totalsJSON) {
 	for len(input.Lines) < 1 {
 		input.Lines = append(input.Lines, lineJSON{Number: 1})
-	}
-	for i := range input.Lines {
-		input.Lines[i].Number = i + 1
 	}
 	if totals == nil && validation == nil {
 		if draft, err := toWebPurchaseDraft(input); err == nil {
@@ -188,13 +178,62 @@ func (s *Server) renderPurchaseEditor(w http.ResponseWriter, r *http.Request, st
 	s.render(w, status, templateName, data)
 }
 
+func nextPurchaseLineNumber(lines []lineJSON) int {
+	next := 1
+	for _, line := range lines {
+		if line.Number >= next {
+			next = line.Number + 1
+		}
+	}
+	return next
+}
+
 func formPurchaseDraft(r *http.Request) purchaseDraftJSON {
 	shared := formDraft(r)
 	return purchaseDraftJSON{
 		Supplier: shared.Supplier, Buyer: r.Form.Get("buyer"), DocumentDate: r.Form.Get("document_date"), DueDate: r.Form.Get("due_date"),
 		CreditDaysText: r.Form.Get("credit_days"), Project: r.Form.Get("project"), Reference: r.Form.Get("reference"), Remarks: r.Form.Get("remarks"),
-		InternalNotes: r.Form.Get("internal_notes"), Warehouse: r.Form.Get("warehouse"), WithholdingRate: r.Form.Get("withholding_rate"), Lines: shared.Lines,
+		InternalNotes: r.Form.Get("internal_notes"), Warehouse: r.Form.Get("warehouse"), WithholdingRate: r.Form.Get("withholding_rate"), Lines: formPurchaseLines(r),
 	}
+}
+
+func formPurchaseLines(r *http.Request) []lineJSON {
+	indices := map[int]bool{}
+	for name := range r.Form {
+		if !strings.HasPrefix(name, "line_") {
+			continue
+		}
+		indexText, _, _ := strings.Cut(strings.TrimPrefix(name, "line_"), "_")
+		if index, err := strconv.Atoi(indexText); err == nil && index >= 0 {
+			indices[index] = true
+		}
+	}
+	ordered := make([]int, 0, len(indices))
+	for index := range indices {
+		ordered = append(ordered, index)
+	}
+	sort.Ints(ordered)
+	lines := make([]lineJSON, 0, len(ordered))
+	for _, i := range ordered {
+		prefix := "line_" + strconv.Itoa(i) + "_"
+		description := strings.TrimSpace(r.Form.Get(prefix + "description"))
+		category := r.Form.Get(prefix + "category")
+		quantity := r.Form.Get(prefix + "quantity")
+		unit := r.Form.Get(prefix + "unit")
+		unitPrice := r.Form.Get(prefix + "unit_price")
+		if r.Form.Get(prefix+"present") == "" && description == "" && category == "" && quantity == "" && unit == "" && unitPrice == "" {
+			continue
+		}
+		number, err := strconv.Atoi(r.Form.Get(prefix + "number"))
+		if err != nil {
+			number = 0
+		}
+		categoryCode, categoryName, _ := strings.Cut(category, "|")
+		lines = append(lines, lineJSON{Number: number, Description: description, CategoryCode: categoryCode, CategoryName: categoryName,
+			Quantity: quantity, Unit: unit, UnitPrice: unitPrice, Discount: r.Form.Get(prefix + "discount"),
+			VATTreatment: r.Form.Get(prefix + "vat_treatment"), VATRate: r.Form.Get(prefix + "vat_rate")})
+	}
+	return lines
 }
 
 func toWebPurchaseDraft(input purchaseDraftJSON) (purchase.Draft, error) {
@@ -209,12 +248,32 @@ func toWebPurchaseDraft(input purchaseDraftJSON) (purchase.Draft, error) {
 }
 
 func purchaseInputFromView(record purchaseOrderJSON) purchaseDraftJSON {
+	creditDays := ""
+	if record.CreditDays != 0 {
+		creditDays = strconv.Itoa(record.CreditDays)
+	}
+	lines := append([]lineJSON(nil), record.Lines...)
+	for i := range lines {
+		lines[i].Quantity = blankPurchaseZero(lines[i].Quantity)
+		lines[i].Discount = blankPurchaseZero(lines[i].Discount)
+	}
 	return purchaseDraftJSON{
 		Supplier: record.Supplier, Buyer: record.Buyer, DocumentDate: record.DocumentDate, DueDate: record.DueDate,
-		CreditDays: record.CreditDays, CreditDaysText: strconv.Itoa(record.CreditDays), Project: record.Project, Reference: record.Reference,
+		CreditDays: record.CreditDays, CreditDaysText: creditDays, Project: record.Project, Reference: record.Reference,
 		Remarks: record.Remarks, InternalNotes: record.InternalNotes, Warehouse: record.Warehouse,
-		WithholdingRate: record.WithholdingRate, Lines: record.Lines,
+		WithholdingRate: blankPurchaseZero(record.WithholdingRate), Lines: lines,
 	}
+}
+
+func blankPurchaseZero(value string) string {
+	if strings.TrimSpace(value) == "" {
+		return ""
+	}
+	number, err := money.ParseDecimal(value)
+	if err == nil && number.Sign() == 0 {
+		return ""
+	}
+	return value
 }
 
 func calculatePurchasePreview(draft purchase.Draft) (*totalsJSON, error) {

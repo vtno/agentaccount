@@ -47,3 +47,12 @@ func purchaseValidationError(err error) error {
 	}
 	return NewValidationError(validation.Line, validation.Field, cause)
 }
+
+func purchaseLineValidationError(err error, line int) error {
+	err = purchaseValidationError(err)
+	var validation *ValidationError
+	if errors.As(err, &validation) {
+		return NewValidationError(line, validation.Field, validation.Cause)
+	}
+	return err
+}

@@ -145,12 +145,12 @@ func (o *Order) apply(input Draft) error {
 	candidate.Warehouse = strings.TrimSpace(input.Warehouse)
 	candidate.WithholdingRate = input.WithholdingRate
 	candidate.Lines = cloneLines(input.Lines)
+	if err := validateDraftLineNumbers(candidate.Lines); err != nil {
+		return err
+	}
 	for i, line := range candidate.Lines {
-		if line.Number != i+1 {
-			return validationError(i, "number", "line numbers must be consecutive from 1")
-		}
 		if err := line.ValidatePartial(); err != nil {
-			return purchaseValidationError(err)
+			return purchaseLineValidationError(err, i)
 		}
 	}
 	if err := candidate.validateTerms(); err != nil {
@@ -167,10 +167,10 @@ func (o Order) CanIssue() bool {
 	if o.Status != StatusDraft || o.validateCommercialForIssue() != nil {
 		return false
 	}
-	if _, err := document.CalculateTotals(o.Lines, o.WithholdingRate); err != nil {
+	if _, err := calculateDraftTotals(o.Lines, o.WithholdingRate); err != nil {
 		return false
 	}
-	_, err := document.CalculateLineTotals(o.Lines)
+	_, err := calculateDraftLineTotals(o.Lines)
 	return err == nil
 }
 
@@ -198,13 +198,13 @@ func (o *Order) Issue(actor party.Actor, expectedVersion uint64, number string, 
 	if err := candidate.validateForIssue(); err != nil {
 		return err
 	}
-	totals, err := document.CalculateTotals(candidate.Lines, candidate.WithholdingRate)
+	totals, err := calculateDraftTotals(candidate.Lines, candidate.WithholdingRate)
 	if err != nil {
-		return purchaseValidationError(err)
+		return err
 	}
-	lineTotals, err := document.CalculateLineTotals(candidate.Lines)
+	lineTotals, err := calculateDraftLineTotals(candidate.Lines)
 	if err != nil {
-		return purchaseValidationError(err)
+		return err
 	}
 	candidate.Number = number
 	candidate.Status = StatusIssued
@@ -268,16 +268,65 @@ func (o Order) Totals() (Totals, error) {
 	if o.Status != StatusDraft {
 		return o.TotalSnapshot, nil
 	}
-	totals, err := document.CalculateTotals(o.Lines, o.WithholdingRate)
-	return totals, purchaseValidationError(err)
+	return calculateDraftTotals(o.Lines, o.WithholdingRate)
 }
 
 func (o Order) LineTotals() ([]LineTotals, error) {
 	if o.Status != StatusDraft {
 		return append([]LineTotals(nil), o.LineTotalSnapshots...), nil
 	}
-	totals, err := document.CalculateLineTotals(o.Lines)
+	return calculateDraftLineTotals(o.Lines)
+}
+
+func validateDraftLineNumbers(lines []Line) error {
+	seen := make(map[int]bool, len(lines))
+	for i, line := range lines {
+		switch {
+		case line.Number < 1:
+			return validationError(i, "number", "line number must be positive")
+		case seen[line.Number]:
+			return validationError(i, "number", "line numbers must be unique")
+		}
+		seen[line.Number] = true
+	}
+	return nil
+}
+
+func calculateDraftTotals(lines []Line, withholdingRate tax.Rate) (Totals, error) {
+	if err := validateDraftLineNumbers(lines); err != nil {
+		return Totals{}, err
+	}
+	lineTotals := make([]LineTotals, 0, len(lines))
+	for i, line := range lines {
+		if err := line.ValidatePartial(); err != nil {
+			return Totals{}, purchaseLineValidationError(err, i)
+		}
+		if !line.Complete() {
+			continue
+		}
+		totals, err := line.Calculate()
+		if err != nil {
+			return Totals{}, purchaseLineValidationError(err, i)
+		}
+		lineTotals = append(lineTotals, totals)
+	}
+	totals, err := document.SumLineTotals(lineTotals, withholdingRate)
 	return totals, purchaseValidationError(err)
+}
+
+func calculateDraftLineTotals(lines []Line) ([]LineTotals, error) {
+	result := make([]LineTotals, len(lines))
+	for i, line := range lines {
+		if !line.Complete() {
+			continue
+		}
+		totals, err := line.Calculate()
+		if err != nil {
+			return nil, purchaseLineValidationError(err, i)
+		}
+		result[i] = totals
+	}
+	return result, nil
 }
 
 func (o Order) Clone() Order {
@@ -319,9 +368,9 @@ func (o Order) validateCommercialForIssue() error {
 	if err := o.validateTerms(); err != nil {
 		return err
 	}
-	for _, line := range o.Lines {
+	for i, line := range o.Lines {
 		if err := line.Validate(); err != nil {
-			return purchaseValidationError(err)
+			return purchaseLineValidationError(err, i)
 		}
 	}
 	return nil

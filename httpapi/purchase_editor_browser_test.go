@@ -55,13 +55,24 @@ func TestRealBrowserPurchaseDraftEditorWorkflow(t *testing.T) {
 	assertPurchaseDraftBrowserValue(t, run, "#line_0_description", "เวิร์กช็อปวางแผน")
 	assertPurchaseDraftBrowserValue(t, run, "#line_1_description", "คู่มือพิมพ์")
 
-	run(chromedp.Click(`button[aria-label="Remove line 2"]`), chromedp.WaitNotPresent("#line_1_description"))
+	run(chromedp.Click(`button[aria-label="Remove line 1"]`), chromedp.WaitNotPresent("#line_1_description"))
+	waitPurchaseDraftBrowserTotals(run, "90.00", "2.70", "87.30")
+	assertPurchaseDraftBrowserTotals(t, run, "100.00", "0.00", "90.00", "87.30")
 	assertPurchaseDraftBrowserValue(t, run, "#reference", "BROWSER-DRAFT")
-	assertPurchaseDraftBrowserValue(t, run, "#line_0_description", "เวิร์กช็อปวางแผน")
+	assertPurchaseDraftBrowserValue(t, run, `input[name="line_0_number"]`, "2")
+	assertPurchaseDraftBrowserValue(t, run, "#line_0_description", "คู่มือพิมพ์")
+	setPurchaseDraftBrowserValues(run, [2]string{"#line_0_quantity", "2"})
 	run(chromedp.Click("#add-purchase-line"), chromedp.WaitVisible("#line_1_description"))
-	setPurchaseDraftBrowserValues(run, [2]string{"#line_1_description", "คู่มือพิมพ์"}, [2]string{"#line_1_category", "SUPPLIES|Supplies"},
-		[2]string{"#line_1_quantity", "1"}, [2]string{"#line_1_unit", "book"}, [2]string{"#line_1_unit_price", "100.00"},
-		[2]string{"#line_1_discount", "10.00"}, [2]string{"#line_1_vat_treatment", "none"}, [2]string{"#line_1_vat_rate", "0"})
+	waitPurchaseDraftBrowserTotals(run, "190.00", "5.70", "184.30")
+	assertPurchaseDraftBrowserTotals(t, run, "200.00", "0.00", "190.00", "184.30")
+	assertPurchaseDraftBrowserValue(t, run, `input[name="line_0_number"]`, "2")
+	assertPurchaseDraftBrowserValue(t, run, `input[name="line_1_number"]`, "3")
+	assertPurchaseDraftBrowserValue(t, run, "#line_0_quantity", "2")
+	assertPurchaseDraftBrowserValue(t, run, "#line_0_description", "คู่มือพิมพ์")
+	setPurchaseDraftBrowserValues(run, [2]string{"#line_0_quantity", "1"}, [2]string{"#line_1_description", "เวิร์กช็อปวางแผน"},
+		[2]string{"#line_1_category", "SERVICES|Services"}, [2]string{"#line_1_quantity", "2"}, [2]string{"#line_1_unit", "day"},
+		[2]string{"#line_1_unit_price", "500.00"}, [2]string{"#line_1_discount", "0.00"}, [2]string{"#line_1_vat_treatment", "excluded"},
+		[2]string{"#line_1_vat_rate", "7"})
 	run(chromedp.Click("#save-purchase"), chromedp.WaitVisible("#purchase-detail"))
 	var location string
 	run(chromedp.Location(&location))
@@ -78,11 +89,15 @@ func TestRealBrowserPurchaseDraftEditorWorkflow(t *testing.T) {
 
 	run(chromedp.Click("#edit-purchase"), chromedp.WaitVisible("#purchase-editor"))
 	waitPurchaseDraftHTMX(run)
-	setPurchaseDraftBrowserValues(run, [2]string{"#reference", "BROWSER-UPDATED"}, [2]string{"#line_0_quantity", "1.5"})
+	assertPurchaseDraftBrowserValue(t, run, `input[name="line_0_number"]`, "2")
+	assertPurchaseDraftBrowserValue(t, run, `input[name="line_1_number"]`, "3")
+	assertPurchaseDraftBrowserValue(t, run, "#line_0_description", "คู่มือพิมพ์")
+	assertPurchaseDraftBrowserValue(t, run, "#line_1_description", "เวิร์กช็อปวางแผน")
+	setPurchaseDraftBrowserValues(run, [2]string{"#reference", "BROWSER-UPDATED"}, [2]string{"#line_1_quantity", "1.5"})
 	run(chromedp.Click("#preview-purchase-totals"))
 	waitPurchaseDraftBrowserTotals(run, "892.50", "25.20", "867.30")
 	assertPurchaseDraftBrowserValue(t, run, "#reference", "BROWSER-UPDATED")
-	assertPurchaseDraftBrowserValue(t, run, "#line_0_quantity", "1.5")
+	assertPurchaseDraftBrowserValue(t, run, "#line_1_quantity", "1.5")
 	run(chromedp.Click("#save-purchase"), chromedp.WaitVisible("#purchase-detail"))
 	assertPurchaseDraftBrowserText(t, run, "#purchase-detail .totals .total-row.grand strong", "892.50")
 	var detailTotals, orderDetails string
@@ -261,6 +276,14 @@ func setPurchaseDraftBrowserValues(run purchaseDraftBrowserRun, values ...[2]str
 		actions = append(actions, chromedp.SetValue(value[0], value[1]))
 	}
 	run(actions...)
+}
+
+func assertPurchaseDraftBrowserTotals(t *testing.T, run purchaseDraftBrowserRun, subtotal, vat, gross, net string) {
+	t.Helper()
+	assertPurchaseDraftBrowserText(t, run, "#purchase-preview-subtotal", subtotal)
+	assertPurchaseDraftBrowserText(t, run, "#purchase-preview-vat", vat)
+	assertPurchaseDraftBrowserText(t, run, "#purchase-preview-gross", gross)
+	assertPurchaseDraftBrowserText(t, run, "#purchase-preview-net", net)
 }
 
 func assertPurchaseDraftBrowserValue(t *testing.T, run purchaseDraftBrowserRun, selector, expected string) {

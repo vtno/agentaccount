@@ -96,6 +96,45 @@ func TestPartialDraftsSaveAndPreview(t *testing.T) {
 	}
 }
 
+func TestDraftStableLineNumbersTotalsIssueAndReceiving(t *testing.T) {
+	t.Parallel()
+	input := completeDraft(t)
+	input.Lines[0].Number = 2
+	input.Lines[1].Number = 3
+	order, err := purchase.New("po-stable-lines", preparer, input, fixedNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if order.Lines[0].Number != 2 || order.Lines[1].Number != 3 {
+		t.Fatalf("stable line order = %+v", order.Lines)
+	}
+	totals, err := order.Totals()
+	if err != nil || totals.Gross.String() != "1160.00" || totals.Withholding.String() != "32.70" || totals.Net.String() != "1127.30" {
+		t.Fatalf("nonconsecutive draft totals = %+v, %v", totals, err)
+	}
+	if !order.CanIssue() {
+		t.Fatal("complete nonconsecutive draft should be issueable")
+	}
+	if err := order.Issue(preparer, 1, "PO-STABLE-LINES", issuerSnapshot(), fixedNow.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	receipt, err := order.Receive(preparer, 2, purchase.ReceiptInput{
+		ID: "gr-stable-line", ReceiptDate: fixedDocOn.AddDate(0, 0, 1),
+		Lines: []purchase.GoodsReceiptLine{{LineNumber: 2, Quantity: decimal(t, "1")}},
+	}, fixedNow.Add(2*time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if receipt.Lines[0].LineNumber != 2 || order.Lines[0].Number != 2 || order.Lines[0].Description != input.Lines[0].Description {
+		t.Fatalf("receipt did not retain original line identity: receipt=%+v order=%+v", receipt.Lines, order.Lines)
+	}
+	remaining, err := order.Remaining(2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertDecimal(t, remaining, "1")
+}
+
 func TestDraftValidationAndOptimisticEditing(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -105,7 +144,8 @@ func TestDraftValidationAndOptimisticEditing(t *testing.T) {
 		wantField string
 	}{
 		{name: "negative quantity", change: func(d *purchase.Draft) { d.Lines[0].Quantity = decimal(t, "-1") }, wantLine: 0, wantField: "quantity"},
-		{name: "nonconsecutive lines", change: func(d *purchase.Draft) { d.Lines[1].Number = 3 }, wantLine: 1, wantField: "number"},
+		{name: "duplicate line numbers", change: func(d *purchase.Draft) { d.Lines[1].Number = 1 }, wantLine: 1, wantField: "number"},
+		{name: "zero line number", change: func(d *purchase.Draft) { d.Lines[1].Number = 0 }, wantLine: 1, wantField: "number"},
 		{name: "negative credit days", change: func(d *purchase.Draft) { d.CreditDays = -1 }, wantLine: -1, wantField: "credit_days"},
 		{name: "due before document", change: func(d *purchase.Draft) { d.DueDate = fixedDocOn.AddDate(0, 0, -1) }, wantLine: -1, wantField: "due_date"},
 		{name: "inconsistent credit terms", change: func(d *purchase.Draft) { d.DueDate = fixedDocOn.AddDate(0, 0, 29) }, wantLine: -1, wantField: "due_date"},
