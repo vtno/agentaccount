@@ -101,6 +101,69 @@ func TestMultiplePartialReceiptsAndRemainingQuantities(t *testing.T) {
 	}
 }
 
+func TestCanReceiveRequiresPositiveRemainingQuantity(t *testing.T) {
+	t.Parallel()
+	draft := newOrder(t)
+	if draft.CanReceive() {
+		t.Fatal("draft order should not accept receiving")
+	}
+	order := receivingOrder(t)
+	if !order.CanReceive() {
+		t.Fatal("issued order with unreceived quantities should accept receiving")
+	}
+	if _, err := order.Receive(preparer, 2, purchase.ReceiptInput{
+		ID: "gr-availability-partial", ReceiptDate: fixedDocOn,
+		Lines: []purchase.GoodsReceiptLine{{LineNumber: 1, Quantity: decimal(t, "10")}},
+	}, fixedNow); err != nil {
+		t.Fatal(err)
+	}
+	if !order.CanReceive() {
+		t.Fatal("partially received order should accept receiving against another line")
+	}
+	if _, err := order.Receive(preparer, 3, purchase.ReceiptInput{
+		ID: "gr-availability-final", ReceiptDate: fixedDocOn,
+		Lines: []purchase.GoodsReceiptLine{{LineNumber: 2, Quantity: decimal(t, "2.5")}},
+	}, fixedNow); err != nil {
+		t.Fatal(err)
+	}
+	if order.CanReceive() {
+		t.Fatal("fully received order should not accept another receipt")
+	}
+}
+
+func TestCanReceiveRejectsInvalidStatesAndCalculations(t *testing.T) {
+	t.Parallel()
+	closed := issuedOrder(t)
+	if err := closed.Close(approver, 2, "Complete", fixedNow); err != nil {
+		t.Fatal(err)
+	}
+	if closed.CanReceive() {
+		t.Fatal("closed order should not accept receiving")
+	}
+	voided := issuedOrder(t)
+	if err := voided.Void(approver, 2, "Cancelled", fixedNow); err != nil {
+		t.Fatal(err)
+	}
+	if voided.CanReceive() {
+		t.Fatal("void order should not accept receiving")
+	}
+	negative := receivingOrder(t)
+	negative.Receipts = []purchase.GoodsReceipt{{Lines: []purchase.GoodsReceiptLine{{LineNumber: 1, Quantity: decimal(t, "11")}}}}
+	if negative.CanReceive() {
+		t.Fatal("negative remaining state should not accept receiving")
+	}
+	overflow := receivingOrder(t)
+	maximum := decimal(t, "9223372036854775807")
+	overflow.Lines[0].Quantity = maximum
+	overflow.Receipts = []purchase.GoodsReceipt{
+		{Lines: []purchase.GoodsReceiptLine{{LineNumber: 1, Quantity: maximum}}},
+		{Lines: []purchase.GoodsReceiptLine{{LineNumber: 1, Quantity: maximum}}},
+	}
+	if overflow.CanReceive() {
+		t.Fatal("invalid remaining calculation should not accept receiving")
+	}
+}
+
 func TestReceivingValidation(t *testing.T) {
 	t.Parallel()
 	valid := func(t *testing.T) purchase.ReceiptInput {

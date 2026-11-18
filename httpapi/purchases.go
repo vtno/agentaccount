@@ -725,14 +725,16 @@ func nextPurchaseActions(record purchase.Order, actor party.Actor) []actionJSON 
 	case purchase.StatusDraft:
 		if actor.CanPrepare() {
 			add("update", http.MethodPatch, "")
-			add("issue", http.MethodPost, "/issue")
+			if record.CanIssue() {
+				add("issue", http.MethodPost, "/issue")
+			}
 		}
 	case purchase.StatusIssued:
 		if actor.CanApprove() {
 			add("close", http.MethodPost, "/close")
 			add("void", http.MethodPost, "/void")
 		}
-		if actor.CanPrepare() {
+		if actor.CanPrepare() && record.CanReceive() {
 			add("receive", http.MethodPost, "/receipts")
 		}
 	}

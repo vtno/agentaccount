@@ -31,6 +31,68 @@ func issuePurchaseHTTP(t *testing.T, handler http.Handler, key, number string) m
 	return purchaseFrom(t, body)
 }
 
+func TestHTTPPurchaseNextActionsUseDomainAvailability(t *testing.T) {
+	handler := testServer(t)
+	response, body := apiRequest(t, handler, http.MethodPost, "/api/v1/purchase-orders", "preparer-token", "actions-availability-incomplete", `{}`)
+	if response.Code != http.StatusCreated {
+		t.Fatalf("create incomplete draft = %d %s", response.Code, response.Body.String())
+	}
+	incomplete := purchaseFrom(t, body)
+	actions := incomplete["next_actions"].([]any)
+	if len(actions) != 1 {
+		t.Fatalf("incomplete draft actions = %+v", actions)
+	}
+	assertPurchaseAction(t, actions[0], "update", http.MethodPatch, "/api/v1/purchase-orders/"+incomplete["id"].(string), 1)
+
+	response, body = apiRequest(t, handler, http.MethodPost, "/api/v1/purchase-orders", "preparer-token", "actions-availability-ready", purchaseInput)
+	if response.Code != http.StatusCreated {
+		t.Fatalf("create issueable draft = %d %s", response.Code, response.Body.String())
+	}
+	ready := purchaseFrom(t, body)
+	id := ready["id"].(string)
+	actions = ready["next_actions"].([]any)
+	if len(actions) != 2 {
+		t.Fatalf("issueable draft actions = %+v", actions)
+	}
+	assertPurchaseAction(t, actions[0], "update", http.MethodPatch, "/api/v1/purchase-orders/"+id, 1)
+	assertPurchaseAction(t, actions[1], "issue", http.MethodPost, "/api/v1/purchase-orders/"+id+"/issue", 1)
+
+	response, body = apiRequest(t, handler, http.MethodPost, "/api/v1/purchase-orders/"+id+"/issue", "preparer-token", "actions-availability-issue", `{"expected_version":1}`)
+	if response.Code != http.StatusOK {
+		t.Fatalf("issue availability fixture = %d %s", response.Code, response.Body.String())
+	}
+	partialInput := `{"expected_version":2,"receipt_date":"2026-11-15","lines":[{"line_number":1,"quantity":"0.5"}]}`
+	response, body = apiRequest(t, handler, http.MethodPost, "/api/v1/purchase-orders/"+id+"/receipts", "preparer-token", "actions-availability-partial", partialInput)
+	if response.Code != http.StatusCreated {
+		t.Fatalf("partial receiving = %d %s", response.Code, response.Body.String())
+	}
+	actions = purchaseFrom(t, body)["next_actions"].([]any)
+	if len(actions) != 1 {
+		t.Fatalf("partially received order actions = %+v", actions)
+	}
+	assertPurchaseAction(t, actions[0], "receive", http.MethodPost, "/api/v1/purchase-orders/"+id+"/receipts", 3)
+
+	finalInput := `{"expected_version":3,"receipt_date":"2026-11-16","lines":[{"line_number":1,"quantity":"1.5"},{"line_number":2,"quantity":"1"}]}`
+	response, body = apiRequest(t, handler, http.MethodPost, "/api/v1/purchase-orders/"+id+"/receipts", "preparer-token", "actions-availability-final", finalInput)
+	if response.Code != http.StatusCreated {
+		t.Fatalf("final receiving = %d %s", response.Code, response.Body.String())
+	}
+	remaining := body["remaining_quantities"].([]any)
+	if remaining[0].(map[string]any)["quantity"] != "0" || remaining[1].(map[string]any)["quantity"] != "0" {
+		t.Fatalf("fully received remaining quantities = %+v", remaining)
+	}
+	if actions := purchaseFrom(t, body)["next_actions"].([]any); len(actions) != 0 {
+		t.Fatalf("fully received preparer actions = %+v", actions)
+	}
+	response, body = apiRequest(t, handler, http.MethodGet, "/api/v1/purchase-orders/"+id, "approver-token", "", "")
+	actions = purchaseFrom(t, body)["next_actions"].([]any)
+	if response.Code != http.StatusOK || len(actions) != 2 {
+		t.Fatalf("fully received approver actions = %d %+v", response.Code, actions)
+	}
+	assertPurchaseAction(t, actions[0], "close", http.MethodPost, "/api/v1/purchase-orders/"+id+"/close", 4)
+	assertPurchaseAction(t, actions[1], "void", http.MethodPost, "/api/v1/purchase-orders/"+id+"/void", 4)
+}
+
 func TestHTTPPurchaseReceiveCloseFlowAndOriginalReplays(t *testing.T) {
 	handler := testServer(t)
 	response, body := apiRequest(t, handler, http.MethodPost, "/api/v1/purchase-orders", "preparer-token", "actions-flow-create", purchaseInput)

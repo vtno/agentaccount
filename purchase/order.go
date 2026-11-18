@@ -163,6 +163,10 @@ func (o *Order) apply(input Draft) error {
 	return nil
 }
 
+func (o Order) CanIssue() bool {
+	return o.Status == StatusDraft && o.validateCommercialForIssue() == nil
+}
+
 func (o *Order) Issue(actor party.Actor, expectedVersion uint64, number string, issuer IssuerSnapshot, now time.Time) error {
 	if !actor.CanPrepare() || actor.CompanyID != o.CompanyID {
 		return ErrPermission
@@ -288,6 +292,12 @@ func (o Order) validateForIssue() error {
 		return validationError(-1, "issuer_branch", "issuer branch is required")
 	case o.Issuer.Language == "":
 		return validationError(-1, "issuer_language", "issuer output language is required")
+	}
+	return o.validateCommercialForIssue()
+}
+
+func (o Order) validateCommercialForIssue() error {
+	switch {
 	case strings.TrimSpace(o.Supplier.SupplierID) == "":
 		return validationError(-1, "supplier_id", "supplier ID is required")
 	case strings.TrimSpace(o.Supplier.LegalName) == "":

@@ -139,6 +139,40 @@ func TestDraftValidationAndOptimisticEditing(t *testing.T) {
 	}
 }
 
+func TestCanIssueRequiresCompleteDraftWithoutIssuerSnapshot(t *testing.T) {
+	t.Parallel()
+	ready := newOrder(t)
+	if ready.Number != "" || ready.Issuer != (purchase.IssuerSnapshot{}) {
+		t.Fatal("new draft fixture unexpectedly has issued identity")
+	}
+	if !ready.CanIssue() {
+		t.Fatal("commercially complete draft without number or issuer snapshot should be issueable")
+	}
+	ready.Status = purchase.StatusIssued
+	if ready.CanIssue() {
+		t.Fatal("issued order should not be issueable")
+	}
+	for _, test := range []struct {
+		name   string
+		change func(*purchase.Order)
+	}{
+		{name: "supplier", change: func(o *purchase.Order) { o.Supplier.LegalName = " " }},
+		{name: "buyer", change: func(o *purchase.Order) { o.Buyer = "" }},
+		{name: "document date", change: func(o *purchase.Order) { o.DocumentDate = time.Time{} }},
+		{name: "lines", change: func(o *purchase.Order) { o.Lines = nil }},
+		{name: "incomplete line", change: func(o *purchase.Order) { o.Lines[0].Description = "" }},
+		{name: "terms", change: func(o *purchase.Order) { o.DueDate = o.DocumentDate.AddDate(0, 0, -1) }},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			order := newOrder(t)
+			test.change(&order)
+			if order.CanIssue() {
+				t.Fatal("incomplete draft should not be issueable")
+			}
+		})
+	}
+}
+
 func TestIssueRequiresCompleteCommercialData(t *testing.T) {
 	t.Parallel()
 	tests := []struct {

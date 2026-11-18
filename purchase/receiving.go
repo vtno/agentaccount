@@ -115,6 +115,27 @@ func (o *Order) Receive(actor party.Actor, expectedVersion uint64, input Receipt
 	return cloneReceipt(receipt), nil
 }
 
+func (o Order) CanReceive() bool {
+	if o.Status != StatusIssued || len(o.Lines) == 0 {
+		return false
+	}
+	remaining, err := o.RemainingQuantities()
+	if err != nil || len(remaining) != len(o.Lines) {
+		return false
+	}
+	available := false
+	for _, line := range o.Lines {
+		quantity, ok := remaining[line.Number]
+		if !ok || quantity.Sign() < 0 {
+			return false
+		}
+		if quantity.Sign() > 0 {
+			available = true
+		}
+	}
+	return available
+}
+
 func (o Order) Remaining(lineNumber int) (money.Decimal, error) {
 	ordered, ok := o.line(lineNumber)
 	if !ok {
