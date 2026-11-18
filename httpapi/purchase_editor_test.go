@@ -267,10 +267,17 @@ func TestWebPurchaseEditorStaleUpdatePreservesSubmissionForDeliberateSave(t *tes
 		t.Fatal(response.Body.String())
 	}
 
+	form.Set("id", "exp-test-001")
 	form.Set("version", "1")
 	form.Set("idempotency_key", "stale-browser-update")
 	form.Set("reference", "STALE-REFERENCE")
 	form.Set("internal_notes", "Submitted but not saved")
+	preview := webRequest(t, handler, http.MethodPost, "/purchases/preview", cookie, form)
+	if preview.Code != http.StatusOK {
+		t.Fatalf("stale draft preview = %d %s", preview.Code, preview.Body.String())
+	}
+	assertBodyContains(t, preview, `name="version" value="1"`, `>Draft purchase commitment<`,
+		`name="reference" value="STALE-REFERENCE"`, `id="save-purchase"`)
 	stale := webRequest(t, handler, http.MethodPost, "/purchases/exp-test-001/edit", cookie, form)
 	if stale.Code != http.StatusConflict {
 		t.Fatalf("stale update = %d %s", stale.Code, stale.Body.String())
@@ -313,6 +320,7 @@ func TestWebPurchaseEditorConflictAfterIssuePreservesSubmissionWithoutSave(t *te
 	if response.Code != http.StatusOK {
 		t.Fatal(response.Body.String())
 	}
+	form.Set("id", "exp-test-001")
 	form.Set("version", "1")
 	form.Set("idempotency_key", "issued-stale-browser-update")
 	form.Set("reference", "UNSAVED-ISSUED-REFERENCE")
@@ -326,6 +334,50 @@ func TestWebPurchaseEditorConflictAfterIssuePreservesSubmissionWithoutSave(t *te
 		`name="line_1_description" value="คู่มือพิมพ์"`)
 	if strings.Contains(conflict.Body.String(), `id="save-purchase"`) {
 		t.Fatal("non-draft conflict exposed a save control")
+	}
+	actions := []struct {
+		name     string
+		path     string
+		target   string
+		contains []string
+	}{
+		{name: "native preview", path: "/purchases/preview", contains: []string{
+			`name="line_0_description" value="เวิร์กช็อปวางแผน"`, `name="line_1_description" value="คู่มือพิมพ์"`,
+			`id="purchase-preview-gross">1160.00`,
+		}},
+		{name: "htmx preview", path: "/purchases/preview", target: "purchase-editor", contains: []string{
+			`name="line_0_description" value="เวิร์กช็อปวางแผน"`, `name="line_1_description" value="คู่มือพิมพ์"`,
+			`id="purchase-preview-gross">1160.00`,
+		}},
+		{name: "htmx add line", path: "/purchases/lines/add", target: "purchase-editor", contains: []string{
+			`name="line_0_description" value="เวิร์กช็อปวางแผน"`, `name="line_1_description" value="คู่มือพิมพ์"`,
+			`name="line_2_number" value="3"`,
+		}},
+		{name: "native remove line", path: "/purchases/lines/remove?index=0", contains: []string{
+			`name="line_0_number" value="2"`, `name="line_0_description" value="คู่มือพิมพ์"`,
+			`name="line_0_quantity" inputmode="decimal" value="1"`, `name="line_0_unit_price" inputmode="decimal" value="100.00"`,
+		}},
+	}
+	for _, action := range actions {
+		t.Run(action.name, func(t *testing.T) {
+			var response *httptest.ResponseRecorder
+			if action.target == "" {
+				response = webRequest(t, handler, http.MethodPost, action.path, cookie, form)
+			} else {
+				response = purchaseHTMXRequest(t, handler, action.path, cookie, form, action.target)
+			}
+			if response.Code != http.StatusOK {
+				t.Fatalf("%s = %d %s", action.name, response.Code, response.Body.String())
+			}
+			assertBodyContains(t, response, "Current record: issued · version 2", `name="version" value="2"`,
+				`name="reference" value="UNSAVED-ISSUED-REFERENCE"`, "Preserve after issue")
+			assertBodyContains(t, response, action.contains...)
+			for _, unwanted := range []string{`id="save-purchase"`, `>Draft purchase commitment<`} {
+				if strings.Contains(response.Body.String(), unwanted) {
+					t.Fatalf("%s rendered forbidden %q: %s", action.name, unwanted, response.Body.String())
+				}
+			}
+		})
 	}
 	_, body := apiRequest(t, handler, http.MethodGet, "/api/v1/purchase-orders/exp-test-001", "preparer-token", "", "")
 	record := purchaseFrom(t, body)

@@ -112,14 +112,34 @@ func (s *Server) webPurchaseUpdate(w http.ResponseWriter, r *http.Request, curre
 	s.renderPurchaseEditor(w, r, purchaseEditorStatus(err), current, input, record, err, nil)
 }
 
+func (s *Server) purchaseEditorActionRecord(r *http.Request, current session) (purchaseOrderJSON, error) {
+	record := purchaseOrderJSON{ID: r.Form.Get("id"), Version: versionForm(r), Status: string(purchase.StatusDraft)}
+	if record.ID == "" {
+		return record, nil
+	}
+	persisted, err := s.purchases.Get(r.Context(), current.actor, record.ID)
+	if err != nil {
+		return purchaseOrderJSON{}, err
+	}
+	record.Status = string(persisted.Status)
+	if persisted.Status != purchase.StatusDraft {
+		record.Version = persisted.Version
+	}
+	return record, nil
+}
+
 func (s *Server) webPurchasePreview(w http.ResponseWriter, r *http.Request, current session) {
+	record, err := s.purchaseEditorActionRecord(r, current)
+	if err != nil {
+		s.webError(w, r, current, err)
+		return
+	}
 	input := formPurchaseDraft(r)
 	draft, err := toWebPurchaseDraft(input)
 	var totals *totalsJSON
 	if err == nil {
 		totals, err = calculatePurchasePreview(draft)
 	}
-	record := purchaseOrderJSON{ID: r.Form.Get("id"), Version: versionForm(r), Status: string(purchase.StatusDraft)}
 	s.renderPurchaseEditor(w, r, http.StatusOK, current, input, record, err, totals)
 }
 
@@ -139,7 +159,11 @@ func (s *Server) webPurchaseRemoveLine(w http.ResponseWriter, r *http.Request, c
 }
 
 func (s *Server) renderPurchaseLineChange(w http.ResponseWriter, r *http.Request, current session, input purchaseDraftJSON) {
-	record := purchaseOrderJSON{ID: r.Form.Get("id"), Version: versionForm(r), Status: string(purchase.StatusDraft)}
+	record, err := s.purchaseEditorActionRecord(r, current)
+	if err != nil {
+		s.webError(w, r, current, err)
+		return
+	}
 	s.renderPurchaseEditor(w, r, http.StatusOK, current, input, record, nil, nil)
 }
 
