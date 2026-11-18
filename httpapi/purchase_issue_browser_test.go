@@ -5,8 +5,35 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/chromedp"
 )
+
+func TestRealBrowserPurchaseIssueWithoutJavaScript(t *testing.T) {
+	handler := testServer(t)
+	created := createPurchaseForWeb(t, handler, purchaseInput, "browser-native-issue-create")
+	id := created["id"].(string)
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+	browser, run := newPurchaseDraftBrowser(t)
+	loginPurchaseDraftBrowser(t, server.URL, browser, run)
+
+	run(emulation.SetScriptExecutionDisabled(true), chromedp.Navigate(server.URL+"/purchases/"+id+"/issue"), chromedp.WaitVisible("#purchase-issue-form"))
+	var key string
+	run(chromedp.Value(`input[name="idempotency_key"]`, &key))
+	if key == "" {
+		t.Fatal("native issue confirmation has no idempotency key")
+	}
+	const reason = "Native issue without JavaScript"
+	run(chromedp.SetValue("#reason", reason), chromedp.Click("#confirm-issue-purchase"), chromedp.WaitVisible("#purchase-detail .status-issued"))
+	assertPurchaseDraftBrowserText(t, run, "#purchase-detail h1", "PO-202611-0001")
+	assertPurchaseDraftBrowserText(t, run, "#purchase-detail .totals .total-row.grand strong", "1160.00")
+	var audit string
+	run(chromedp.Text("#purchase-audit-history", &audit))
+	if strings.Count(audit, "purchase.issue") != 1 || !strings.Contains(audit, reason) {
+		t.Fatalf("native browser issue audit incomplete or duplicated: %s", audit)
+	}
+}
 
 func TestRealBrowserPurchaseIssueWorkflow(t *testing.T) {
 	handler := testServer(t)
@@ -21,6 +48,7 @@ func TestRealBrowserPurchaseIssueWorkflow(t *testing.T) {
 	browser, run := newPurchaseDraftBrowser(t)
 	loginPurchaseDraftBrowser(t, server.URL, browser, run)
 
+	issueURL := server.URL + "/purchases/" + id + "/issue"
 	run(chromedp.Navigate(server.URL+"/purchases/"+id), chromedp.WaitVisible("#issue-purchase"), chromedp.Click("#issue-purchase"), chromedp.WaitVisible("#purchase-issue-form"))
 	assertPurchaseDraftBrowserText(t, run, "#purchase-issue-total", "1160.00 THB")
 	assertPurchaseDraftBrowserText(t, run, "#purchase-issue-version", "1")
@@ -47,6 +75,65 @@ func TestRealBrowserPurchaseIssueWorkflow(t *testing.T) {
 	if !accessibleCompact {
 		t.Fatal("browser issue confirmation has overflow, small controls, or missing labels")
 	}
+	run(chromedp.Evaluate(`
+		window.issueSubmitEvents = [];
+		document.querySelector('#purchase-issue-form').addEventListener('submit', event => {
+			window.issueSubmitEvents.push(event.defaultPrevented);
+			event.preventDefault();
+		});
+	`, nil))
+	run(chromedp.Click("#confirm-issue-purchase"), chromedp.WaitVisible("#purchase-issue-pending"))
+	var pending struct {
+		Events   []bool `json:"events"`
+		Busy     bool   `json:"busy"`
+		Disabled bool   `json:"disabled"`
+		Visible  bool   `json:"visible"`
+		Status   string `json:"status"`
+		Key      string `json:"key"`
+	}
+	run(chromedp.Evaluate(`({
+		events: window.issueSubmitEvents,
+		busy: document.querySelector('#purchase-issue-form').getAttribute('aria-busy') === 'true',
+		disabled: document.querySelector('#confirm-issue-purchase').disabled,
+		visible: !document.querySelector('#purchase-issue-pending').hidden,
+		status: document.querySelector('#purchase-issue-pending').textContent,
+		key: document.querySelector('input[name="idempotency_key"]').value
+	})`, &pending))
+	if len(pending.Events) != 1 || pending.Events[0] || !pending.Busy || !pending.Disabled || !pending.Visible || pending.Status != "Issuing purchase order…" || pending.Key != key {
+		t.Fatalf("first native issue submission pending state = %+v, retained key = %t", pending, pending.Key == key)
+	}
+
+	run(chromedp.Evaluate(`
+		document.querySelector('#confirm-issue-purchase').click();
+		document.querySelector('#purchase-issue-form').requestSubmit();
+	`, nil))
+	var duplicateEvents []bool
+	var duplicateKey string
+	run(chromedp.Evaluate(`window.issueSubmitEvents`, &duplicateEvents), chromedp.Value(`input[name="idempotency_key"]`, &duplicateKey))
+	if len(duplicateEvents) != 2 || duplicateEvents[0] || !duplicateEvents[1] {
+		t.Fatalf("native issue submit defaultPrevented events = %v, want [false true]", duplicateEvents)
+	}
+	if duplicateKey != key {
+		t.Fatalf("duplicate issue submission changed idempotency key = %q, want %q", duplicateKey, key)
+	}
+
+	run(chromedp.Navigate(issueURL), chromedp.WaitVisible("#purchase-issue-form"))
+	var fresh struct {
+		Disabled      bool   `json:"disabled"`
+		Busy          bool   `json:"busy"`
+		PendingHidden bool   `json:"pendingHidden"`
+		Key           string `json:"key"`
+	}
+	run(chromedp.Evaluate(`({
+		disabled: document.querySelector('#confirm-issue-purchase').disabled,
+		busy: document.querySelector('#purchase-issue-form').hasAttribute('aria-busy'),
+		pendingHidden: document.querySelector('#purchase-issue-pending').hidden,
+		key: document.querySelector('input[name="idempotency_key"]').value
+	})`, &fresh))
+	if fresh.Disabled || fresh.Busy || !fresh.PendingHidden || fresh.Key == "" {
+		t.Fatalf("fresh native issue confirmation state = %+v", fresh)
+	}
+
 	run(chromedp.SetValue("#reason", "Ready for supplier ordering"), chromedp.Click("#confirm-issue-purchase"), chromedp.WaitVisible("#purchase-detail .status-issued"))
 	assertPurchaseDraftBrowserText(t, run, "#purchase-detail h1", "PO-202611-0001")
 	assertPurchaseDraftBrowserText(t, run, "#purchase-detail .totals .total-row.grand strong", "1160.00")
