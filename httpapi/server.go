@@ -139,7 +139,17 @@ func (s *Server) web(w http.ResponseWriter, r *http.Request) {
 		s.webPayment(w, r, current, strings.TrimPrefix(path, "/payments/"))
 	case path == "/purchases" && r.Method == http.MethodGet && s.purchases != nil:
 		s.webPurchases(w, r, current)
-	case strings.HasPrefix(path, "/purchases/") && r.Method == http.MethodGet && s.purchases != nil:
+	case path == "/purchases/new" && r.Method == http.MethodGet && s.purchases != nil:
+		s.webPurchaseNew(w, r, current)
+	case path == "/purchases" && r.Method == http.MethodPost && s.purchases != nil:
+		s.webPurchaseCreate(w, r, current)
+	case path == "/purchases/preview" && r.Method == http.MethodPost && s.purchases != nil:
+		s.webPurchasePreview(w, r, current)
+	case path == "/purchases/lines/add" && r.Method == http.MethodPost && s.purchases != nil:
+		s.webPurchaseAddLine(w, r, current)
+	case path == "/purchases/lines/remove" && r.Method == http.MethodPost && s.purchases != nil:
+		s.webPurchaseRemoveLine(w, r, current)
+	case strings.HasPrefix(path, "/purchases/") && s.purchases != nil:
 		s.webPurchase(w, r, current, strings.TrimPrefix(path, "/purchases/"))
 	case path == "/expenses" && r.Method == http.MethodGet:
 		s.webList(w, r, current)

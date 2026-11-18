@@ -128,11 +128,23 @@ func purchaseSortLabel(value string) string {
 }
 
 func (s *Server) webPurchase(w http.ResponseWriter, r *http.Request, current session, remainder string) {
-	id := strings.Trim(remainder, "/")
-	if id == "" || strings.Contains(id, "/") {
+	parts := strings.Split(strings.Trim(remainder, "/"), "/")
+	if len(parts) == 2 && parts[0] != "" && parts[1] == "edit" {
+		switch r.Method {
+		case http.MethodGet:
+			s.webPurchaseEdit(w, r, current, parts[0])
+		case http.MethodPost:
+			s.webPurchaseUpdate(w, r, current, parts[0])
+		default:
+			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		}
+		return
+	}
+	if len(parts) != 1 || parts[0] == "" || r.Method != http.MethodGet {
 		http.NotFound(w, r)
 		return
 	}
+	id := parts[0]
 	record, err := s.purchases.Get(r.Context(), current.actor, id)
 	if err != nil {
 		s.webError(w, r, current, err)

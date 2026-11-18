@@ -24,6 +24,7 @@ type purchaseDraftJSON struct {
 	DocumentDate    string       `json:"document_date"`
 	DueDate         string       `json:"due_date"`
 	CreditDays      int          `json:"credit_days"`
+	CreditDaysText  string       `json:"-"`
 	Project         string       `json:"project"`
 	Reference       string       `json:"reference"`
 	Remarks         string       `json:"remarks"`

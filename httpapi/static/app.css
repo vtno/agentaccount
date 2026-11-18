@@ -116,6 +116,8 @@ td { padding: 14px 12px; border-bottom: 1px solid var(--color-border); vertical-
 .status-closed { color: var(--color-success); background: #e4f4e9; }
 .status-void { color: var(--color-danger); background: #fbe9e6; }
 .alert { border: 1px solid #e4b4ae; background: #fff4f2; color: #8e1f16; border-radius: var(--radius-md); padding: 14px 16px; margin-bottom: 20px; }
+.draft-notice { border: 1px solid #b9cde5; background: #e8f0fa; color: var(--color-info); border-radius: var(--radius-md); padding: 14px 16px; margin-bottom: 20px; }
+.internal-notes textarea { border-left: 4px solid var(--color-info); }
 .lines-editor { display: grid; gap: 18px; }
 .line-card { border: 1px solid var(--color-border); border-radius: var(--radius-md); padding: var(--space-4); background: var(--color-surface-subtle); }
 .line-heading { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); margin-bottom: var(--space-3); }

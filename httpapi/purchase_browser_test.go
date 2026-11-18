@@ -120,7 +120,8 @@ func TestRealBrowserPurchaseReadWorkflow(t *testing.T) {
 	var compactReadOnlyList bool
 	run(chromedp.Evaluate(`
 		parseFloat(getComputedStyle(document.documentElement).fontSize) === 12 &&
-		document.querySelectorAll('.summary, .metric, a[href="/purchases/new"], select#sort').length === 0 &&
+		document.querySelectorAll('.summary, .metric, select#sort').length === 0 &&
+		document.querySelectorAll('a[href="/purchases/new"]').length === 1 &&
 		document.querySelectorAll('#purchase-results form.search-bar').length === 1 &&
 		document.querySelectorAll('#purchase-results form.search-bar > .field').length === 0 &&
 		document.querySelectorAll('#purchase-results .dropdown').length === 2 &&

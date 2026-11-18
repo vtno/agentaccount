@@ -54,9 +54,9 @@ func TestWebPurchaseListFiltersTotalsPaginationAndSorting(t *testing.T) {
 	if strings.Contains(body, `data-purchase-id="`+first["id"].(string)+`"`) || strings.Contains(body, `data-purchase-id="`+second["id"].(string)+`"`) {
 		t.Fatal("first filtered page included an order from another page or filter")
 	}
-	if strings.Contains(body, `href="/purchases/new"`) || strings.Contains(body, "/edit") || strings.Contains(body, "New Purchase") ||
-		strings.Contains(body, `class="summary"`) || strings.Contains(body, `class="metric"`) {
-		t.Fatal("purchase list contained mutation controls or overview metric cards")
+	assertBodyContains(t, page, `id="new-purchase" href="/purchases/new">New Purchase</a>`)
+	if strings.Contains(body, "/edit") || strings.Contains(body, `class="summary"`) || strings.Contains(body, `class="metric"`) {
+		t.Fatal("purchase list contained edit controls or overview metric cards")
 	}
 	if page.Header().Get("Cache-Control") != "no-store, max-age=0" || page.Header().Get("Pragma") != "no-cache" {
 		t.Fatalf("purchase list cache headers = %+v", page.Header())
