@@ -80,7 +80,6 @@ type MaterialSupplier struct {
 	LegalName  string `json:"legal_name"`
 	TaxID      string `json:"tax_id"`
 	Branch     string `json:"branch"`
-	Address    string `json:"address,omitempty"`
 }
 
 type MaterialIssuer struct {

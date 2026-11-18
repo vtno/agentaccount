@@ -316,7 +316,7 @@ func materialReceipts(receipts []purchase.GoodsReceipt) []MaterialReceipt {
 			ID: receipt.ID, PurchaseOrderID: receipt.PurchaseOrderID, Version: receipt.Version, Status: string(receipt.Status),
 			Supplier: MaterialSupplier{
 				SupplierID: receipt.Supplier.SupplierID, LegalName: receipt.Supplier.LegalName, TaxID: receipt.Supplier.TaxID,
-				Branch: receipt.Supplier.Branch, Address: receipt.Supplier.Address,
+				Branch: receipt.Supplier.Branch,
 			},
 			ReceiptDate: receipt.ReceiptDate.Format("2006-01-02"), Warehouse: receipt.Warehouse, Note: receipt.Note, Lines: lines,
 			CreatedBy: receipt.CreatedBy, CreatedAt: receipt.CreatedAt.UTC().Format(time.RFC3339Nano), UpdatedAt: receipt.UpdatedAt.UTC().Format(time.RFC3339Nano),

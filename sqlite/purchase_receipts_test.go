@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 
@@ -95,10 +96,29 @@ func TestPurchaseReceivePartialHistoryOriginalReplayAndMaterialAudit(t *testing.
 	}
 	material := event.After.Receipts[0]
 	if material.ID != first.Receipt.ID || material.PurchaseOrderID != issued.ID || material.ReceiptDate != "2026-11-15" ||
-		material.Warehouse != "Bangkok" || material.Note != firstInput.Note || material.Supplier.Address != issued.Supplier.Address ||
+		material.Warehouse != "Bangkok" || material.Note != firstInput.Note ||
 		material.CreatedBy != actor.UserID || material.CreatedAt != "2026-11-15T12:00:00Z" || len(material.Lines) != 2 ||
 		material.Lines[0].Quantity != "0.75" || material.Lines[0].Warehouse != "A-01" || material.Lines[1].Quantity != "0.25" {
 		t.Fatalf("receipt audit material = %+v", material)
+	}
+	var beforeJSON, afterJSON string
+	if err := store.db.QueryRow(`SELECT before_json, after_json FROM audit_events
+		WHERE company_id = ? AND aggregate_id = ? AND action = 'purchase.receive' AND request_id = 'receive-first'`,
+		issued.CompanyID, issued.ID).Scan(&beforeJSON, &afterJSON); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(beforeJSON, issued.Supplier.Address) || strings.Contains(afterJSON, issued.Supplier.Address) {
+		t.Fatal("receiving audit leaked the supplier address")
+	}
+	beforeAddressFields := strings.Count(beforeJSON, `"address":`)
+	afterAddressFields := strings.Count(afterJSON, `"address":`)
+	if beforeAddressFields != 1 || afterAddressFields != 1 {
+		t.Fatalf("receiving audit address fields = before %d after %d, want only the issuer address", beforeAddressFields, afterAddressFields)
+	}
+	var snapshotAddress string
+	if err := store.db.QueryRow(`SELECT supplier_address FROM goods_receipts WHERE company_id = ? AND id = ?`,
+		issued.CompanyID, first.Receipt.ID).Scan(&snapshotAddress); err != nil || snapshotAddress != issued.Supplier.Address {
+		t.Fatalf("stored receipt supplier address = %q, %v, want %q", snapshotAddress, err, issued.Supplier.Address)
 	}
 
 	second, err := service.Receive(context.Background(), actor, issued.ID, 3, receiptInput(t, "gr-000", "0.25"), "receive-second")
