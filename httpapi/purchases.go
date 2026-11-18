@@ -1,9 +1,12 @@
 package httpapi
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"reflect"
 	"strconv"
 	"strings"
 	"time"
@@ -28,6 +31,26 @@ type purchaseDraftJSON struct {
 	Warehouse       string       `json:"warehouse"`
 	WithholdingRate string       `json:"withholding_rate"`
 	Lines           []lineJSON   `json:"lines"`
+}
+
+type purchaseDraftDecodeJSON struct {
+	Supplier        json.RawMessage `json:"supplier"`
+	Buyer           json.RawMessage `json:"buyer"`
+	DocumentDate    json.RawMessage `json:"document_date"`
+	DueDate         json.RawMessage `json:"due_date"`
+	CreditDays      json.RawMessage `json:"credit_days"`
+	Project         json.RawMessage `json:"project"`
+	Reference       json.RawMessage `json:"reference"`
+	Remarks         json.RawMessage `json:"remarks"`
+	InternalNotes   json.RawMessage `json:"internal_notes"`
+	Warehouse       json.RawMessage `json:"warehouse"`
+	WithholdingRate json.RawMessage `json:"withholding_rate"`
+	Lines           json.RawMessage `json:"lines"`
+}
+
+type purchaseUpdateDecodeJSON struct {
+	ExpectedVersion json.RawMessage `json:"expected_version"`
+	purchaseDraftDecodeJSON
 }
 
 type purchaseIssuerJSON struct {
@@ -117,9 +140,9 @@ func (s *Server) apiPurchaseOrders(w http.ResponseWriter, r *http.Request, actor
 }
 
 func (s *Server) apiCreatePurchase(w http.ResponseWriter, r *http.Request, actor party.Actor) {
-	var input purchaseDraftJSON
-	if err := decodeJSON(r, &input); err != nil {
-		writeError(w, r, http.StatusBadRequest, "invalid_json", err.Error(), nil)
+	input, err := decodePurchaseDraft(r)
+	if err != nil {
+		s.writePurchaseDecodeError(w, r, actor, "", err)
 		return
 	}
 	draft, err := toPurchaseDraft(input)
@@ -178,24 +201,135 @@ func (s *Server) apiPurchaseOrder(w http.ResponseWriter, r *http.Request, actor 
 }
 
 func (s *Server) apiUpdatePurchase(w http.ResponseWriter, r *http.Request, actor party.Actor, id string) {
-	var input struct {
-		ExpectedVersion uint64 `json:"expected_version"`
-		purchaseDraftJSON
-	}
-	if err := decodeJSON(r, &input); err != nil {
-		writeError(w, r, http.StatusBadRequest, "invalid_json", err.Error(), nil)
+	input, expectedVersion, err := decodePurchaseUpdate(r)
+	if err != nil {
+		s.writePurchaseDecodeError(w, r, actor, id, err)
 		return
 	}
-	draft, err := toPurchaseDraft(input.purchaseDraftJSON)
+	draft, err := toPurchaseDraft(input)
 	if err == nil {
 		var record purchase.Order
-		record, err = s.purchases.Update(r.Context(), actor, id, input.ExpectedVersion, draft, r.Header.Get("Idempotency-Key"))
+		record, err = s.purchases.Update(r.Context(), actor, id, expectedVersion, draft, r.Header.Get("Idempotency-Key"))
 		if err == nil {
 			writeJSON(w, http.StatusOK, map[string]any{"purchase_order": fromPurchase(record, actor)})
 			return
 		}
 	}
 	s.writeServiceError(w, r, actor, id, err)
+}
+
+func decodePurchaseDraft(r *http.Request) (purchaseDraftJSON, error) {
+	var input purchaseDraftDecodeJSON
+	if err := decodeJSON(r, &input); err != nil {
+		return purchaseDraftJSON{}, err
+	}
+	return decodePurchaseDraftFields(input)
+}
+
+func decodePurchaseUpdate(r *http.Request) (purchaseDraftJSON, uint64, error) {
+	var input purchaseUpdateDecodeJSON
+	if err := decodeJSON(r, &input); err != nil {
+		return purchaseDraftJSON{}, 0, err
+	}
+	var expectedVersion uint64
+	if err := decodePurchaseValue(input.ExpectedVersion, -1, "expected_version", &expectedVersion); err != nil {
+		return purchaseDraftJSON{}, 0, err
+	}
+	draft, err := decodePurchaseDraftFields(input.purchaseDraftDecodeJSON)
+	return draft, expectedVersion, err
+}
+
+func decodePurchaseDraftFields(input purchaseDraftDecodeJSON) (purchaseDraftJSON, error) {
+	var result purchaseDraftJSON
+	for _, field := range []struct {
+		name   string
+		raw    json.RawMessage
+		target any
+	}{
+		{"buyer", input.Buyer, &result.Buyer},
+		{"document_date", input.DocumentDate, &result.DocumentDate},
+		{"due_date", input.DueDate, &result.DueDate},
+		{"credit_days", input.CreditDays, &result.CreditDays},
+		{"project", input.Project, &result.Project},
+		{"reference", input.Reference, &result.Reference},
+		{"remarks", input.Remarks, &result.Remarks},
+		{"internal_notes", input.InternalNotes, &result.InternalNotes},
+		{"warehouse", input.Warehouse, &result.Warehouse},
+		{"withholding_rate", input.WithholdingRate, &result.WithholdingRate},
+	} {
+		if err := decodePurchaseValue(field.raw, -1, field.name, field.target); err != nil {
+			return purchaseDraftJSON{}, err
+		}
+	}
+	if err := decodePurchaseValue(input.Supplier, -1, "supplier", &result.Supplier); err != nil {
+		return purchaseDraftJSON{}, err
+	}
+	var lines []json.RawMessage
+	if err := decodePurchaseValue(input.Lines, -1, "lines", &lines); err != nil {
+		return purchaseDraftJSON{}, err
+	}
+	result.Lines = make([]lineJSON, len(lines))
+	for i := range lines {
+		if err := decodePurchaseValue(lines[i], i, "", &result.Lines[i]); err != nil {
+			return purchaseDraftJSON{}, err
+		}
+	}
+	return result, nil
+}
+
+func decodePurchaseValue(raw json.RawMessage, line int, path string, target any) error {
+	if len(raw) == 0 {
+		return nil
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(target); err != nil {
+		err = fmt.Errorf("invalid request JSON: %w", err)
+		var typeError *json.UnmarshalTypeError
+		if errors.As(err, &typeError) {
+			field := typeError.Field
+			if field == "" {
+				field = path
+			} else if path != "" {
+				field = path + "." + field
+			}
+			if field == "" {
+				field = "line"
+			}
+			return purchase.NewValidationError(line, field, fmt.Errorf("%w: must be %s", purchase.ErrInvalid, purchaseJSONKind(typeError.Type)))
+		}
+		return err
+	}
+	return nil
+}
+
+func purchaseJSONKind(value reflect.Type) string {
+	if value == nil {
+		return "a different JSON value type"
+	}
+	switch value.Kind() {
+	case reflect.String:
+		return "a string"
+	case reflect.Bool:
+		return "a boolean"
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		return "an integer"
+	case reflect.Struct, reflect.Map:
+		return "an object"
+	case reflect.Slice, reflect.Array:
+		return "an array"
+	default:
+		return "a different JSON value type"
+	}
+}
+
+func (s *Server) writePurchaseDecodeError(w http.ResponseWriter, r *http.Request, actor party.Actor, id string, err error) {
+	if errors.Is(err, purchase.ErrInvalid) {
+		s.writeServiceError(w, r, actor, id, err)
+		return
+	}
+	writeError(w, r, http.StatusBadRequest, "invalid_json", err.Error(), nil)
 }
 
 func toPurchaseDraft(input purchaseDraftJSON) (purchase.Draft, error) {

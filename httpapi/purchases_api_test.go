@@ -242,7 +242,7 @@ func TestHTTPPurchaseValidationAuthorizationAndRouting(t *testing.T) {
 		lineIndex                any
 	}{
 		{"caller actor is not accepted", malicious, "invalid_json", "", nil},
-		{"money must be a string", numericMoney, "invalid_json", "", nil},
+		{"money must be a string", numericMoney, "validation_failed", "unit_price", float64(0)},
 		{"line validation", negativeQuantity, "validation_failed", "quantity", float64(0)},
 		{"date validation", invalidDate, "validation_failed", "document_date", nil},
 	} {
@@ -252,6 +252,82 @@ func TestHTTPPurchaseValidationAuthorizationAndRouting(t *testing.T) {
 			(test.field != "" && detail["field"] != test.field) || (test.lineIndex != nil && detail["line_index"] != test.lineIndex) {
 			t.Fatalf("%s = %d %s", test.name, response.Code, response.Body.String())
 		}
+	}
+}
+
+func TestHTTPPurchaseJSONTypeErrorMetadataForCreateAndUpdate(t *testing.T) {
+	handler := testServer(t)
+	response, body := apiRequest(t, handler, http.MethodPost, "/api/v1/purchase-orders", "preparer-token", "purchase-json-update-fixture", purchaseInput)
+	if response.Code != http.StatusCreated {
+		t.Fatalf("create update fixture = %d %s", response.Code, response.Body.String())
+	}
+	id := purchaseFrom(t, body)["id"].(string)
+	for _, test := range []struct {
+		name, input, field string
+		lineIndex          int
+	}{
+		{"numeric quantity", strings.Replace(purchaseInput, `"quantity":"2"`, `"quantity":2`, 1), "quantity", 0},
+		{"numeric unit price", strings.Replace(purchaseInput, `"unit_price":"500.00"`, `"unit_price":500.00`, 1), "unit_price", 0},
+		{"numeric discount on second line", strings.Replace(purchaseInput, `"discount":"10.00"`, `"discount":10.00`, 1), "discount", 1},
+		{"numeric VAT rate", strings.Replace(purchaseInput, `"vat_rate":"7"`, `"vat_rate":7`, 1), "vat_rate", 0},
+		{"numeric withholding rate", strings.Replace(purchaseInput, `"withholding_rate":"3"`, `"withholding_rate":3`, 1), "withholding_rate", -1},
+		{"numeric supplier name", strings.Replace(purchaseInput, `"legal_name":"บริษัท จำลอง จำกัด"`, `"legal_name":42`, 1), "supplier.legal_name", -1},
+		{"numeric line description", strings.Replace(purchaseInput, `"description":"เวิร์กช็อปวางแผน"`, `"description":42`, 1), "description", 0},
+		{"numeric buyer", strings.Replace(purchaseInput, `"buyer":"ฝ่ายจัดซื้อ"`, `"buyer":42`, 1), "buyer", -1},
+	} {
+		for _, operation := range []string{"create", "update"} {
+			t.Run(test.name+"/"+operation, func(t *testing.T) {
+				method, path, input := http.MethodPost, "/api/v1/purchase-orders", test.input
+				if operation == "update" {
+					method, path, input = http.MethodPatch, "/api/v1/purchase-orders/"+id, purchaseUpdateInput(test.input, 1)
+				}
+				response, body := apiRequest(t, handler, method, path, "preparer-token", "", input)
+				detail := errorFrom(t, body)
+				if response.Code != http.StatusBadRequest || detail["code"] != "validation_failed" || detail["field"] != test.field {
+					t.Fatalf("type error = %d %s", response.Code, response.Body.String())
+				}
+				lineIndex, hasLineIndex := detail["line_index"]
+				if test.lineIndex >= 0 && (!hasLineIndex || lineIndex != float64(test.lineIndex)) {
+					t.Fatalf("line index = %+v, want %d: %+v", lineIndex, test.lineIndex, detail)
+				}
+				if test.lineIndex < 0 && hasLineIndex {
+					t.Fatalf("top-level error has line index: %+v", detail)
+				}
+				wantMessage := test.field + ": invalid purchase order: must be a string"
+				if test.lineIndex >= 0 {
+					wantMessage = fmt.Sprintf("lines[%d].%s: invalid purchase order: must be a string", test.lineIndex, test.field)
+				}
+				if detail["message"] != wantMessage {
+					t.Fatalf("message = %q, want %q", detail["message"], wantMessage)
+				}
+			})
+		}
+	}
+
+	for _, test := range []struct {
+		input, message string
+	}{
+		{`{"lines":[`, "invalid request JSON: unexpected EOF"},
+		{purchaseInput + "\n{}", "request must contain exactly one JSON object"},
+	} {
+		for _, operation := range []string{"create", "update"} {
+			method, path := http.MethodPost, "/api/v1/purchase-orders"
+			if operation == "update" {
+				method, path = http.MethodPatch, "/api/v1/purchase-orders/"+id
+			}
+			response, body = apiRequest(t, handler, method, path, "preparer-token", "", test.input)
+			detail := errorFrom(t, body)
+			_, hasField := detail["field"]
+			_, hasLineIndex := detail["line_index"]
+			if response.Code != http.StatusBadRequest || detail["code"] != "invalid_json" || hasField || hasLineIndex || detail["message"] != test.message {
+				t.Fatalf("malformed %s = %d %s", operation, response.Code, response.Body.String())
+			}
+		}
+	}
+	unknownLineField := strings.Replace(purchaseInput, `"number":1,`, `"number":1,"unexpected":true,`, 1)
+	response, body = apiRequest(t, handler, http.MethodPost, "/api/v1/purchase-orders", "preparer-token", "", unknownLineField)
+	if response.Code != http.StatusBadRequest || errorFrom(t, body)["code"] != "invalid_json" || !strings.Contains(errorFrom(t, body)["message"].(string), `unknown field "unexpected"`) {
+		t.Fatalf("nested unknown field = %d %s", response.Code, response.Body.String())
 	}
 }
 
