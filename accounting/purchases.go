@@ -169,6 +169,13 @@ func (s *Purchases) Receive(ctx context.Context, actor party.Actor, id string, e
 		Version uint64
 		Input   purchase.ReceiptInput
 	}{id, expectedVersion, input})
+	if strings.TrimSpace(input.ID) == "" {
+		receiptID, err := s.ids.NewID()
+		if err != nil {
+			return ReceiveResult{}, fmt.Errorf("generate goods receipt ID: %w", err)
+		}
+		input.ID = receiptID
+	}
 	now := s.clock.Now()
 	event, err := s.purchaseAudit(actor, purchase.Order{ID: id, UpdatedAt: now}, "purchase.receive", MaterialState{}, MaterialState{}, idempotency.Key, "")
 	if err != nil {

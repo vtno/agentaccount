@@ -71,12 +71,16 @@ func TestHTTPPurchaseDraftLifecycleReplayAndStableJSON(t *testing.T) {
 		t.Fatalf("new draft has receipts: %+v", created["receipts"])
 	}
 	actions := created["next_actions"].([]any)
-	if len(actions) != 1 {
+	if len(actions) != 2 {
 		t.Fatalf("draft actions = %+v", actions)
 	}
 	action := actions[0].(map[string]any)
 	if action["action"] != "update" || action["method"] != http.MethodPatch || action["href"] != "/api/v1/purchase-orders/exp-test-001" || action["expected_version"] != float64(1) {
 		t.Fatalf("draft update action = %+v", action)
+	}
+	action = actions[1].(map[string]any)
+	if action["action"] != "issue" || action["method"] != http.MethodPost || action["href"] != "/api/v1/purchase-orders/exp-test-001/issue" || action["expected_version"] != float64(1) {
+		t.Fatalf("draft issue action = %+v", action)
 	}
 
 	response, body = apiRequest(t, handler, http.MethodPost, "/api/v1/purchase-orders", "preparer-token", "purchase-create-1", purchaseInput)
@@ -216,7 +220,7 @@ func TestHTTPPurchaseValidationAuthorizationAndRouting(t *testing.T) {
 		{http.MethodGet, "/api/v1/purchase-orders/missing", "preparer-token", "", http.StatusNotFound, "not_found"},
 		{http.MethodPut, "/api/v1/purchase-orders", "preparer-token", "", http.StatusMethodNotAllowed, "method_not_allowed"},
 		{http.MethodPost, "/api/v1/purchase-orders/" + id, "preparer-token", "", http.StatusMethodNotAllowed, "method_not_allowed"},
-		{http.MethodPost, "/api/v1/purchase-orders/" + id + "/issue", "preparer-token", `{}`, http.StatusNotFound, "not_found"},
+		{http.MethodPost, "/api/v1/purchase-orders/" + id + "/ship", "preparer-token", `{}`, http.StatusNotFound, "not_found"},
 		{http.MethodPost, "/api/v1/purchase-orders/" + id + "/receive", "preparer-token", `{}`, http.StatusNotFound, "not_found"},
 	} {
 		response, body = apiRequest(t, handler, test.method, test.path, test.token, "", test.body)
@@ -356,8 +360,13 @@ func TestHTTPPurchaseGetIncludesIssuedSnapshotsAndReceiptHistory(t *testing.T) {
 	response, body = apiRequest(t, handler, http.MethodGet, "/api/v1/purchase-orders/"+id, "approver-token", "", "")
 	record := purchaseFrom(t, body)
 	if response.Code != http.StatusOK || record["status"] != "issued" || record["version"] != float64(3) || record["number"] != "PO-HTTP-001" ||
-		record["issued_by"] != "user-preparer" || record["issued_at"] != "2026-11-15T10:30:00Z" || len(record["next_actions"].([]any)) != 0 {
+		record["issued_by"] != "user-preparer" || record["issued_at"] != "2026-11-15T10:30:00Z" {
 		t.Fatalf("issued purchase get = %d %s", response.Code, response.Body.String())
+	}
+	actions := record["next_actions"].([]any)
+	if len(actions) != 2 || actions[0].(map[string]any)["action"] != "close" || actions[1].(map[string]any)["action"] != "void" ||
+		actions[0].(map[string]any)["expected_version"] != float64(3) || actions[1].(map[string]any)["expected_version"] != float64(3) {
+		t.Fatalf("approver issued actions = %+v", actions)
 	}
 	issuer := record["issuer"].(map[string]any)
 	if issuer["legal_name"] != "Fictional Buyer Co." || issuer["output_language"] != "th" || issuer["include_signature"] != true || issuer["include_stamp"] != true {

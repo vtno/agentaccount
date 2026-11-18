@@ -199,6 +199,37 @@ func TestPurchaseReceivePartialHistoryOriginalReplayAndMaterialAudit(t *testing.
 	}
 }
 
+func TestPurchaseReceiveGeneratesIDAndReplaysBlankCallerInput(t *testing.T) {
+	store := openTestStore(t)
+	service := accounting.NewPurchases(store, purchaseClock{now: testTime}, &purchaseIDs{})
+	issued := issuePurchaseForReceipt(t, service, "receive-generated-id")
+	input := receiptInput(t, "", "0.5")
+	first, err := service.Receive(context.Background(), testPreparer, issued.ID, 2, input, "receive-generated-id-original")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Receipt.ID != "po-test-004" || first.Order.Version != 3 || len(first.Order.Receipts) != 1 {
+		t.Fatalf("generated receiving result = %+v", first)
+	}
+	replayed, err := service.Receive(context.Background(), testPreparer, issued.ID, 2, input, "receive-generated-id-original")
+	if err != nil || !samePurchaseJSON(replayed, first) {
+		t.Fatalf("blank-ID replay = %+v, %v, want original %+v", replayed, err, first)
+	}
+	changed := input
+	changed.Note = "Changed delivery note"
+	if _, err := service.Receive(context.Background(), testPreparer, issued.ID, 2, changed, "receive-generated-id-original"); !errors.Is(err, accounting.ErrIdempotencyConflict) {
+		t.Fatalf("changed blank-ID replay = %v, want idempotency conflict", err)
+	}
+	var receipts, events int
+	if err := store.db.QueryRow(`SELECT (SELECT COUNT(*) FROM goods_receipts),
+		(SELECT COUNT(*) FROM audit_events WHERE action = 'purchase.receive')`).Scan(&receipts, &events); err != nil {
+		t.Fatal(err)
+	}
+	if receipts != 1 || events != 1 {
+		t.Fatalf("blank-ID replay created receipts/events = %d/%d, want 1/1", receipts, events)
+	}
+}
+
 func TestPurchaseReceiveOverReceiptAndDuplicateIDRollback(t *testing.T) {
 	store := openTestStore(t)
 	service := accounting.NewPurchases(store, purchaseClock{now: testTime}, &purchaseIDs{})

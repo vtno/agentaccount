@@ -53,6 +53,43 @@ type purchaseUpdateDecodeJSON struct {
 	purchaseDraftDecodeJSON
 }
 
+type purchaseIssueDecodeJSON struct {
+	ExpectedVersion json.RawMessage `json:"expected_version"`
+	Number          json.RawMessage `json:"number"`
+	Reason          json.RawMessage `json:"reason"`
+}
+
+type purchaseTransitionDecodeJSON struct {
+	ExpectedVersion json.RawMessage `json:"expected_version"`
+	Reason          json.RawMessage `json:"reason"`
+}
+
+type purchaseReceiptDecodeJSON struct {
+	ExpectedVersion json.RawMessage `json:"expected_version"`
+	ReceiptDate     json.RawMessage `json:"receipt_date"`
+	Warehouse       json.RawMessage `json:"warehouse"`
+	Note            json.RawMessage `json:"note"`
+	Lines           json.RawMessage `json:"lines"`
+}
+
+type purchaseReceiptLineDecodeJSON struct {
+	LineNumber json.RawMessage `json:"line_number"`
+	Quantity   json.RawMessage `json:"quantity"`
+	Warehouse  json.RawMessage `json:"warehouse"`
+}
+
+type purchaseReceiptInputJSON struct {
+	ReceiptDate string                 `json:"receipt_date"`
+	Warehouse   string                 `json:"warehouse"`
+	Note        string                 `json:"note"`
+	Lines       []goodsReceiptLineJSON `json:"lines"`
+}
+
+type remainingQuantityJSON struct {
+	LineNumber int    `json:"line_number"`
+	Quantity   string `json:"quantity"`
+}
+
 type purchaseIssuerJSON struct {
 	LegalName        string `json:"legal_name"`
 	Address          string `json:"address"`
@@ -179,25 +216,44 @@ func (s *Server) apiListPurchases(w http.ResponseWriter, r *http.Request, actor 
 
 func (s *Server) apiPurchaseOrder(w http.ResponseWriter, r *http.Request, actor party.Actor, remainder string) {
 	parts := strings.Split(strings.Trim(remainder, "/"), "/")
-	if len(parts) != 1 || parts[0] == "" {
+	if len(parts) == 0 || parts[0] == "" {
 		writeError(w, r, http.StatusNotFound, "not_found", "API endpoint not found.", nil)
 		return
 	}
 	id := parts[0]
-	switch r.Method {
-	case http.MethodGet:
-		record, err := s.purchases.Get(r.Context(), actor, id)
-		if err != nil {
-			s.writeServiceError(w, r, actor, id, err)
-			return
+	if len(parts) == 1 {
+		switch r.Method {
+		case http.MethodGet:
+			record, err := s.purchases.Get(r.Context(), actor, id)
+			if err != nil {
+				s.writeServiceError(w, r, actor, id, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"purchase_order": fromPurchase(record, actor)})
+		case http.MethodPatch:
+			s.apiUpdatePurchase(w, r, actor, id)
+		default:
+			w.Header().Set("Allow", "GET, PATCH")
+			writeError(w, r, http.StatusMethodNotAllowed, "method_not_allowed", "Method not allowed.", nil)
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"purchase_order": fromPurchase(record, actor)})
-	case http.MethodPatch:
-		s.apiUpdatePurchase(w, r, actor, id)
-	default:
-		w.Header().Set("Allow", "GET, PATCH")
-		writeError(w, r, http.StatusMethodNotAllowed, "method_not_allowed", "Method not allowed.", nil)
+		return
 	}
+	if len(parts) == 2 && r.Method == http.MethodPost {
+		switch parts[1] {
+		case "issue":
+			s.apiIssuePurchase(w, r, actor, id)
+		case "close":
+			s.apiClosePurchase(w, r, actor, id)
+		case "void":
+			s.apiVoidPurchase(w, r, actor, id)
+		case "receipts":
+			s.apiReceivePurchase(w, r, actor, id)
+		default:
+			writeError(w, r, http.StatusNotFound, "not_found", "API endpoint not found.", nil)
+		}
+		return
+	}
+	writeError(w, r, http.StatusNotFound, "not_found", "API endpoint not found.", nil)
 }
 
 func (s *Server) apiUpdatePurchase(w http.ResponseWriter, r *http.Request, actor party.Actor, id string) {
@@ -216,6 +272,191 @@ func (s *Server) apiUpdatePurchase(w http.ResponseWriter, r *http.Request, actor
 		}
 	}
 	s.writeServiceError(w, r, actor, id, err)
+}
+
+func (s *Server) apiIssuePurchase(w http.ResponseWriter, r *http.Request, actor party.Actor, id string) {
+	expectedVersion, number, reason, err := decodePurchaseIssue(r)
+	if err != nil {
+		s.writePurchaseDecodeError(w, r, actor, id, err)
+		return
+	}
+	record, err := s.purchases.Issue(r.Context(), actor, id, expectedVersion, number, reason, r.Header.Get("Idempotency-Key"))
+	if err != nil {
+		s.writeServiceError(w, r, actor, id, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"purchase_order": fromPurchase(record, actor)})
+}
+
+func (s *Server) apiClosePurchase(w http.ResponseWriter, r *http.Request, actor party.Actor, id string) {
+	expectedVersion, reason, err := decodePurchaseTransition(r)
+	if err != nil {
+		s.writePurchaseDecodeError(w, r, actor, id, err)
+		return
+	}
+	record, err := s.purchases.Close(r.Context(), actor, id, expectedVersion, reason, r.Header.Get("Idempotency-Key"))
+	if err != nil {
+		s.writeServiceError(w, r, actor, id, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"purchase_order": fromPurchase(record, actor)})
+}
+
+func (s *Server) apiVoidPurchase(w http.ResponseWriter, r *http.Request, actor party.Actor, id string) {
+	expectedVersion, reason, err := decodePurchaseTransition(r)
+	if err != nil {
+		s.writePurchaseDecodeError(w, r, actor, id, err)
+		return
+	}
+	record, err := s.purchases.Void(r.Context(), actor, id, expectedVersion, reason, r.Header.Get("Idempotency-Key"))
+	if err != nil {
+		s.writeServiceError(w, r, actor, id, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"purchase_order": fromPurchase(record, actor)})
+}
+
+func (s *Server) apiReceivePurchase(w http.ResponseWriter, r *http.Request, actor party.Actor, id string) {
+	input, expectedVersion, err := decodePurchaseReceipt(r)
+	if err != nil {
+		s.writePurchaseDecodeError(w, r, actor, id, err)
+		return
+	}
+	command, err := toPurchaseReceipt(input)
+	if err == nil {
+		var result accounting.ReceiveResult
+		result, err = s.purchases.Receive(r.Context(), actor, id, expectedVersion, command, r.Header.Get("Idempotency-Key"))
+		if err == nil {
+			var remaining map[int]money.Decimal
+			remaining, err = result.Order.RemainingQuantities()
+			if err == nil {
+				quantities := make([]remainingQuantityJSON, len(result.Order.Lines))
+				for i, line := range result.Order.Lines {
+					quantities[i] = remainingQuantityJSON{LineNumber: line.Number, Quantity: remaining[line.Number].String()}
+				}
+				writeJSON(w, http.StatusCreated, map[string]any{
+					"goods_receipt":  fromGoodsReceipts([]purchase.GoodsReceipt{result.Receipt})[0],
+					"purchase_order": fromPurchase(result.Order, actor), "remaining_quantities": quantities,
+				})
+				return
+			}
+		}
+	}
+	s.writeServiceError(w, r, actor, id, err)
+}
+
+func decodePurchaseIssue(r *http.Request) (uint64, string, string, error) {
+	var input purchaseIssueDecodeJSON
+	if err := decodeJSON(r, &input); err != nil {
+		return 0, "", "", err
+	}
+	var expectedVersion uint64
+	var number, reason string
+	for _, field := range []struct {
+		name   string
+		raw    json.RawMessage
+		target any
+	}{
+		{"expected_version", input.ExpectedVersion, &expectedVersion},
+		{"number", input.Number, &number},
+		{"reason", input.Reason, &reason},
+	} {
+		if err := decodePurchaseValue(field.raw, -1, field.name, field.target); err != nil {
+			return 0, "", "", err
+		}
+	}
+	return expectedVersion, number, reason, nil
+}
+
+func decodePurchaseTransition(r *http.Request) (uint64, string, error) {
+	var input purchaseTransitionDecodeJSON
+	if err := decodeJSON(r, &input); err != nil {
+		return 0, "", err
+	}
+	var expectedVersion uint64
+	var reason string
+	for _, field := range []struct {
+		name   string
+		raw    json.RawMessage
+		target any
+	}{
+		{"expected_version", input.ExpectedVersion, &expectedVersion},
+		{"reason", input.Reason, &reason},
+	} {
+		if err := decodePurchaseValue(field.raw, -1, field.name, field.target); err != nil {
+			return 0, "", err
+		}
+	}
+	return expectedVersion, reason, nil
+}
+
+func decodePurchaseReceipt(r *http.Request) (purchaseReceiptInputJSON, uint64, error) {
+	var input purchaseReceiptDecodeJSON
+	if err := decodeJSON(r, &input); err != nil {
+		return purchaseReceiptInputJSON{}, 0, err
+	}
+	var result purchaseReceiptInputJSON
+	var expectedVersion uint64
+	for _, field := range []struct {
+		name   string
+		raw    json.RawMessage
+		target any
+	}{
+		{"expected_version", input.ExpectedVersion, &expectedVersion},
+		{"receipt_date", input.ReceiptDate, &result.ReceiptDate},
+		{"warehouse", input.Warehouse, &result.Warehouse},
+		{"note", input.Note, &result.Note},
+	} {
+		if err := decodePurchaseValue(field.raw, -1, field.name, field.target); err != nil {
+			return purchaseReceiptInputJSON{}, 0, err
+		}
+	}
+	var lines []json.RawMessage
+	if err := decodePurchaseValue(input.Lines, -1, "lines", &lines); err != nil {
+		return purchaseReceiptInputJSON{}, 0, err
+	}
+	result.Lines = make([]goodsReceiptLineJSON, len(lines))
+	for i := range lines {
+		var line purchaseReceiptLineDecodeJSON
+		if err := decodePurchaseValue(lines[i], i, "", &line); err != nil {
+			return purchaseReceiptInputJSON{}, 0, err
+		}
+		for _, field := range []struct {
+			name   string
+			raw    json.RawMessage
+			target any
+		}{
+			{"line_number", line.LineNumber, &result.Lines[i].LineNumber},
+			{"quantity", line.Quantity, &result.Lines[i].Quantity},
+			{"warehouse", line.Warehouse, &result.Lines[i].Warehouse},
+		} {
+			if err := decodePurchaseValue(field.raw, i, field.name, field.target); err != nil {
+				return purchaseReceiptInputJSON{}, 0, err
+			}
+		}
+	}
+	return result, expectedVersion, nil
+}
+
+func toPurchaseReceipt(input purchaseReceiptInputJSON) (purchase.ReceiptInput, error) {
+	receiptDate, err := parsePurchaseDate("receipt_date", input.ReceiptDate)
+	if err != nil {
+		return purchase.ReceiptInput{}, err
+	}
+	result := purchase.ReceiptInput{
+		ReceiptDate: receiptDate, Warehouse: input.Warehouse, Note: input.Note, Lines: make([]purchase.GoodsReceiptLine, len(input.Lines)),
+	}
+	for i, line := range input.Lines {
+		quantity := money.Decimal{}
+		if line.Quantity != "" {
+			quantity, err = money.ParseDecimal(line.Quantity)
+			if err != nil {
+				return purchase.ReceiptInput{}, purchase.NewValidationError(i, "quantity", err)
+			}
+		}
+		result.Lines[i] = purchase.GoodsReceiptLine{LineNumber: line.LineNumber, Quantity: quantity, Warehouse: line.Warehouse}
+	}
+	return result, nil
 }
 
 func decodePurchaseDraft(r *http.Request) (purchaseDraftJSON, error) {
@@ -475,10 +716,25 @@ func fromPurchaseTotals(totals accounting.PurchaseTotals) purchaseTotalsJSON {
 
 func nextPurchaseActions(record purchase.Order, actor party.Actor) []actionJSON {
 	result := []actionJSON{}
-	if record.Status == purchase.StatusDraft && actor.CanPrepare() {
+	add := func(action, method, suffix string) {
 		result = append(result, actionJSON{
-			Action: "update", Method: http.MethodPatch, Href: "/api/v1/purchase-orders/" + record.ID, ExpectedVersion: record.Version,
+			Action: action, Method: method, Href: "/api/v1/purchase-orders/" + record.ID + suffix, ExpectedVersion: record.Version,
 		})
+	}
+	switch record.Status {
+	case purchase.StatusDraft:
+		if actor.CanPrepare() {
+			add("update", http.MethodPatch, "")
+			add("issue", http.MethodPost, "/issue")
+		}
+	case purchase.StatusIssued:
+		if actor.CanApprove() {
+			add("close", http.MethodPost, "/close")
+			add("void", http.MethodPost, "/void")
+		}
+		if actor.CanPrepare() {
+			add("receive", http.MethodPost, "/receipts")
+		}
 	}
 	return result
 }
