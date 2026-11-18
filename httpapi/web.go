@@ -12,45 +12,52 @@ import (
 	"agentaccount/accounting"
 	"agentaccount/expense"
 	"agentaccount/party"
+	"agentaccount/purchase"
 )
 
 const sessionCookie = "kimi_demo_session"
 
 type pageData struct {
-	Actor             party.Actor
-	CSRF              string
-	Section           string
-	Error             string
-	FieldErrors       map[string]string
-	Expenses          []expenseJSON
-	Expense           expenseJSON
-	Audit             []auditJSON
-	Report            accounting.ApprovedReport
-	Totals            totalsJSON
-	Input             draftJSON
-	Version           uint64
-	Status            string
-	Query             string
-	Party             string
-	Project           string
-	From              string
-	To                string
-	Sort              string
-	Pagination        accounting.ExpensePage
-	Payables          []payableJSON
-	Payable           *payableJSON
-	PayableTotals     payableTotalsJSON
-	PayablePagination accounting.PayablePage
-	OutstandingOnly   bool
-	PaymentInput      paymentForm
-	Preview           paymentPreview
-	Payment           paymentJSON
-	Payments          []paymentJSON
-	Reason            string
-	PrevURL           string
-	NextURL           string
-	Key               string
-	Next              string
+	Actor              party.Actor
+	CSRF               string
+	Section            string
+	Error              string
+	FieldErrors        map[string]string
+	Expenses           []expenseJSON
+	Expense            expenseJSON
+	Audit              []auditJSON
+	Report             accounting.ApprovedReport
+	Totals             totalsJSON
+	Input              draftJSON
+	Version            uint64
+	Status             string
+	Query              string
+	Party              string
+	Project            string
+	From               string
+	To                 string
+	Sort               string
+	Pagination         accounting.ExpensePage
+	Payables           []payableJSON
+	Payable            *payableJSON
+	PayableTotals      payableTotalsJSON
+	PayablePagination  accounting.PayablePage
+	OutstandingOnly    bool
+	PaymentInput       paymentForm
+	Preview            paymentPreview
+	Payment            paymentJSON
+	Payments           []paymentJSON
+	Purchases          []purchaseOrderJSON
+	Purchase           purchaseOrderJSON
+	PurchaseLines      []purchaseLineView
+	PurchaseAudit      []purchaseAuditView
+	PurchaseTotals     purchaseTotalsJSON
+	PurchasePagination accounting.PurchasePage
+	Reason             string
+	PrevURL            string
+	NextURL            string
+	Key                string
+	Next               string
 }
 
 func (s *Server) browserSession(r *http.Request) (session, bool) {
@@ -335,12 +342,19 @@ func (s *Server) render(w http.ResponseWriter, status int, name string, data pag
 	_, _ = w.Write(output.Bytes())
 }
 
-func (s *Server) webError(w http.ResponseWriter, _ *http.Request, current session, err error) {
+func (s *Server) webError(w http.ResponseWriter, r *http.Request, current session, err error) {
 	status := http.StatusInternalServerError
-	if errors.Is(err, accounting.ErrNotFound) {
+	switch {
+	case errors.Is(err, accounting.ErrNotFound):
 		status = http.StatusNotFound
+	case errors.Is(err, expense.ErrPermission), errors.Is(err, purchase.ErrPermission):
+		status = http.StatusForbidden
 	}
-	s.render(w, status, "error", pageData{Actor: current.actor, CSRF: current.csrf, Error: err.Error()})
+	section := ""
+	if strings.HasPrefix(r.URL.Path, "/purchases") {
+		section = "purchases"
+	}
+	s.render(w, status, "error", pageData{Actor: current.actor, CSRF: current.csrf, Section: section, Error: err.Error()})
 }
 
 func formDraft(r *http.Request) draftJSON {
@@ -404,5 +418,5 @@ func mustToken() string {
 func pageURL(r *http.Request, page int) string {
 	query := r.URL.Query()
 	query.Set("page", strconv.Itoa(page))
-	return "/expenses?" + query.Encode()
+	return r.URL.Path + "?" + query.Encode()
 }

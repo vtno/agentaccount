@@ -15,6 +15,7 @@ type PurchaseStore interface {
 	CompanyProfile(ctx context.Context, companyID string) (party.CompanyProfile, error)
 	Purchase(ctx context.Context, companyID, id string) (purchase.Order, error)
 	ListPurchases(ctx context.Context, companyID string, filter PurchaseFilter) (PurchasePage, error)
+	AuditEvents(ctx context.Context, companyID, purchaseOrderID string) ([]AuditEvent, error)
 	FindIdempotentPurchase(ctx context.Context, companyID string, idempotency Idempotency) (purchase.Order, bool, error)
 	CreatePurchase(ctx context.Context, record purchase.Order, entry RegistryEntry, event AuditEvent, idempotency Idempotency) (purchase.Order, error)
 	UpdatePurchase(ctx context.Context, record purchase.Order, expectedVersion uint64, entry RegistryEntry, event AuditEvent, idempotency Idempotency) (purchase.Order, error)
@@ -232,6 +233,16 @@ func (s *Purchases) List(ctx context.Context, actor party.Actor, filter Purchase
 		return PurchasePage{}, purchase.ErrPermission
 	}
 	return s.store.ListPurchases(ctx, actor.CompanyID, filter)
+}
+
+func (s *Purchases) Audit(ctx context.Context, actor party.Actor, id string) ([]AuditEvent, error) {
+	if !actor.Authenticated() {
+		return nil, purchase.ErrPermission
+	}
+	if _, err := s.store.Purchase(ctx, actor.CompanyID, id); err != nil {
+		return nil, err
+	}
+	return s.store.AuditEvents(ctx, actor.CompanyID, id)
 }
 
 func (s *Purchases) purchaseAudit(actor party.Actor, record purchase.Order, action string, before, after MaterialState, requestID, reason string) (AuditEvent, error) {

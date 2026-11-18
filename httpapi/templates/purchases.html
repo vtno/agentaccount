@@ -1,0 +1,29 @@
+{{define "purchase-list"}}{{template "header" (dict "Title" "Purchases")}}{{template "navigation" .}}
+<div class="page-header"><div><h1>Purchases</h1><p class="muted">Purchase order document date · commitments are not expenses or payments.</p></div></div>
+<section class="card" id="purchase-results">
+  <h2>Find purchase orders</h2>
+  {{if .Error}}<div class="alert" role="alert" id="purchase-error-summary"><strong>Filters could not be applied.</strong><br>{{.Error}}</div>{{end}}
+  <form class="filters search-bar" method="get" action="/purchases">
+    <div class="search-field"><label class="sr-only" for="q">Search purchase orders</label><input id="q" name="q" value="{{.Query}}" placeholder="Search number, ID, project or reference..."></div>
+    <button class="button button-dark search-submit" id="apply-purchase-filters" type="submit">Search</button>
+    {{template "dropdown-sort" .}}
+    <details class="dropdown filter-menu"><summary class="button dropdown-summary">Filters</summary><div class="dropdown-panel card filter-panel">
+      <div class="field"><label for="party">Supplier ID or exact legal name</label><input id="party" name="party" value="{{.Party}}"></div>
+      <div class="field"><label for="project">Project</label><input id="project" name="project" value="{{.Project}}"></div>
+      <div class="field"><label for="status">Status</label><select id="status" name="status"><option value="">All statuses</option><option value="draft" {{if eq .Status "draft"}}selected{{end}}>Draft</option><option value="issued" {{if eq .Status "issued"}}selected{{end}}>Issued</option><option value="closed" {{if eq .Status "closed"}}selected{{end}}>Closed</option><option value="void" {{if eq .Status "void"}}selected{{end}}>Void</option></select></div>
+      <div class="field"><label for="from">From document date</label><input id="from" name="from" type="date" value="{{.From}}"></div>
+      <div class="field"><label for="to">To document date</label><input id="to" name="to" type="date" value="{{.To}}"></div>
+      <div class="field"><label for="page_size">Rows per page</label><select id="page_size" name="page_size"><option value="20" {{if eq .PurchasePagination.PageSize 20}}selected{{end}}>20</option><option value="50" {{if eq .PurchasePagination.PageSize 50}}selected{{end}}>50</option><option value="100" {{if eq .PurchasePagination.PageSize 100}}selected{{end}}>100</option></select></div>
+      <div class="button-row filter-actions"><button class="button button-primary" type="submit">Apply filters</button><a class="button" href="/purchases">Clear</a></div>
+    </div></details>
+  </form>
+  <p class="small muted" aria-live="polite">{{.PurchasePagination.Total}} matching purchase orders · filtered totals include every matching page · page {{.PurchasePagination.Page}} of {{if .PurchasePagination.TotalPages}}{{.PurchasePagination.TotalPages}}{{else}}0{{end}}</p>
+  {{if not .Error}}<div class="table-wrap"><table id="purchase-filtered-totals"><caption class="small muted">Filtered totals across all {{.PurchaseTotals.Count}} matching purchase orders, in THB</caption><thead><tr><th class="money">Subtotal</th><th class="money">Discount</th><th class="money">Taxable base</th><th class="money">VAT</th><th class="money">Gross</th><th class="money">Expected withholding</th><th class="money">Expected net</th></tr></thead><tbody><tr><td class="money" data-total="subtotal">{{.PurchaseTotals.Subtotal}}</td><td class="money" data-total="discount">{{.PurchaseTotals.Discount}}</td><td class="money" data-total="taxable-base">{{.PurchaseTotals.TaxableBase}}</td><td class="money" data-total="vat">{{.PurchaseTotals.VAT}}</td><td class="money" data-total="gross">{{.PurchaseTotals.Gross}}</td><td class="money" data-total="withholding">{{.PurchaseTotals.Withholding}}</td><td class="money" data-total="net">{{.PurchaseTotals.Net}}</td></tr></tbody></table></div>{{end}}
+  <div class="table-wrap payable-table purchase-table">
+    {{if .Purchases}}<table><thead><tr><th>Purchase order</th><th>Document date</th><th>Supplier / project</th><th>Status</th><th class="money">Gross THB</th><th class="money">Expected WHT THB</th><th class="money">Expected net THB</th></tr></thead><tbody>
+      {{range .Purchases}}<tr data-purchase-id="{{.ID}}"><td data-label="Purchase order"><a href="{{.WebURL}}"><strong>{{if .Number}}{{.Number}}{{else}}{{.ID}}{{end}}</strong></a></td><td data-label="Document date">{{if .DocumentDate}}{{.DocumentDate}}{{else}}Not set{{end}}</td><td data-label="Supplier / project">{{.Supplier.LegalName}}{{if .Project}}<br><span class="small muted">{{.Project}}</span>{{end}}</td><td data-label="Status"><span class="status status-{{.Status}}">{{.Status}}</span></td><td class="money" data-label="Gross THB">{{.Totals.Gross}}</td><td class="money" data-label="Expected withholding THB">{{.Totals.Withholding}}</td><td class="money" data-label="Expected net THB">{{.Totals.Net}}</td></tr>{{end}}
+    </tbody></table>{{else}}<div class="empty"><h3>No matching purchase orders</h3><p class="muted">Adjust or clear the filters to see other purchase orders.</p></div>{{end}}
+  </div>
+  <nav class="pagination" aria-label="Purchase order pages"><span>{{if .PrevURL}}<a class="button" rel="prev" href="{{.PrevURL}}">Previous</a>{{end}}</span><span>Page {{.PurchasePagination.Page}}</span><span>{{if .NextURL}}<a class="button" rel="next" href="{{.NextURL}}">Next</a>{{end}}</span></nav>
+</section>
+{{template "footer" .}}{{end}}

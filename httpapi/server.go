@@ -137,6 +137,10 @@ func (s *Server) web(w http.ResponseWriter, r *http.Request) {
 		s.webPaymentCreate(w, r, current)
 	case strings.HasPrefix(path, "/payments/") && s.payments != nil:
 		s.webPayment(w, r, current, strings.TrimPrefix(path, "/payments/"))
+	case path == "/purchases" && r.Method == http.MethodGet && s.purchases != nil:
+		s.webPurchases(w, r, current)
+	case strings.HasPrefix(path, "/purchases/") && r.Method == http.MethodGet && s.purchases != nil:
+		s.webPurchase(w, r, current, strings.TrimPrefix(path, "/purchases/"))
 	case path == "/expenses" && r.Method == http.MethodGet:
 		s.webList(w, r, current)
 	case path == "/expenses/new" && r.Method == http.MethodGet:
