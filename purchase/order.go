@@ -164,7 +164,14 @@ func (o *Order) apply(input Draft) error {
 }
 
 func (o Order) CanIssue() bool {
-	return o.Status == StatusDraft && o.validateCommercialForIssue() == nil
+	if o.Status != StatusDraft || o.validateCommercialForIssue() != nil {
+		return false
+	}
+	if _, err := document.CalculateTotals(o.Lines, o.WithholdingRate); err != nil {
+		return false
+	}
+	_, err := document.CalculateLineTotals(o.Lines)
+	return err == nil
 }
 
 func (o *Order) Issue(actor party.Actor, expectedVersion uint64, number string, issuer IssuerSnapshot, now time.Time) error {

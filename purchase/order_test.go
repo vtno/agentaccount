@@ -173,6 +173,49 @@ func TestCanIssueRequiresCompleteDraftWithoutIssuerSnapshot(t *testing.T) {
 	}
 }
 
+func TestCanIssueRejectsAggregateTotalOverflow(t *testing.T) {
+	t.Parallel()
+	maximum := money.THB(9223372036854775807)
+	lines := []purchase.Line{
+		{Number: 1, Description: "Maximum valid line A", Quantity: decimal(t, "1"), Unit: "job", UnitPrice: maximum, UnitPriceSet: true, VATTreatment: tax.VATNone, VATRateSet: true},
+		{Number: 2, Description: "Maximum valid line B", Quantity: decimal(t, "1"), Unit: "job", UnitPrice: maximum, UnitPriceSet: true, VATTreatment: tax.VATNone, VATRateSet: true},
+	}
+	for i := range lines {
+		input := completeDraft(t)
+		input.WithholdingRate = 0
+		line := lines[i]
+		line.Number = 1
+		input.Lines = []purchase.Line{line}
+		order, err := purchase.New("po-issue-single-maximum", preparer, input, fixedNow)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !order.CanIssue() {
+			t.Fatalf("individually valid maximum line %d should be issueable", i)
+		}
+	}
+	input := completeDraft(t)
+	input.WithholdingRate = 0
+	input.Lines = lines
+	order, err := purchase.New("po-issue-aggregate-overflow", preparer, input, fixedNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := order.Clone()
+	if order.CanIssue() {
+		t.Fatal("draft whose aggregate totals overflow should not be issueable")
+	}
+	if !reflect.DeepEqual(order, before) {
+		t.Fatal("issue availability check mutated the order")
+	}
+	if err := order.Issue(preparer, 1, "PO-OVERFLOW", issuerSnapshot(), fixedNow); err == nil {
+		t.Fatal("actual issuance unexpectedly accepted overflowing aggregate totals")
+	}
+	if !reflect.DeepEqual(order, before) {
+		t.Fatal("failed issuance mutated the order")
+	}
+}
+
 func TestIssueRequiresCompleteCommercialData(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
