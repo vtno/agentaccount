@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -25,6 +26,37 @@ func (cliClock) Now() time.Time { return time.Date(2026, 11, 15, 11, 0, 0, 0, ti
 type cliIDs struct{ n int }
 
 func (g *cliIDs) NewID() (string, error) { g.n++; return fmt.Sprintf("exp-cli-%03d", g.n), nil }
+
+func TestServeHandlerWiresPurchaseOrders(t *testing.T) {
+	store, err := sqlite.Open(context.Background(), ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	auth := httpapi.NewDemoAuth(map[string]party.Actor{
+		"prep": {UserID: "serve-preparer", CompanyID: "serve-company", Role: party.RolePreparer},
+	})
+	handler, err := newHandler(store, auth, cliClock{}, &cliIDs{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/purchase-orders", strings.NewReader(`{"buyer":"Serve wiring","lines":[]}`))
+	request.Header.Set("Authorization", "Bearer prep")
+	request.Header.Set("Idempotency-Key", "serve-purchase-create")
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusCreated {
+		t.Fatalf("serve purchase create = %d %s", response.Code, response.Body.String())
+	}
+	var body map[string]any
+	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	record := body["purchase_order"].(map[string]any)
+	if record["id"] != "exp-cli-001" || record["company_id"] != "serve-company" || record["status"] != "draft" || record["version"] != float64(1) {
+		t.Fatalf("serve purchase response = %+v", record)
+	}
+}
 
 func TestRealCLIThroughHTTP(t *testing.T) {
 	binary := filepath.Join(t.TempDir(), "agentaccount")

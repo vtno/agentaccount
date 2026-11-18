@@ -60,6 +60,17 @@ func run(args []string) int {
 	return cli.Run(context.Background(), args)
 }
 
+func newHandler(store *sqlite.Store, auth httpapi.Authenticator, clock accounting.Clock, ids accounting.IDGenerator) (http.Handler, error) {
+	expenses := accounting.NewExpenses(store, clock, ids)
+	payments := accounting.NewPayments(store, clock, ids)
+	purchases := accounting.NewPurchases(store, clock, ids)
+	handler, err := httpapi.NewWithPaymentsAndPurchases(expenses, payments, purchases, auth)
+	if err != nil {
+		return nil, err
+	}
+	return handler.Handler(), nil
+}
+
 func serve(args []string) int {
 	flags := flag.NewFlagSet("serve", flag.ContinueOnError)
 	flags.SetOutput(os.Stderr)
@@ -87,15 +98,12 @@ func serve(args []string) int {
 		"demo-approver": {UserID: "user-arthit-approver", CompanyID: "company-demo-th", Role: party.RoleApprover},
 		"demo-owner":    {UserID: "user-owner", CompanyID: "company-demo-th", Role: party.RoleOwner},
 	})
-	ids := randomIDs{}
-	expenses := accounting.NewExpenses(store, systemClock{}, ids)
-	payments := accounting.NewPayments(store, systemClock{}, ids)
-	handler, err := httpapi.NewWithPayments(expenses, payments, auth)
+	handler, err := newHandler(store, auth, systemClock{}, randomIDs{})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "initialize web assets:", err)
 		return 1
 	}
-	server := &http.Server{Addr: *address, Handler: handler.Handler(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second}
+	server := &http.Server{Addr: *address, Handler: handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second}
 	errorsFromServer := make(chan error, 1)
 	go func() {
 		fmt.Fprintf(os.Stderr, "agentaccount listening on http://%s using fictional Demo Company data\n", *address)

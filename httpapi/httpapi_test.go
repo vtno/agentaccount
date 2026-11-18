@@ -29,11 +29,23 @@ func (g *testIDs) NewID() (string, error) { g.n++; return fmt.Sprintf("exp-test-
 
 func testServer(t *testing.T) http.Handler {
 	t.Helper()
+	handler, _ := testServerWithPurchases(t)
+	return handler
+}
+
+func testServerWithPurchases(t *testing.T) (http.Handler, *accounting.Purchases) {
+	t.Helper()
 	store, err := sqlite.Open(context.Background(), ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { store.Close() })
+	if err := store.CreateCompanyProfile(context.Background(), party.CompanyProfile{
+		CompanyID: "company-test", LegalName: "Fictional Buyer Co.", Address: "123 Fictional Road", TaxID: "0105551111111",
+		Branch: "00000", OutputLanguage: "th", IncludeSignature: true, IncludeStamp: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
 	auth := httpapi.NewDemoAuth(map[string]party.Actor{
 		"preparer-token": {UserID: "user-preparer", CompanyID: "company-test", Role: party.RolePreparer},
 		"approver-token": {UserID: "user-approver", CompanyID: "company-test", Role: party.RoleApprover},
@@ -47,11 +59,12 @@ func testServer(t *testing.T) http.Handler {
 	ids := &testIDs{}
 	expenses := accounting.NewExpenses(store, testClock{}, ids)
 	payments := accounting.NewPayments(store, testClock{}, ids)
-	server, err := httpapi.NewWithPayments(expenses, payments, auth)
+	purchases := accounting.NewPurchases(store, testClock{}, ids)
+	server, err := httpapi.NewWithPaymentsAndPurchases(expenses, payments, purchases, auth)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return server.Handler()
+	return server.Handler(), purchases
 }
 
 const expenseInput = `{
