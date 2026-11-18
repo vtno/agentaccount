@@ -129,12 +129,14 @@ func purchaseSortLabel(value string) string {
 
 func (s *Server) webPurchase(w http.ResponseWriter, r *http.Request, current session, remainder string) {
 	parts := strings.Split(strings.Trim(remainder, "/"), "/")
-	if len(parts) == 2 && parts[0] != "" && parts[1] == "edit" {
-		switch r.Method {
-		case http.MethodGet:
+	if len(parts) == 2 && parts[0] != "" && (parts[1] == "edit" || parts[1] == "issue") {
+		switch {
+		case parts[1] == "edit" && r.Method == http.MethodGet:
 			s.webPurchaseEdit(w, r, current, parts[0])
-		case http.MethodPost:
+		case parts[1] == "edit" && r.Method == http.MethodPost:
 			s.webPurchaseUpdate(w, r, current, parts[0])
+		case parts[1] == "issue" && (r.Method == http.MethodGet || r.Method == http.MethodPost):
+			s.webPurchaseIssue(w, r, current, parts[0])
 		default:
 			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		}
@@ -161,7 +163,7 @@ func (s *Server) webPurchase(w http.ResponseWriter, r *http.Request, current ses
 		return
 	}
 	s.render(w, http.StatusOK, "purchase-detail", pageData{Actor: current.actor, CSRF: current.csrf, Section: "purchases",
-		Purchase: view, PurchaseLines: lines, PurchaseAudit: fromPurchaseAudit(events)})
+		Purchase: view, PurchaseCanIssue: record.CanIssue(), PurchaseLines: lines, PurchaseAudit: fromPurchaseAudit(events)})
 }
 
 func purchaseView(record purchase.Order, actor party.Actor) (purchaseOrderJSON, error) {

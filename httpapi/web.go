@@ -52,6 +52,8 @@ type pageData struct {
 	Purchases             []purchaseOrderJSON
 	Purchase              purchaseOrderJSON
 	PurchaseInput         purchaseDraftJSON
+	PurchaseIssueInput    purchaseIssueForm
+	PurchaseCanIssue      bool
 	PurchaseLines         []purchaseLineView
 	PurchaseAudit         []purchaseAuditView
 	PurchaseTotals        purchaseTotalsJSON
