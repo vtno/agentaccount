@@ -27,6 +27,48 @@ type cliIDs struct{ n int }
 
 func (g *cliIDs) NewID() (string, error) { g.n++; return fmt.Sprintf("exp-cli-%03d", g.n), nil }
 
+func buildCLI(t *testing.T) string {
+	t.Helper()
+	binary := filepath.Join(t.TempDir(), "agentaccount")
+	build := exec.Command("go", "build", "-o", binary, ".")
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build CLI: %v\n%s", err, output)
+	}
+	return binary
+}
+
+func runCLI(t *testing.T, binary, baseURL, token, stdin string, args ...string) (int, map[string]any, string, string) {
+	t.Helper()
+	command := exec.Command(binary, args...)
+	command.Env = append(os.Environ(), "AGENTACCOUNT_URL="+baseURL, "AGENTACCOUNT_TOKEN="+token, "AGENTACCOUNT_AGENT_ID=cli-e2e")
+	command.Stdin = strings.NewReader(stdin)
+	var stdout, stderr strings.Builder
+	command.Stdout, command.Stderr = &stdout, &stderr
+	err := command.Run()
+	code := 0
+	if exit, ok := err.(*exec.ExitError); ok {
+		code = exit.ExitCode()
+	} else if err != nil {
+		t.Fatalf("run CLI: %v", err)
+	}
+	var decoded map[string]any
+	if stdout.Len() > 0 {
+		if err := json.Unmarshal([]byte(stdout.String()), &decoded); err != nil {
+			t.Fatalf("stdout is not one JSON result: %v\n%s\nstderr: %s", err, stdout.String(), stderr.String())
+		}
+	}
+	return code, decoded, stdout.String(), stderr.String()
+}
+
+func writeCLIInput(t *testing.T, name, content string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
 func TestServeHandlerWiresPurchaseOrders(t *testing.T) {
 	store, err := sqlite.Open(context.Background(), ":memory:")
 	if err != nil {
@@ -59,11 +101,7 @@ func TestServeHandlerWiresPurchaseOrders(t *testing.T) {
 }
 
 func TestRealCLIThroughHTTP(t *testing.T) {
-	binary := filepath.Join(t.TempDir(), "agentaccount")
-	build := exec.Command("go", "build", "-o", binary, ".")
-	if output, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build CLI: %v\n%s", err, output)
-	}
+	binary := buildCLI(t)
 	store, err := sqlite.Open(context.Background(), ":memory:")
 	if err != nil {
 		t.Fatal(err)
@@ -89,25 +127,7 @@ func TestRealCLIThroughHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	run := func(token string, args ...string) (int, map[string]any, string, string) {
-		t.Helper()
-		command := exec.Command(binary, args...)
-		command.Env = append(os.Environ(), "AGENTACCOUNT_URL="+server.URL, "AGENTACCOUNT_TOKEN="+token, "AGENTACCOUNT_AGENT_ID=cli-e2e")
-		var stdout, stderr strings.Builder
-		command.Stdout, command.Stderr = &stdout, &stderr
-		err := command.Run()
-		code := 0
-		if exit, ok := err.(*exec.ExitError); ok {
-			code = exit.ExitCode()
-		} else if err != nil {
-			t.Fatalf("run CLI: %v", err)
-		}
-		var decoded map[string]any
-		if stdout.Len() > 0 {
-			if err := json.Unmarshal([]byte(stdout.String()), &decoded); err != nil {
-				t.Fatalf("stdout is not one JSON result: %v\n%s\nstderr: %s", err, stdout.String(), stderr.String())
-			}
-		}
-		return code, decoded, stdout.String(), stderr.String()
+		return runCLI(t, binary, server.URL, token, "", args...)
 	}
 
 	code, created, stdout, stderr := run("prep", "expense", "create", "--input", input, "--idempotency-key", "cli-create-1", "--output", "json")
@@ -147,12 +167,7 @@ func TestRealCLIThroughHTTP(t *testing.T) {
 	}
 
 	writeInput := func(name, content string) string {
-		t.Helper()
-		path := filepath.Join(t.TempDir(), name)
-		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		return path
+		return writeCLIInput(t, name, content)
 	}
 	firstPaymentInput := writeInput("payment-1.json", `{"payment_date":"2026-11-15","method":"bank_transfer","reference":"CLI-PAY-1","cash":"100.00","allocations":[{"expense_id":"exp-cli-001","cash":"100.00","confirmed_withholding":"0.00"}]}`)
 	code, createdPayment, stdout, stderr := run("owner", "payment", "create", "--input", firstPaymentInput, "--idempotency-key", "cli-pay-1", "--output", "json")

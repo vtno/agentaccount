@@ -29,7 +29,7 @@ func (c *CLI) Run(ctx context.Context, args []string) int {
 	if len(args) < 2 {
 		return c.usage()
 	}
-	if args[0] != "expense" && args[0] != "payment" && args[0] != "payable" {
+	if args[0] != "expense" && args[0] != "payment" && args[0] != "payable" && args[0] != "purchase" {
 		return c.usage()
 	}
 	if c.Token == "" {
@@ -41,6 +41,9 @@ func (c *CLI) Run(ctx context.Context, args []string) int {
 	}
 	if args[0] == "payable" {
 		return c.payable(ctx, args[1:])
+	}
+	if args[0] == "purchase" {
+		return c.purchase(ctx, args[1:])
 	}
 	command := args[1]
 	if command == "approved-total" {
@@ -65,6 +68,7 @@ func (c *CLI) usage() int {
 	fmt.Fprintln(c.Stderr, "usage: agentaccount expense create|list|get|update|submit|approve|reject|approved-total [flags]")
 	fmt.Fprintln(c.Stderr, "       agentaccount payment create|settle-withholding|reverse|get|history [flags]")
 	fmt.Fprintln(c.Stderr, "       agentaccount payable list [flags]")
+	fmt.Fprintln(c.Stderr, "       agentaccount purchase create|list|get|update|issue|close|void|receive [flags]")
 	return 2
 }
 
@@ -93,17 +97,9 @@ func (c *CLI) edit(ctx context.Context, command string, args []string) int {
 	path := "/api/v1/expenses"
 	method := http.MethodPost
 	if command == "update" {
-		var object map[string]any
-		decoder := json.NewDecoder(bytes.NewReader(body))
-		decoder.UseNumber()
-		if err := decoder.Decode(&object); err != nil {
-			fmt.Fprintln(c.Stderr, "invalid input JSON:", err)
-			return 2
-		}
-		object["expected_version"] = *version
-		body, err = json.Marshal(object)
+		body, err = withExpectedVersion(body, *version)
 		if err != nil {
-			fmt.Fprintln(c.Stderr, err)
+			fmt.Fprintln(c.Stderr, "invalid input JSON:", err)
 			return 2
 		}
 		path += "/" + url.PathEscape(args[0])
@@ -182,15 +178,37 @@ func (c *CLI) approvedTotal(ctx context.Context, args []string) int {
 	return c.request(ctx, http.MethodGet, "/api/v1/reports/approved-expenses?"+values.Encode(), nil, "")
 }
 
-func (c *CLI) readInput(path string) ([]byte, error) {
-	if path == "-" {
-		return io.ReadAll(io.LimitReader(c.Stdin, 1<<20))
+func withExpectedVersion(body []byte, version uint64) ([]byte, error) {
+	var object map[string]any
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	decoder.UseNumber()
+	if err := decoder.Decode(&object); err != nil {
+		return nil, err
 	}
-	body, err := os.ReadFile(path)
+	if object == nil {
+		return nil, errors.New("input must be a JSON object")
+	}
+	var extra any
+	if err := decoder.Decode(&extra); err != io.EOF {
+		return nil, errors.New("input must contain exactly one JSON object")
+	}
+	object["expected_version"] = version
+	return json.Marshal(object)
+}
+
+func (c *CLI) readInput(path string) ([]byte, error) {
+	const maxInputSize = 1 << 20
+	var body []byte
+	var err error
+	if path == "-" {
+		body, err = io.ReadAll(io.LimitReader(c.Stdin, maxInputSize+1))
+	} else {
+		body, err = os.ReadFile(path)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("read input: %w", err)
 	}
-	if len(body) > 1<<20 {
+	if len(body) > maxInputSize {
 		return nil, errors.New("input exceeds 1 MiB")
 	}
 	return body, nil

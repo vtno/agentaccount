@@ -40,7 +40,7 @@ func main() {
 
 func run(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: agentaccount serve [-addr 127.0.0.1:8080] [-db FILE] | expense|payment|payable COMMAND [flags]")
+		fmt.Fprintln(os.Stderr, "usage: agentaccount serve [-addr 127.0.0.1:8080] [-db FILE] | expense|payment|payable|purchase COMMAND [flags]")
 		return 2
 	}
 	if args[0] == "serve" {
