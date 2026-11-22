@@ -137,6 +137,15 @@ func (s *Server) apiExpense(w http.ResponseWriter, r *http.Request, actor party.
 		s.apiPaymentHistory(w, r, actor, id)
 		return
 	}
+	if len(parts) == 2 && parts[1] == "purchase-order" {
+		if r.Method != http.MethodPut {
+			w.Header().Set("Allow", http.MethodPut)
+			writeError(w, r, http.StatusMethodNotAllowed, "method_not_allowed", "Method not allowed.", nil)
+			return
+		}
+		s.apiLinkPurchase(w, r, actor, id)
+		return
+	}
 	if len(parts) != 2 || r.Method != http.MethodPost {
 		writeError(w, r, http.StatusNotFound, "not_found", "API endpoint not found.", nil)
 		return
@@ -162,6 +171,23 @@ func (s *Server) apiExpense(w http.ResponseWriter, r *http.Request, actor party.
 		writeError(w, r, http.StatusNotFound, "not_found", "Expense action not found.", nil)
 		return
 	}
+	if err != nil {
+		s.writeServiceError(w, r, actor, id, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"expense": fromExpense(record, actor)})
+}
+
+func (s *Server) apiLinkPurchase(w http.ResponseWriter, r *http.Request, actor party.Actor, id string) {
+	var input struct {
+		ExpectedVersion uint64 `json:"expected_version"`
+		PurchaseOrderID string `json:"purchase_order_id"`
+	}
+	if err := decodeJSON(r, &input); err != nil {
+		writeError(w, r, http.StatusBadRequest, "invalid_json", err.Error(), nil)
+		return
+	}
+	record, err := s.expenses.LinkPurchase(r.Context(), actor, id, input.ExpectedVersion, input.PurchaseOrderID, r.Header.Get("Idempotency-Key"))
 	if err != nil {
 		s.writeServiceError(w, r, actor, id, err)
 		return

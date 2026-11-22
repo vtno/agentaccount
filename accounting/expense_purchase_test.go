@@ -125,6 +125,101 @@ func TestExpensePurchaseReplaySkipsValidationAndChangedLinkConflicts(t *testing.
 	}
 }
 
+func TestLinkPurchaseEditsCompleteDraftAndAuditsDedicatedAction(t *testing.T) {
+	store := newFakeStore()
+	purchases := &fakeExpensePurchases{orders: map[string]purchase.Order{
+		"co/po-first":  {ID: "po-first", CompanyID: "co", Status: purchase.StatusIssued, Supplier: testDraft().Supplier},
+		"co/po-second": {ID: "po-second", CompanyID: "co", Status: purchase.StatusClosed, Supplier: testDraft().Supplier},
+	}}
+	service := linkedExpenseService(store, purchases)
+	actor := party.Actor{UserID: "prep", CompanyID: "co", Role: party.RolePreparer}
+	created, err := service.Create(context.Background(), actor, testDraft(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	linked, err := service.LinkPurchase(context.Background(), actor, created.ID, created.Version, " po-first ", "link-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if linked.Version != 2 || linked.PurchaseOrderID != "po-first" || linked.Supplier != created.Supplier || linked.DocumentDate != created.DocumentDate ||
+		linked.SupplierDocumentNumber != created.SupplierDocumentNumber || linked.Project != created.Project || linked.Reference != created.Reference ||
+		linked.Remarks != created.Remarks || linked.InternalNotes != created.InternalNotes || linked.WithholdingRate != created.WithholdingRate || len(linked.Lines) != len(created.Lines) {
+		t.Fatalf("dedicated link changed another field: before=%+v after=%+v", created, linked)
+	}
+	event := store.events[len(store.events)-1]
+	if event.Action != "expense.link_purchase" || event.Before.PurchaseOrderID != "" || event.After.PurchaseOrderID != "po-first" || event.RequestID != "link-key" {
+		t.Fatalf("link audit = %+v", event)
+	}
+	relinked, err := service.LinkPurchase(context.Background(), actor, created.ID, linked.Version, "po-second", "relink-key")
+	if err != nil || relinked.PurchaseOrderID != "po-second" {
+		t.Fatalf("relink = %+v, %v", relinked, err)
+	}
+	unlinked, err := service.LinkPurchase(context.Background(), actor, created.ID, relinked.Version, "", "unlink-key")
+	if err != nil || unlinked.PurchaseOrderID != "" {
+		t.Fatalf("unlink = %+v, %v", unlinked, err)
+	}
+	if _, err := service.LinkPurchase(context.Background(), actor, created.ID, unlinked.Version, "po-first", "link-key"); !errors.Is(err, accounting.ErrIdempotencyConflict) {
+		t.Fatalf("changed link key = %v", err)
+	}
+}
+
+func TestLinkPurchaseRejectedReturnsToDraftAndReplaysBeforeLookup(t *testing.T) {
+	store := newFakeStore()
+	order := purchase.Order{ID: "po", CompanyID: "co", Status: purchase.StatusIssued, Supplier: testDraft().Supplier}
+	purchases := &fakeExpensePurchases{orders: map[string]purchase.Order{"co/po": order}}
+	service := linkedExpenseService(store, purchases)
+	actor := party.Actor{UserID: "prep", CompanyID: "co", Role: party.RolePreparer}
+	approver := party.Actor{UserID: "appr", CompanyID: "co", Role: party.RoleApprover}
+	created, err := service.Create(context.Background(), actor, testDraft(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, err = service.Submit(context.Background(), actor, created.ID, created.Version, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rejected, err := service.Reject(context.Background(), approver, created.ID, created.Version, "Correct", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	linked, err := service.LinkPurchase(context.Background(), actor, rejected.ID, rejected.Version, "po", "rejected-link")
+	if err != nil || linked.Status != expense.StatusDraft || linked.PurchaseOrderID != "po" {
+		t.Fatalf("rejected link = %+v, %v", linked, err)
+	}
+	delete(purchases.orders, "co/po")
+	replayed, err := service.LinkPurchase(context.Background(), actor, rejected.ID, rejected.Version, "po", "rejected-link")
+	if err != nil || replayed.Version != linked.Version || replayed.PurchaseOrderID != "po" || purchases.calls != 1 {
+		t.Fatalf("replay = %+v, %v", replayed, err)
+	}
+}
+
+func TestLinkPurchaseRejectsUnauthorizedStaleAndUnavailableValidation(t *testing.T) {
+	actor := party.Actor{UserID: "prep", CompanyID: "co", Role: party.RolePreparer}
+	store := newFakeStore()
+	purchases := &fakeExpensePurchases{orders: map[string]purchase.Order{
+		"co/po": {ID: "po", CompanyID: "co", Status: purchase.StatusIssued, Supplier: testDraft().Supplier},
+	}}
+	service := linkedExpenseService(store, purchases)
+	created, err := service.Create(context.Background(), actor, testDraft(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.LinkPurchase(context.Background(), party.Actor{CompanyID: "co", Role: party.RoleApprover}, created.ID, 1, "po", ""); !errors.Is(err, expense.ErrPermission) {
+		t.Fatalf("role = %v", err)
+	}
+	if _, err := service.LinkPurchase(context.Background(), actor, created.ID, 0, "po", ""); !errors.Is(err, expense.ErrStaleVersion) {
+		t.Fatalf("stale = %v", err)
+	}
+	if _, err := accounting.NewExpenses(store, fixedClock{time.Now()}, &sequenceIDs{}).LinkPurchase(context.Background(), actor, created.ID, 1, "po", ""); err == nil {
+		t.Fatal("missing purchase port accepted link")
+	} else {
+		assertPurchaseOrderValidation(t, err)
+	}
+	if loaded, err := store.Expense(context.Background(), actor.CompanyID, created.ID); err != nil || loaded.Version != 1 || loaded.PurchaseOrderID != "" {
+		t.Fatalf("failed links changed expense = %+v, %v", loaded, err)
+	}
+}
+
 func assertPurchaseOrderValidation(t *testing.T, err error) {
 	t.Helper()
 	var validation *expense.ValidationError

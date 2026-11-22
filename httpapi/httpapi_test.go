@@ -61,7 +61,7 @@ func testServerWithPurchases(t *testing.T) (http.Handler, *accounting.Purchases)
 		"owner-token":          {UserID: "user-owner", CompanyID: "company-test", Role: party.RoleOwner},
 	})
 	ids := &testIDs{}
-	expenses := accounting.NewExpenses(store, testClock{}, ids)
+	expenses := accounting.NewExpensesWithPurchase(store, store, testClock{}, ids)
 	payments := accounting.NewPayments(store, testClock{}, ids)
 	purchases := accounting.NewPurchases(store, testClock{}, ids)
 	purchasePDFs := accounting.NewPurchasePDFs(store, pdf.NewRenderer())
@@ -130,7 +130,7 @@ func TestHTTPExpenseLifecycleAndStableJSON(t *testing.T) {
 	if totals["gross"] != "1160.00" || totals["vat"] != "70.00" || totals["withholding"] != "32.70" || totals["net"] != "1127.30" {
 		t.Fatalf("totals = %+v", totals)
 	}
-	if len(record["next_actions"].([]any)) != 2 {
+	if len(record["next_actions"].([]any)) != 3 {
 		t.Fatal("draft next actions missing")
 	}
 

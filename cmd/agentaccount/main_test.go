@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -100,6 +101,94 @@ func TestServeHandlerWiresPurchaseOrders(t *testing.T) {
 	}
 }
 
+func TestRealCLIExpensePurchaseLink(t *testing.T) {
+	binary := buildCLI(t)
+	store, err := sqlite.Open(context.Background(), ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if err := store.CreateCompanyProfile(context.Background(), party.CompanyProfile{CompanyID: "link-company", LegalName: "CLI Link Buyer", Address: "1 Fictional Road", TaxID: "0105555555555", Branch: "00000", OutputLanguage: "en"}); err != nil {
+		t.Fatal(err)
+	}
+	auth := httpapi.NewDemoAuth(map[string]party.Actor{
+		"prep":  {UserID: "link-preparer", CompanyID: "link-company", Role: party.RolePreparer},
+		"appr":  {UserID: "link-approver", CompanyID: "link-company", Role: party.RoleApprover},
+		"other": {UserID: "other-preparer", CompanyID: "other-company", Role: party.RolePreparer},
+	})
+	handler, err := newHandler(store, auth, cliClock{}, &cliIDs{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(handler)
+	defer server.Close()
+	run := func(token string, args ...string) (int, map[string]any, string, string) {
+		return runCLI(t, binary, server.URL, token, "", args...)
+	}
+	purchaseInput := writeCLIInput(t, "link-purchase.json", `{"supplier":{"supplier_id":"sup-cli-link","legal_name":"CLI Link Supplier","tax_id":"0105554444444","branch":"00000","address":""},"buyer":"Purchasing","document_date":"2026-11-14","due_date":"","credit_days":0,"project":"","reference":"","remarks":"","internal_notes":"","warehouse":"","withholding_rate":"0","lines":[{"number":1,"description":"Service","category_code":"SERVICES","category_name":"Services","quantity":"1","unit":"job","unit_price":"1000.00","discount":"0.00","vat_treatment":"none","vat_rate":"0"}]}`)
+	code, createdPO, stdout, stderr := run("prep", "purchase", "create", "--input", purchaseInput, "--idempotency-key", "cli-link-po-create")
+	if code != 0 || stdout == "" || stderr != "" {
+		t.Fatalf("PO create code=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	poID := createdPO["purchase_order"].(map[string]any)["id"].(string)
+	code, _, stdout, stderr = run("prep", "purchase", "issue", poID, "--version", "1", "--number", "PO-CLI-LINK", "--idempotency-key", "cli-link-po-issue")
+	if code != 0 {
+		t.Fatalf("PO issue code=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	expenseInput := writeCLIInput(t, "link-expense.json", `{"supplier":{"supplier_id":"sup-cli-link","legal_name":"CLI Link Supplier","tax_id":"0105554444444","branch":"00000","address":""},"document_date":"2026-11-14","supplier_document_number":"BILL-CLI-LINK","project":"","reference":"","remarks":"","internal_notes":"","withholding_rate":"0","lines":[{"number":1,"description":"Service","category_code":"SERVICES","category_name":"Services","quantity":"1","unit":"job","unit_price":"1000.00","discount":"0.00","vat_treatment":"none","vat_rate":"0"}]}`)
+	code, created, _, _ := run("prep", "expense", "create", "--input", expenseInput, "--idempotency-key", "cli-link-expense-create")
+	if code != 0 {
+		t.Fatalf("expense create code=%d", code)
+	}
+	expenseID := created["expense"].(map[string]any)["id"].(string)
+	code, linked, stdout, stderr := run("prep", "expense", "link", expenseID, "--purchase-order", poID, "--version", "1", "--idempotency-key", "cli-expense-link")
+	if code != 0 || stdout == "" || stderr != "" || linked["expense"].(map[string]any)["purchase_order_id"] != poID || linked["expense"].(map[string]any)["version"] != float64(2) {
+		t.Fatalf("link code=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	original := linked
+	code, unlinked, stdout, stderr := run("prep", "expense", "unlink", expenseID, "--purchase-order", "ignored", "--version", "2", "--idempotency-key", "cli-expense-unlink")
+	if code != 0 || stdout == "" || stderr != "" || unlinked["expense"].(map[string]any)["purchase_order_id"] != "" || unlinked["expense"].(map[string]any)["version"] != float64(3) {
+		t.Fatalf("unlink code=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	code, replayed, stdout, stderr := run("prep", "expense", "link", expenseID, "--purchase-order", poID, "--version", "1", "--idempotency-key", "cli-expense-link")
+	if code != 0 || stdout == "" || stderr != "" || !reflect.DeepEqual(replayed, original) {
+		t.Fatalf("link replay code=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	for _, test := range []struct {
+		name string
+		args []string
+		code int
+		text string
+	}{
+		{name: "zero version", args: []string{"expense", "link", expenseID, "--purchase-order", poID, "--version", "0", "--idempotency-key", "key"}, code: 2, text: "usage:"},
+		{name: "blank key", args: []string{"expense", "link", expenseID, "--purchase-order", poID, "--version", "1", "--idempotency-key", " "}, code: 2, text: "usage:"},
+		{name: "blank PO", args: []string{"expense", "link", expenseID, "--purchase-order", " ", "--version", "1", "--idempotency-key", "key"}, code: 2, text: "usage:"},
+		{name: "unlink key", args: []string{"expense", "unlink", expenseID, "--version", "3", "--idempotency-key", ""}, code: 2, text: "usage:"},
+		{name: "authentication", args: []string{"expense", "link", expenseID, "--purchase-order", poID, "--version", "1", "--idempotency-key", "auth-link"}, code: 3, text: "authentication_required"},
+		{name: "changed replay", args: []string{"expense", "link", expenseID, "--purchase-order", poID, "--version", "3", "--idempotency-key", "cli-expense-link"}, code: 5, text: "conflict"},
+		{name: "stale", args: []string{"expense", "unlink", expenseID, "--version", "2", "--idempotency-key", "stale-unlink"}, code: 5, text: "conflict"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			token := "prep"
+			if test.name == "authentication" {
+				token = "wrong"
+			}
+			code, _, stdout, stderr := run(token, test.args...)
+			if code != test.code || stdout != "" || !strings.Contains(stderr, test.text) {
+				t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout, stderr)
+			}
+		})
+	}
+	code, _, stdout, stderr = run("appr", "expense", "link", expenseID, "--purchase-order", poID, "--version", "3", "--idempotency-key", "role-link")
+	if code != 3 || stdout != "" || !strings.Contains(stderr, "permission_denied") {
+		t.Fatalf("role code=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	code, _, stdout, _ = run("other", "expense", "unlink", expenseID, "--version", "3", "--idempotency-key", "company-unlink")
+	if code != 4 || stdout != "" {
+		t.Fatalf("company code=%d stdout=%q", code, stdout)
+	}
+}
+
 func TestRealCLIThroughHTTP(t *testing.T) {
 	binary := buildCLI(t)
 	store, err := sqlite.Open(context.Background(), ":memory:")
@@ -113,7 +202,7 @@ func TestRealCLIThroughHTTP(t *testing.T) {
 		"owner": {UserID: "cli-owner", CompanyID: "cli-company", Role: party.RoleOwner},
 	})
 	ids := &cliIDs{}
-	service := accounting.NewExpenses(store, cliClock{}, ids)
+	service := accounting.NewExpensesWithPurchase(store, store, cliClock{}, ids)
 	payments := accounting.NewPayments(store, cliClock{}, ids)
 	handler, err := httpapi.NewWithPayments(service, payments, auth)
 	if err != nil {

@@ -61,11 +61,14 @@ func (c *CLI) Run(ctx context.Context, args []string) int {
 	if (command == "submit" || command == "approve" || command == "reject") && len(args) >= 3 {
 		return c.transition(ctx, command, args[2:])
 	}
+	if (command == "link" || command == "unlink") && len(args) >= 3 {
+		return c.linkPurchase(ctx, command, args[2:])
+	}
 	return c.usage()
 }
 
 func (c *CLI) usage() int {
-	fmt.Fprintln(c.Stderr, "usage: agentaccount expense create|list|get|update|submit|approve|reject|approved-total [flags]")
+	fmt.Fprintln(c.Stderr, "usage: agentaccount expense create|list|get|update|link|unlink|submit|approve|reject|approved-total [flags]")
 	fmt.Fprintln(c.Stderr, "       agentaccount payment create|settle-withholding|reverse|get|history [flags]")
 	fmt.Fprintln(c.Stderr, "       agentaccount payable list [flags]")
 	fmt.Fprintln(c.Stderr, "       agentaccount purchase create|list|get|update|issue|close|void|receive|pdf [flags]")
@@ -124,6 +127,28 @@ func (c *CLI) transition(ctx context.Context, command string, args []string) int
 	body, _ := json.Marshal(map[string]any{"expected_version": *version, "reason": *reason})
 	path := "/api/v1/expenses/" + url.PathEscape(args[0]) + "/" + command
 	return c.request(ctx, http.MethodPost, path, body, *key)
+}
+
+func (c *CLI) linkPurchase(ctx context.Context, command string, args []string) int {
+	flags := flag.NewFlagSet(command, flag.ContinueOnError)
+	flags.SetOutput(c.Stderr)
+	purchaseOrderID := flags.String("purchase-order", "", "purchase order ID (link only)")
+	version := flags.Uint64("version", 0, "expected expense version")
+	key := flags.String("idempotency-key", "", "company-scoped idempotency key")
+	output := flags.String("output", "json", "output format (json)")
+	if err := flags.Parse(args[1:]); err != nil {
+		return 2
+	}
+	if *version == 0 || strings.TrimSpace(*key) == "" || *output != "json" || (command == "link" && strings.TrimSpace(*purchaseOrderID) == "") {
+		return c.usage()
+	}
+	target := ""
+	if command == "link" {
+		target = *purchaseOrderID
+	}
+	body, _ := json.Marshal(map[string]any{"expected_version": *version, "purchase_order_id": target})
+	path := "/api/v1/expenses/" + url.PathEscape(args[0]) + "/purchase-order"
+	return c.request(ctx, http.MethodPut, path, body, *key)
 }
 
 func (c *CLI) list(ctx context.Context, args []string) int {

@@ -41,6 +41,7 @@ type lineJSON struct {
 
 type draftJSON struct {
 	Supplier               supplierJSON `json:"supplier"`
+	PurchaseOrderID        string       `json:"purchase_order_id"`
 	DocumentDate           string       `json:"document_date"`
 	SupplierDocumentNumber string       `json:"supplier_document_number"`
 	Project                string       `json:"project"`
@@ -74,6 +75,8 @@ type expenseJSON struct {
 	Version                uint64       `json:"version"`
 	Status                 string       `json:"status"`
 	Supplier               supplierJSON `json:"supplier"`
+	PurchaseOrderID        string       `json:"purchase_order_id"`
+	PurchaseOrderURL       string       `json:"purchase_order_url,omitempty"`
 	DocumentDate           string       `json:"document_date"`
 	SupplierDocumentNumber string       `json:"supplier_document_number"`
 	Project                string       `json:"project,omitempty"`
@@ -123,8 +126,9 @@ func toDraft(input draftJSON) (expense.Draft, error) {
 		}
 	}
 	result := expense.Draft{
-		Supplier:     party.SupplierSnapshot{SupplierID: input.Supplier.SupplierID, LegalName: input.Supplier.LegalName, TaxID: input.Supplier.TaxID, Branch: input.Supplier.Branch, Address: input.Supplier.Address},
-		DocumentDate: documentDate, SupplierDocumentNumber: input.SupplierDocumentNumber, Project: input.Project,
+		Supplier:        party.SupplierSnapshot{SupplierID: input.Supplier.SupplierID, LegalName: input.Supplier.LegalName, TaxID: input.Supplier.TaxID, Branch: input.Supplier.Branch, Address: input.Supplier.Address},
+		PurchaseOrderID: input.PurchaseOrderID,
+		DocumentDate:    documentDate, SupplierDocumentNumber: input.SupplierDocumentNumber, Project: input.Project,
 		Reference: input.Reference, Remarks: input.Remarks, InternalNotes: input.InternalNotes, WithholdingRate: withholdingRate,
 	}
 	for i, inputLine := range input.Lines {
@@ -183,9 +187,14 @@ func fromExpense(record expense.Expense, actor party.Actor) expenseJSON {
 			VATTreatment: string(line.VATTreatment), VATRate: vatRate, VATRateSet: vatRate != "", Subtotal: lineTotals[i].Subtotal.String(),
 			TaxableBase: lineTotals[i].Base.String(), VAT: lineTotals[i].VAT.String(), Gross: lineTotals[i].Gross.String()}
 	}
+	purchaseOrderURL := ""
+	if record.PurchaseOrderID != "" {
+		purchaseOrderURL = "/purchases/" + record.PurchaseOrderID
+	}
 	return expenseJSON{
 		ID: record.ID, Version: record.Version, Status: string(record.Status),
-		Supplier:     supplierJSON{SupplierID: record.Supplier.SupplierID, LegalName: record.Supplier.LegalName, TaxID: record.Supplier.TaxID, Branch: record.Supplier.Branch, Address: record.Supplier.Address},
+		Supplier:        supplierJSON{SupplierID: record.Supplier.SupplierID, LegalName: record.Supplier.LegalName, TaxID: record.Supplier.TaxID, Branch: record.Supplier.Branch, Address: record.Supplier.Address},
+		PurchaseOrderID: record.PurchaseOrderID, PurchaseOrderURL: purchaseOrderURL,
 		DocumentDate: localDate(record.DocumentDate), SupplierDocumentNumber: record.SupplierDocumentNumber,
 		Project: record.Project, Reference: record.Reference, Remarks: record.Remarks, InternalNotes: record.InternalNotes,
 		WithholdingRate: record.WithholdingRate.String(), RoundingPolicy: record.RoundingPolicy, Lines: lines, Totals: fromTotals(totals),
@@ -209,11 +218,19 @@ func nextActions(record expense.Expense, actor party.Actor) []actionJSON {
 	case expense.StatusDraft:
 		if actor.CanPrepare() {
 			add("update", "PATCH", "")
+			add("link_purchase", "PUT", "/purchase-order")
+			if record.PurchaseOrderID != "" {
+				add("unlink_purchase", "PUT", "/purchase-order")
+			}
 			add("submit", "POST", "/submit")
 		}
 	case expense.StatusRejected:
 		if actor.CanPrepare() {
 			add("update", "PATCH", "")
+			add("link_purchase", "PUT", "/purchase-order")
+			if record.PurchaseOrderID != "" {
+				add("unlink_purchase", "PUT", "/purchase-order")
+			}
 		}
 	case expense.StatusSubmitted:
 		if actor.CanApprove() {

@@ -98,6 +98,43 @@ func (s *Expenses) Update(ctx context.Context, actor party.Actor, id string, exp
 	return s.store.UpdateExpense(ctx, record, before.Version, RegistryFor(record), event, idempotency)
 }
 
+func (s *Expenses) LinkPurchase(ctx context.Context, actor party.Actor, expenseID string, expectedVersion uint64, purchaseOrderID, key string) (expense.Expense, error) {
+	if !actor.CanPrepare() {
+		return expense.Expense{}, expense.ErrPermission
+	}
+	purchaseOrderID = strings.TrimSpace(purchaseOrderID)
+	idempotency := makeIdempotency(actor.CompanyID, key, "expense.link_purchase", struct {
+		ID              string
+		Version         uint64
+		PurchaseOrderID string
+	}{expenseID, expectedVersion, purchaseOrderID})
+	if record, ok, err := s.replayed(ctx, actor.CompanyID, idempotency); err != nil || ok {
+		return record, err
+	}
+	before, err := s.store.Expense(ctx, actor.CompanyID, expenseID)
+	if err != nil {
+		return expense.Expense{}, err
+	}
+	input := expense.Draft{
+		Supplier: before.Supplier, PurchaseOrderID: purchaseOrderID, DocumentDate: before.DocumentDate,
+		SupplierDocumentNumber: before.SupplierDocumentNumber, Project: before.Project, Reference: before.Reference,
+		Remarks: before.Remarks, InternalNotes: before.InternalNotes, WithholdingRate: before.WithholdingRate, Lines: before.Clone().Lines,
+	}
+	input, err = s.validatePurchaseLink(ctx, actor.CompanyID, input)
+	if err != nil {
+		return expense.Expense{}, err
+	}
+	record := before.Clone()
+	if err := record.Edit(actor, expectedVersion, input, s.clock.Now()); err != nil {
+		return expense.Expense{}, err
+	}
+	event, err := s.audit(actor, record, "expense.link_purchase", Material(before), Material(record), "", idempotency.Key)
+	if err != nil {
+		return expense.Expense{}, err
+	}
+	return s.store.UpdateExpense(ctx, record, before.Version, RegistryFor(record), event, idempotency)
+}
+
 func (s *Expenses) Submit(ctx context.Context, actor party.Actor, id string, expectedVersion uint64, idempotencyKey string) (expense.Expense, error) {
 	return s.transition(ctx, actor, id, expectedVersion, "", idempotencyKey, "expense.submit", func(record *expense.Expense, now time.Time) error {
 		return record.Submit(actor, expectedVersion, now)
