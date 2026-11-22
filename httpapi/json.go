@@ -37,6 +37,8 @@ type lineJSON struct {
 	TaxableBase  string `json:"taxable_base,omitempty"`
 	VAT          string `json:"vat,omitempty"`
 	Gross        string `json:"gross,omitempty"`
+
+	CategoryOptions []selectOption `json:"-"`
 }
 
 type draftJSON struct {

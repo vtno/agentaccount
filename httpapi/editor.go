@@ -54,6 +54,14 @@ func (s *Server) renderLineChange(w http.ResponseWriter, r *http.Request, curren
 		input.Lines[i].Number = i + 1
 	}
 	if isHTMX(r) {
+		masterData, err := s.editorMasterData(r.Context(), current.actor)
+		if err != nil {
+			s.webError(w, r, current, err)
+			return
+		}
+		for i := range input.Lines {
+			categoryOptions(masterData.categories, &input.Lines[i])
+		}
 		s.render(w, http.StatusOK, "lines", pageData{Actor: current.actor, CSRF: current.csrf, Input: input})
 		return
 	}

@@ -184,6 +184,9 @@ func TestRealBrowserPurchaseDraftEditorWithoutJavaScript(t *testing.T) {
 func newPurchaseDraftBrowserServer(t *testing.T, wantHTMX bool) *httptest.Server {
 	t.Helper()
 	handler := testServer(t)
+	createEditorCategory(t, handler, "Services", "SERVICES", true)
+	createEditorCategory(t, handler, "Supplies", "SUPPLIES", true)
+	createEditorProject(t, handler, "Browser", "BROWSER", true)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost && (r.URL.Path == "/purchases" || strings.HasPrefix(r.URL.Path, "/purchases/")) {
 			if htmx := r.Header.Get("HX-Request") == "true"; htmx != wantHTMX {

@@ -30,6 +30,8 @@ type pageData struct {
 	Report                 accounting.ApprovedReport
 	Totals                 totalsJSON
 	Input                  draftJSON
+	SupplierContacts       []contactJSON
+	ProjectOptions         []selectOption
 	Version                uint64
 	Status                 string
 	Query                  string
@@ -180,7 +182,7 @@ func (s *Server) webNew(w http.ResponseWriter, r *http.Request, current session)
 		return
 	}
 	input := draftJSON{DocumentDate: s.now().UTC().Format("2006-01-02"), WithholdingRate: "0.00", Supplier: supplierJSON{SupplierID: "sup-demo", LegalName: "บริษัท สมมุติ จำกัด", TaxID: "0105551111111", Branch: "00000"},
-		Lines: []lineJSON{{Number: 1, CategoryCode: "SOFTWARE", CategoryName: "Software", Quantity: "1", Unit: "item", UnitPrice: "0.00", Discount: "0.00", VATTreatment: "excluded", VATRate: "7.00"}}}
+		Lines: []lineJSON{{Number: 1, Quantity: "1", Unit: "item", UnitPrice: "0.00", Discount: "0.00", VATTreatment: "excluded", VATRate: "7.00"}}}
 	s.renderEditor(w, r, http.StatusOK, current, input, expenseJSON{}, nil, nil)
 }
 
@@ -344,7 +346,16 @@ func (s *Server) renderEditor(w http.ResponseWriter, r *http.Request, status int
 	if validation != nil {
 		message = validation.Error()
 	}
-	data := pageData{Actor: current.actor, CSRF: current.csrf, Input: input, Expense: record, Version: record.Version, Error: message, Key: mustToken(), FieldErrors: editorFieldErrors(validation)}
+	masterData, err := s.editorMasterData(r.Context(), current.actor)
+	if err != nil {
+		s.webError(w, r, current, err)
+		return
+	}
+	for i := range input.Lines {
+		categoryOptions(masterData.categories, &input.Lines[i])
+	}
+	data := pageData{Actor: current.actor, CSRF: current.csrf, Input: input, Expense: record, SupplierContacts: masterData.contacts,
+		ProjectOptions: projectOptions(masterData.projects, input.Project), Version: record.Version, Error: message, Key: mustToken(), FieldErrors: editorFieldErrors(validation)}
 	if totals != nil {
 		data.Totals = *totals
 	}

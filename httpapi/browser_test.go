@@ -156,7 +156,7 @@ func TestRealBrowserHTMXMultiLineWorkflowAndUIStandards(t *testing.T) {
 		if party == "no-such-party" && !strings.Contains(results, "No matching expenses") {
 			t.Fatalf("empty filter result not rendered: %q", results)
 		}
-		if party == "sup-browser" && !strings.Contains(results, "exp-test-002") {
+		if party == "sup-browser" && !strings.Contains(results, "exp-test-003") {
 			t.Fatalf("restored supplier result not rendered: %q", results)
 		}
 	}
@@ -184,6 +184,7 @@ func newRealBrowserServer(t *testing.T) (*httptest.Server, <-chan string) {
 	t.Helper()
 	requests := make(chan string, 10)
 	handler := testServer(t)
+	createEditorCategory(t, handler, "Software", "SOFTWARE", true)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		handler.ServeHTTP(w, r)
 		if r.Method == http.MethodGet && r.URL.Path == "/expenses" {

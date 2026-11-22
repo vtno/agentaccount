@@ -183,6 +183,8 @@ func (s *Server) web(w http.ResponseWriter, r *http.Request) {
 		s.webPurchaseCreate(w, r, current)
 	case path == "/purchases/preview" && r.Method == http.MethodPost && s.purchases != nil:
 		s.webPurchasePreview(w, r, current)
+	case path == "/purchases/supplier/select" && r.Method == http.MethodPost && s.purchases != nil:
+		s.webPurchaseSupplierSelect(w, r, current)
 	case path == "/purchases/lines/add" && r.Method == http.MethodPost && s.purchases != nil:
 		s.webPurchaseAddLine(w, r, current)
 	case path == "/purchases/lines/remove" && r.Method == http.MethodPost && s.purchases != nil:
@@ -197,6 +199,8 @@ func (s *Server) web(w http.ResponseWriter, r *http.Request) {
 		s.webCreate(w, r, current)
 	case path == "/expenses/preview" && r.Method == http.MethodPost:
 		s.webPreview(w, r, current)
+	case path == "/expenses/supplier/select" && r.Method == http.MethodPost:
+		s.webExpenseSupplierSelect(w, r, current)
 	case path == "/expenses/lines/add" && r.Method == http.MethodPost:
 		s.webAddLine(w, r, current)
 	case path == "/expenses/lines/remove" && r.Method == http.MethodPost:
