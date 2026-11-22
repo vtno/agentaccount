@@ -333,8 +333,8 @@ func (s *Store) AuditEvents(ctx context.Context, companyID, expenseID string) ([
 }
 
 func (s *Store) FindIdempotent(ctx context.Context, companyID string, key accounting.Idempotency) (expense.Expense, bool, error) {
-	var fingerprint, responseJSON string
-	err := s.db.QueryRowContext(ctx, `SELECT fingerprint, response_json FROM idempotency_keys WHERE company_id = ? AND key = ?`, companyID, key.Key).Scan(&fingerprint, &responseJSON)
+	var fingerprint, recordID, responseJSON string
+	err := s.db.QueryRowContext(ctx, `SELECT fingerprint, record_id, response_json FROM idempotency_keys WHERE company_id = ? AND key = ?`, companyID, key.Key).Scan(&fingerprint, &recordID, &responseJSON)
 	if errors.Is(err, sql.ErrNoRows) {
 		return expense.Expense{}, false, nil
 	}
@@ -345,7 +345,7 @@ func (s *Store) FindIdempotent(ctx context.Context, companyID string, key accoun
 		return expense.Expense{}, false, accounting.ErrIdempotencyConflict
 	}
 	if responseJSON == "" {
-		return expense.Expense{}, false, accounting.ErrIdempotencyConflict
+		return replayLegacyExpense(ctx, s.db, companyID, recordID, key.Key)
 	}
 	var record expense.Expense
 	if err := json.Unmarshal([]byte(responseJSON), &record); err != nil {
@@ -597,8 +597,8 @@ func replayTx(ctx context.Context, tx *sql.Tx, companyID string, key accounting.
 	if key.Key == "" {
 		return expense.Expense{}, false, nil
 	}
-	var fingerprint, responseJSON string
-	err := tx.QueryRowContext(ctx, `SELECT fingerprint, response_json FROM idempotency_keys WHERE company_id = ? AND key = ?`, companyID, key.Key).Scan(&fingerprint, &responseJSON)
+	var fingerprint, recordID, responseJSON string
+	err := tx.QueryRowContext(ctx, `SELECT fingerprint, record_id, response_json FROM idempotency_keys WHERE company_id = ? AND key = ?`, companyID, key.Key).Scan(&fingerprint, &recordID, &responseJSON)
 	if errors.Is(err, sql.ErrNoRows) {
 		return expense.Expense{}, false, nil
 	}
@@ -609,13 +609,37 @@ func replayTx(ctx context.Context, tx *sql.Tx, companyID string, key accounting.
 		return expense.Expense{}, false, accounting.ErrIdempotencyConflict
 	}
 	if responseJSON == "" {
-		return expense.Expense{}, false, accounting.ErrIdempotencyConflict
+		return replayLegacyExpense(ctx, tx, companyID, recordID, key.Key)
 	}
 	var record expense.Expense
 	if err := json.Unmarshal([]byte(responseJSON), &record); err != nil {
 		return expense.Expense{}, false, fmt.Errorf("decode idempotent expense result: %w", err)
 	}
 	return record.Clone(), true, nil
+}
+
+func replayLegacyExpense(ctx context.Context, q querier, companyID, recordID, requestID string) (expense.Expense, bool, error) {
+	var originalVersion uint64
+	err := q.QueryRowContext(ctx, `SELECT after_version FROM audit_events
+		WHERE company_id = ? AND aggregate_type = 'expense' AND aggregate_id = ? AND request_id = ?`,
+		companyID, recordID, requestID).Scan(&originalVersion)
+	if errors.Is(err, sql.ErrNoRows) {
+		return expense.Expense{}, false, accounting.ErrIdempotencyConflict
+	}
+	if err != nil {
+		return expense.Expense{}, false, err
+	}
+	record, err := readExpense(ctx, q, companyID, recordID)
+	if errors.Is(err, accounting.ErrNotFound) {
+		return expense.Expense{}, false, accounting.ErrIdempotencyConflict
+	}
+	if err != nil {
+		return expense.Expense{}, false, err
+	}
+	if record.Version != originalVersion {
+		return expense.Expense{}, false, accounting.ErrIdempotencyConflict
+	}
+	return record, true, nil
 }
 
 func dateString(value time.Time) string {

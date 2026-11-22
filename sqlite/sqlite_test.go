@@ -194,6 +194,69 @@ func TestIdempotencyAndApprovedTotals(t *testing.T) {
 	}
 }
 
+func TestUnchangedLegacyExpenseCreateAndUpdateReplay(t *testing.T) {
+	store := openTestStore(t)
+	service := accounting.NewExpenses(store, purchaseClock{now: testTime}, &prefixedPurchaseIDs{prefix: "legacy-expense"})
+	input := sqliteDraft()
+	created, err := service.Create(context.Background(), testPreparer, input, "legacy-create")
+	if err != nil {
+		t.Fatal(err)
+	}
+	clearExpenseResponseSnapshot(t, store, created.ID, "legacy-create")
+	replayed, err := service.Create(context.Background(), testPreparer, input, "legacy-create")
+	if err != nil || replayed.ID != created.ID || replayed.Version != created.Version {
+		t.Fatalf("unchanged legacy create replay = %+v, %v", replayed, err)
+	}
+
+	input.Remarks = "Legacy update"
+	updated, err := service.Update(context.Background(), testPreparer, created.ID, created.Version, input, "legacy-update")
+	if err != nil {
+		t.Fatal(err)
+	}
+	clearExpenseResponseSnapshot(t, store, created.ID, "legacy-update")
+	replayed, err = service.Update(context.Background(), testPreparer, created.ID, created.Version, input, "legacy-update")
+	if err != nil || replayed.ID != updated.ID || replayed.Version != updated.Version || replayed.Remarks != updated.Remarks {
+		t.Fatalf("unchanged legacy update replay = %+v, %v", replayed, err)
+	}
+	var auditCount int
+	if err := store.db.QueryRow(`SELECT COUNT(*) FROM audit_events WHERE company_id = ? AND aggregate_id = ?`, created.CompanyID, created.ID).Scan(&auditCount); err != nil || auditCount != 2 {
+		t.Fatalf("legacy replay audit count = %d, %v", auditCount, err)
+	}
+}
+
+func TestLegacyExpenseReplayRequiresMatchingOriginalAudit(t *testing.T) {
+	for _, test := range []struct {
+		name        string
+		damageAudit string
+	}{
+		{name: "missing", damageAudit: `DELETE FROM audit_events WHERE company_id = ? AND aggregate_id = ? AND request_id = ?`},
+		{name: "version mismatch", damageAudit: `UPDATE audit_events SET after_version = after_version + 1 WHERE company_id = ? AND aggregate_id = ? AND request_id = ?`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			store := openTestStore(t)
+			service := accounting.NewExpenses(store, purchaseClock{now: testTime}, &prefixedPurchaseIDs{prefix: "legacy-audit"})
+			created, err := service.Create(context.Background(), testPreparer, sqliteDraft(), "legacy-audit-key")
+			if err != nil {
+				t.Fatal(err)
+			}
+			clearExpenseResponseSnapshot(t, store, created.ID, "legacy-audit-key")
+			if _, err := store.db.Exec(test.damageAudit, created.CompanyID, created.ID, "legacy-audit-key"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := service.Create(context.Background(), testPreparer, sqliteDraft(), "legacy-audit-key"); !errors.Is(err, accounting.ErrIdempotencyConflict) {
+				t.Fatalf("legacy replay with %s audit = %v", test.name, err)
+			}
+		})
+	}
+}
+
+func clearExpenseResponseSnapshot(t *testing.T, store *Store, expenseID, key string) {
+	t.Helper()
+	if _, err := store.db.Exec(`UPDATE idempotency_keys SET response_json = '' WHERE company_id = ? AND record_id = ? AND key = ?`, testPreparer.CompanyID, expenseID, key); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func updateWithEvent(t *testing.T, store *Store, record expense.Expense) {
 	t.Helper()
 	before := record.Clone()
