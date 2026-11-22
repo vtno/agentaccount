@@ -70,7 +70,7 @@ func NewCategory(id string, actor party.Actor, input Category, now time.Time) (C
 
 type CategoryStore interface {
 	ListCategories(ctx context.Context, companyID string) ([]Category, error)
-	CreateCategory(ctx context.Context, category Category) (Category, error)
+	CreateCategory(ctx context.Context, category Category, key CreateIdempotency) (Category, error)
 }
 
 type Categories struct {
@@ -90,10 +90,11 @@ func (s *Categories) List(ctx context.Context, actor party.Actor) ([]Category, e
 	return s.store.ListCategories(ctx, actor.CompanyID)
 }
 
-func (s *Categories) Create(ctx context.Context, actor party.Actor, input Category) (Category, error) {
+func (s *Categories) Create(ctx context.Context, actor party.Actor, input Category, idempotencyKey string) (Category, error) {
 	if !actor.CanPrepare() {
 		return Category{}, party.ErrPermission
 	}
+	key := createIdempotency(actor.CompanyID, "category.create", input.Normalize(), idempotencyKey)
 	id, err := s.ids.NewID()
 	if err != nil {
 		return Category{}, fmt.Errorf("generate category ID: %w", err)
@@ -102,5 +103,5 @@ func (s *Categories) Create(ctx context.Context, actor party.Actor, input Catego
 	if err != nil {
 		return Category{}, err
 	}
-	return s.store.CreateCategory(ctx, category)
+	return s.store.CreateCategory(ctx, category, key)
 }

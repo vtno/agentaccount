@@ -25,7 +25,7 @@ func TestMasterDataRoundTripOrderingAndCompanyIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.CreateItem(ctx, item); err != nil {
+	if _, err := store.CreateItem(ctx, item, masterdata.CreateIdempotency{}); err != nil {
 		t.Fatal(err)
 	}
 	items, err := store.ListItems(ctx, "company-a")
@@ -42,7 +42,7 @@ func TestMasterDataRoundTripOrderingAndCompanyIsolation(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := store.CreateProject(ctx, project); err != nil {
+		if _, err := store.CreateProject(ctx, project, masterdata.CreateIdempotency{}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -60,7 +60,7 @@ func TestMasterDataRoundTripOrderingAndCompanyIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.CreateCategory(ctx, category); err != nil {
+	if _, err := store.CreateCategory(ctx, category, masterdata.CreateIdempotency{}); err != nil {
 		t.Fatal(err)
 	}
 	categories, err := store.ListCategories(ctx, "company-a")
@@ -75,7 +75,7 @@ func TestMasterDataRoundTripOrderingAndCompanyIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.CreatePaymentAccount(ctx, account); err != nil {
+	if _, err := store.CreatePaymentAccount(ctx, account, masterdata.CreateIdempotency{}); err != nil {
 		t.Fatal(err)
 	}
 	accounts, err := store.ListPaymentAccounts(ctx, "company-a")
@@ -115,15 +115,15 @@ func TestMasterDataPersistenceRejectsInvalidAndDuplicateRecords(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.CreateItem(ctx, item); err != nil {
+	if _, err := store.CreateItem(ctx, item, masterdata.CreateIdempotency{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.CreateItem(ctx, item); !errors.Is(err, party.ErrConflict) {
+	if _, err := store.CreateItem(ctx, item, masterdata.CreateIdempotency{}); !errors.Is(err, party.ErrConflict) {
 		t.Fatalf("duplicate item = %v", err)
 	}
 	invalid := item
 	invalid.ID, invalid.DefaultVATTreatment = "item-invalid", "unknown"
-	if _, err := store.CreateItem(ctx, invalid); !errors.Is(err, party.ErrInvalid) {
+	if _, err := store.CreateItem(ctx, invalid, masterdata.CreateIdempotency{}); !errors.Is(err, party.ErrInvalid) {
 		t.Fatalf("invalid item = %v", err)
 	}
 	items, err := store.ListItems(ctx, item.CompanyID)

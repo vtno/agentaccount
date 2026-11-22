@@ -49,6 +49,14 @@ func (s *Server) handleAPI(w http.ResponseWriter, r *http.Request) {
 		s.apiApprovedTotal(w, r, actor)
 	case path == "/contacts" && s.contacts != nil:
 		s.apiContacts(w, r, actor)
+	case path == "/items" && s.items != nil:
+		s.apiItems(w, r, actor)
+	case path == "/projects" && s.projects != nil:
+		s.apiProjects(w, r, actor)
+	case path == "/categories" && s.categories != nil:
+		s.apiCategories(w, r, actor)
+	case path == "/payment-accounts" && s.paymentAccounts != nil:
+		s.apiPaymentAccounts(w, r, actor)
 	case path == "/settings/company" && s.settings != nil:
 		s.apiSettingsCompany(w, r, actor)
 	case strings.HasPrefix(path, "/settings/numbering/") && s.settings != nil:

@@ -60,7 +60,7 @@ func NewProject(id string, actor party.Actor, input Project, now time.Time) (Pro
 
 type ProjectStore interface {
 	ListProjects(ctx context.Context, companyID string) ([]Project, error)
-	CreateProject(ctx context.Context, project Project) (Project, error)
+	CreateProject(ctx context.Context, project Project, key CreateIdempotency) (Project, error)
 }
 
 type Projects struct {
@@ -80,10 +80,11 @@ func (s *Projects) List(ctx context.Context, actor party.Actor) ([]Project, erro
 	return s.store.ListProjects(ctx, actor.CompanyID)
 }
 
-func (s *Projects) Create(ctx context.Context, actor party.Actor, input Project) (Project, error) {
+func (s *Projects) Create(ctx context.Context, actor party.Actor, input Project, idempotencyKey string) (Project, error) {
 	if !actor.CanPrepare() {
 		return Project{}, party.ErrPermission
 	}
+	key := createIdempotency(actor.CompanyID, "project.create", input.Normalize(), idempotencyKey)
 	id, err := s.ids.NewID()
 	if err != nil {
 		return Project{}, fmt.Errorf("generate project ID: %w", err)
@@ -92,5 +93,5 @@ func (s *Projects) Create(ctx context.Context, actor party.Actor, input Project)
 	if err != nil {
 		return Project{}, err
 	}
-	return s.store.CreateProject(ctx, project)
+	return s.store.CreateProject(ctx, project, key)
 }

@@ -31,28 +31,28 @@ type storeFake struct {
 func (f *storeFake) ListItems(_ context.Context, companyID string) ([]Item, error) {
 	return filter(f.items, companyID, func(item Item) string { return item.CompanyID }), nil
 }
-func (f *storeFake) CreateItem(_ context.Context, item Item) (Item, error) {
+func (f *storeFake) CreateItem(_ context.Context, item Item, _ CreateIdempotency) (Item, error) {
 	f.items = append(f.items, item)
 	return item, nil
 }
 func (f *storeFake) ListProjects(_ context.Context, companyID string) ([]Project, error) {
 	return filter(f.projects, companyID, func(project Project) string { return project.CompanyID }), nil
 }
-func (f *storeFake) CreateProject(_ context.Context, project Project) (Project, error) {
+func (f *storeFake) CreateProject(_ context.Context, project Project, _ CreateIdempotency) (Project, error) {
 	f.projects = append(f.projects, project)
 	return project, nil
 }
 func (f *storeFake) ListCategories(_ context.Context, companyID string) ([]Category, error) {
 	return filter(f.categories, companyID, func(category Category) string { return category.CompanyID }), nil
 }
-func (f *storeFake) CreateCategory(_ context.Context, category Category) (Category, error) {
+func (f *storeFake) CreateCategory(_ context.Context, category Category, _ CreateIdempotency) (Category, error) {
 	f.categories = append(f.categories, category)
 	return category, nil
 }
 func (f *storeFake) ListPaymentAccounts(_ context.Context, companyID string) ([]PaymentAccount, error) {
 	return filter(f.accounts, companyID, func(account PaymentAccount) string { return account.CompanyID }), nil
 }
-func (f *storeFake) CreatePaymentAccount(_ context.Context, account PaymentAccount) (PaymentAccount, error) {
+func (f *storeFake) CreatePaymentAccount(_ context.Context, account PaymentAccount, _ CreateIdempotency) (PaymentAccount, error) {
 	f.accounts = append(f.accounts, account)
 	return account, nil
 }
@@ -126,7 +126,7 @@ func TestUseCasesAuthorizeAndSetRecordIdentity(t *testing.T) {
 	preparer := party.Actor{UserID: "preparer", CompanyID: "company-a", Role: party.RolePreparer}
 	reader := party.Actor{UserID: "reader", CompanyID: "company-a", Role: party.RoleApprover}
 	items := NewItems(store, testClock{}, testIDs{id: "generated-item"})
-	created, err := items.Create(ctx, preparer, Item{ID: "untrusted", CompanyID: "company-b", Description: "Service", DefaultVATTreatment: tax.VATNone, Version: 99})
+	created, err := items.Create(ctx, preparer, Item{ID: "untrusted", CompanyID: "company-b", Description: "Service", DefaultVATTreatment: tax.VATNone, Version: 99}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +139,7 @@ func TestUseCasesAuthorizeAndSetRecordIdentity(t *testing.T) {
 	if _, err := items.List(ctx, party.Actor{}); !errors.Is(err, party.ErrPermission) {
 		t.Fatalf("unauthenticated list = %v", err)
 	}
-	if _, err := items.Create(ctx, reader, Item{}); !errors.Is(err, party.ErrPermission) {
+	if _, err := items.Create(ctx, reader, Item{}, ""); !errors.Is(err, party.ErrPermission) {
 		t.Fatalf("approver create = %v", err)
 	}
 }
@@ -149,7 +149,7 @@ func TestPaymentAccountListRedactsBankDetails(t *testing.T) {
 	store := &storeFake{}
 	accounts := NewPaymentAccounts(store, testClock{}, testIDs{id: "account-a"})
 	preparer := party.Actor{UserID: "preparer", CompanyID: "company-a", Role: party.RolePreparer}
-	created, err := accounts.Create(ctx, preparer, PaymentAccount{DisplayName: "Main Bank", MethodType: PaymentMethodBank, BankDetails: "sensitive account number"})
+	created, err := accounts.Create(ctx, preparer, PaymentAccount{DisplayName: "Main Bank", MethodType: PaymentMethodBank, BankDetails: "sensitive account number"}, "")
 	if err != nil || created.BankDetails == "" {
 		t.Fatalf("created account = %+v, %v", created, err)
 	}

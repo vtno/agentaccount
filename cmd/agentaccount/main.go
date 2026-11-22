@@ -16,6 +16,7 @@ import (
 	"agentaccount/accounting"
 	"agentaccount/agent"
 	"agentaccount/httpapi"
+	"agentaccount/masterdata"
 	"agentaccount/party"
 	"agentaccount/pdf"
 	"agentaccount/sqlite"
@@ -41,7 +42,7 @@ func main() {
 
 func run(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: agentaccount serve [-addr 127.0.0.1:8080] [-db FILE] | expense|payment|payable|purchase|settings|contacts COMMAND [flags]")
+		fmt.Fprintln(os.Stderr, "usage: agentaccount serve [-addr 127.0.0.1:8080] [-db FILE] | expense|payment|payable|purchase|settings|contacts|items|projects|categories|payment-accounts COMMAND [flags]")
 		return 2
 	}
 	if args[0] == "serve" {
@@ -68,8 +69,13 @@ func newHandler(store *sqlite.Store, auth httpapi.Authenticator, clock accountin
 	purchasePDFs := accounting.NewPurchasePDFs(store, pdf.NewRenderer())
 	settings := accounting.NewCompanySettings(store, clock, ids)
 	contacts := party.NewContacts(store, clock, ids)
+	items := masterdata.NewItems(store, clock, ids)
+	projects := masterdata.NewProjects(store, clock, ids)
+	categories := masterdata.NewCategories(store, clock, ids)
+	paymentAccounts := masterdata.NewPaymentAccounts(store, clock, ids)
 	handler, err := httpapi.NewWithServices(httpapi.Services{
-		Expenses: expenses, Payments: payments, Purchases: purchases, PurchasePDFs: purchasePDFs, Settings: settings, Contacts: contacts, Auth: auth,
+		Expenses: expenses, Payments: payments, Purchases: purchases, PurchasePDFs: purchasePDFs, Settings: settings, Contacts: contacts,
+		Items: items, Projects: projects, Categories: categories, PaymentAccounts: paymentAccounts, Auth: auth,
 	})
 	if err != nil {
 		return nil, err

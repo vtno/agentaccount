@@ -29,7 +29,8 @@ func (c *CLI) Run(ctx context.Context, args []string) int {
 	if len(args) < 2 {
 		return c.usage()
 	}
-	if args[0] != "expense" && args[0] != "payment" && args[0] != "payable" && args[0] != "purchase" && args[0] != "settings" && args[0] != "contacts" {
+	if args[0] != "expense" && args[0] != "payment" && args[0] != "payable" && args[0] != "purchase" && args[0] != "settings" && args[0] != "contacts" &&
+		args[0] != "items" && args[0] != "projects" && args[0] != "categories" && args[0] != "payment-accounts" {
 		return c.usage()
 	}
 	if c.Token == "" {
@@ -50,6 +51,9 @@ func (c *CLI) Run(ctx context.Context, args []string) int {
 	}
 	if args[0] == "contacts" {
 		return c.contacts(ctx, args[1:])
+	}
+	if args[0] == "items" || args[0] == "projects" || args[0] == "categories" || args[0] == "payment-accounts" {
+		return c.masterData(ctx, args[0], args[1:])
 	}
 	command := args[1]
 	if command == "approved-total" {
@@ -80,6 +84,7 @@ func (c *CLI) usage() int {
 	fmt.Fprintln(c.Stderr, "       agentaccount purchase create|list|get|update|issue|close|void|receive|pdf [flags]")
 	fmt.Fprintln(c.Stderr, "       agentaccount settings get|update company|numbering [TYPE] [flags]")
 	fmt.Fprintln(c.Stderr, "       agentaccount contacts list|create [flags]")
+	fmt.Fprintln(c.Stderr, "       agentaccount items|projects|categories|payment-accounts list|create [flags]")
 	return 2
 }
 

@@ -15,6 +15,7 @@ import (
 
 	"agentaccount/accounting"
 	"agentaccount/httpapi"
+	"agentaccount/masterdata"
 	"agentaccount/party"
 	"agentaccount/pdf"
 	"agentaccount/sqlite"
@@ -67,8 +68,13 @@ func testServerWithPurchases(t *testing.T) (http.Handler, *accounting.Purchases)
 	purchasePDFs := accounting.NewPurchasePDFs(store, pdf.NewRenderer())
 	settings := accounting.NewCompanySettings(store, testClock{}, ids)
 	contacts := party.NewContacts(store, testClock{}, ids)
+	items := masterdata.NewItems(store, testClock{}, ids)
+	projects := masterdata.NewProjects(store, testClock{}, ids)
+	categories := masterdata.NewCategories(store, testClock{}, ids)
+	paymentAccounts := masterdata.NewPaymentAccounts(store, testClock{}, ids)
 	server, err := httpapi.NewWithServices(httpapi.Services{
-		Expenses: expenses, Payments: payments, Purchases: purchases, PurchasePDFs: purchasePDFs, Settings: settings, Contacts: contacts, Auth: auth,
+		Expenses: expenses, Payments: payments, Purchases: purchases, PurchasePDFs: purchasePDFs, Settings: settings, Contacts: contacts,
+		Items: items, Projects: projects, Categories: categories, PaymentAccounts: paymentAccounts, Auth: auth,
 	})
 	if err != nil {
 		t.Fatal(err)

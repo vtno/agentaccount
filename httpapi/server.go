@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"agentaccount/accounting"
+	"agentaccount/masterdata"
 	"agentaccount/party"
 )
 
@@ -15,26 +16,34 @@ import (
 var assets embed.FS
 
 type Server struct {
-	expenses     *accounting.Expenses
-	payments     *accounting.Payments
-	purchases    *accounting.Purchases
-	purchasePDFs *accounting.PurchasePDFs
-	settings     *accounting.CompanySettings
-	contacts     *party.Contacts
-	auth         Authenticator
-	templates    *template.Template
-	sessions     sessionStore
-	now          func() time.Time
+	expenses        *accounting.Expenses
+	payments        *accounting.Payments
+	purchases       *accounting.Purchases
+	purchasePDFs    *accounting.PurchasePDFs
+	settings        *accounting.CompanySettings
+	contacts        *party.Contacts
+	items           *masterdata.Items
+	projects        *masterdata.Projects
+	categories      *masterdata.Categories
+	paymentAccounts *masterdata.PaymentAccounts
+	auth            Authenticator
+	templates       *template.Template
+	sessions        sessionStore
+	now             func() time.Time
 }
 
 type Services struct {
-	Expenses     *accounting.Expenses
-	Payments     *accounting.Payments
-	Purchases    *accounting.Purchases
-	PurchasePDFs *accounting.PurchasePDFs
-	Settings     *accounting.CompanySettings
-	Contacts     *party.Contacts
-	Auth         Authenticator
+	Expenses        *accounting.Expenses
+	Payments        *accounting.Payments
+	Purchases       *accounting.Purchases
+	PurchasePDFs    *accounting.PurchasePDFs
+	Settings        *accounting.CompanySettings
+	Contacts        *party.Contacts
+	Items           *masterdata.Items
+	Projects        *masterdata.Projects
+	Categories      *masterdata.Categories
+	PaymentAccounts *masterdata.PaymentAccounts
+	Auth            Authenticator
 }
 
 func New(expenses *accounting.Expenses, auth Authenticator) (*Server, error) {
@@ -72,6 +81,10 @@ func NewWithServices(services Services) (*Server, error) {
 	server.purchasePDFs = services.PurchasePDFs
 	server.settings = services.Settings
 	server.contacts = services.Contacts
+	server.items = services.Items
+	server.projects = services.Projects
+	server.categories = services.Categories
+	server.paymentAccounts = services.PaymentAccounts
 	return server, nil
 }
 

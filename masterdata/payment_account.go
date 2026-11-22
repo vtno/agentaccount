@@ -69,7 +69,7 @@ func NewPaymentAccount(id string, actor party.Actor, input PaymentAccount, now t
 
 type PaymentAccountStore interface {
 	ListPaymentAccounts(ctx context.Context, companyID string) ([]PaymentAccount, error)
-	CreatePaymentAccount(ctx context.Context, account PaymentAccount) (PaymentAccount, error)
+	CreatePaymentAccount(ctx context.Context, account PaymentAccount, key CreateIdempotency) (PaymentAccount, error)
 }
 
 type PaymentAccounts struct {
@@ -96,10 +96,11 @@ func (s *PaymentAccounts) List(ctx context.Context, actor party.Actor) ([]Paymen
 	return accounts, nil
 }
 
-func (s *PaymentAccounts) Create(ctx context.Context, actor party.Actor, input PaymentAccount) (PaymentAccount, error) {
+func (s *PaymentAccounts) Create(ctx context.Context, actor party.Actor, input PaymentAccount, idempotencyKey string) (PaymentAccount, error) {
 	if !actor.CanPrepare() {
 		return PaymentAccount{}, party.ErrPermission
 	}
+	key := createIdempotency(actor.CompanyID, "payment_account.create", input.Normalize(), idempotencyKey)
 	id, err := s.ids.NewID()
 	if err != nil {
 		return PaymentAccount{}, fmt.Errorf("generate payment account ID: %w", err)
@@ -108,5 +109,5 @@ func (s *PaymentAccounts) Create(ctx context.Context, actor party.Actor, input P
 	if err != nil {
 		return PaymentAccount{}, err
 	}
-	return s.store.CreatePaymentAccount(ctx, account)
+	return s.store.CreatePaymentAccount(ctx, account, key)
 }

@@ -72,7 +72,7 @@ func NewItem(id string, actor party.Actor, input Item, now time.Time) (Item, err
 
 type ItemStore interface {
 	ListItems(ctx context.Context, companyID string) ([]Item, error)
-	CreateItem(ctx context.Context, item Item) (Item, error)
+	CreateItem(ctx context.Context, item Item, key CreateIdempotency) (Item, error)
 }
 
 type Items struct {
@@ -92,10 +92,11 @@ func (s *Items) List(ctx context.Context, actor party.Actor) ([]Item, error) {
 	return s.store.ListItems(ctx, actor.CompanyID)
 }
 
-func (s *Items) Create(ctx context.Context, actor party.Actor, input Item) (Item, error) {
+func (s *Items) Create(ctx context.Context, actor party.Actor, input Item, idempotencyKey string) (Item, error) {
 	if !actor.CanPrepare() {
 		return Item{}, party.ErrPermission
 	}
+	key := createIdempotency(actor.CompanyID, "item.create", input.Normalize(), idempotencyKey)
 	id, err := s.ids.NewID()
 	if err != nil {
 		return Item{}, fmt.Errorf("generate item ID: %w", err)
@@ -104,5 +105,5 @@ func (s *Items) Create(ctx context.Context, actor party.Actor, input Item) (Item
 	if err != nil {
 		return Item{}, err
 	}
-	return s.store.CreateItem(ctx, item)
+	return s.store.CreateItem(ctx, item, key)
 }

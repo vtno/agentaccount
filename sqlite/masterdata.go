@@ -2,6 +2,9 @@ package sqlite
 
 import (
 	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -49,20 +52,19 @@ func (s *Store) ListItems(ctx context.Context, companyID string) ([]masterdata.I
 	return items, rows.Err()
 }
 
-func (s *Store) CreateItem(ctx context.Context, item masterdata.Item) (masterdata.Item, error) {
+func (s *Store) CreateItem(ctx context.Context, item masterdata.Item, key masterdata.CreateIdempotency) (masterdata.Item, error) {
 	item = item.Normalize()
 	if err := item.Validate(); err != nil {
 		return masterdata.Item{}, err
 	}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO items (id, company_id, description, unit, default_sell_price_satang,
-		default_purchase_price_satang, default_vat_treatment, stock_tracked, version, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, item.ID, item.CompanyID, item.Description, item.Unit,
-		item.DefaultSellPrice.Satang(), item.DefaultPurchasePrice.Satang(), item.DefaultVATTreatment,
-		item.StockTracked, item.Version, timeString(item.CreatedAt), timeString(item.UpdatedAt))
-	if err != nil {
-		return masterdata.Item{}, masterDataWriteError("create item", err)
-	}
-	return item, nil
+	return createMasterData(ctx, s.db, item.CompanyID, key, item, func(ctx context.Context, q masterDataQuerier) error {
+		_, err := q.ExecContext(ctx, `INSERT INTO items (id, company_id, description, unit, default_sell_price_satang,
+			default_purchase_price_satang, default_vat_treatment, stock_tracked, version, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, item.ID, item.CompanyID, item.Description, item.Unit,
+			item.DefaultSellPrice.Satang(), item.DefaultPurchasePrice.Satang(), item.DefaultVATTreatment,
+			item.StockTracked, item.Version, timeString(item.CreatedAt), timeString(item.UpdatedAt))
+		return masterDataWriteError("create item", err)
+	})
 }
 
 func (s *Store) ListProjects(ctx context.Context, companyID string) ([]masterdata.Project, error) {
@@ -91,18 +93,17 @@ func (s *Store) ListProjects(ctx context.Context, companyID string) ([]masterdat
 	return projects, rows.Err()
 }
 
-func (s *Store) CreateProject(ctx context.Context, project masterdata.Project) (masterdata.Project, error) {
+func (s *Store) CreateProject(ctx context.Context, project masterdata.Project, key masterdata.CreateIdempotency) (masterdata.Project, error) {
 	project = project.Normalize()
 	if err := project.Validate(); err != nil {
 		return masterdata.Project{}, err
 	}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO projects (id, company_id, name, code, active, version, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, project.ID, project.CompanyID, project.Name, project.Code, project.Active,
-		project.Version, timeString(project.CreatedAt), timeString(project.UpdatedAt))
-	if err != nil {
-		return masterdata.Project{}, masterDataWriteError("create project", err)
-	}
-	return project, nil
+	return createMasterData(ctx, s.db, project.CompanyID, key, project, func(ctx context.Context, q masterDataQuerier) error {
+		_, err := q.ExecContext(ctx, `INSERT INTO projects (id, company_id, name, code, active, version, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, project.ID, project.CompanyID, project.Name, project.Code, project.Active,
+			project.Version, timeString(project.CreatedAt), timeString(project.UpdatedAt))
+		return masterDataWriteError("create project", err)
+	})
 }
 
 func (s *Store) ListCategories(ctx context.Context, companyID string) ([]masterdata.Category, error) {
@@ -139,20 +140,19 @@ func (s *Store) ListCategories(ctx context.Context, companyID string) ([]masterd
 	return categories, rows.Err()
 }
 
-func (s *Store) CreateCategory(ctx context.Context, category masterdata.Category) (masterdata.Category, error) {
+func (s *Store) CreateCategory(ctx context.Context, category masterdata.Category, key masterdata.CreateIdempotency) (masterdata.Category, error) {
 	category = category.Normalize()
 	if err := category.Validate(); err != nil {
 		return masterdata.Category{}, err
 	}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO categories (id, company_id, name, code, account_mapping, active,
-		mapping_valid_from, mapping_valid_to, version, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		category.ID, category.CompanyID, category.Name, category.Code, category.AccountMapping, category.Active,
-		dateString(category.MappingValidFrom), dateString(category.MappingValidTo), category.Version,
-		timeString(category.CreatedAt), timeString(category.UpdatedAt))
-	if err != nil {
-		return masterdata.Category{}, masterDataWriteError("create category", err)
-	}
-	return category, nil
+	return createMasterData(ctx, s.db, category.CompanyID, key, category, func(ctx context.Context, q masterDataQuerier) error {
+		_, err := q.ExecContext(ctx, `INSERT INTO categories (id, company_id, name, code, account_mapping, active,
+			mapping_valid_from, mapping_valid_to, version, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			category.ID, category.CompanyID, category.Name, category.Code, category.AccountMapping, category.Active,
+			dateString(category.MappingValidFrom), dateString(category.MappingValidTo), category.Version,
+			timeString(category.CreatedAt), timeString(category.UpdatedAt))
+		return masterDataWriteError("create category", err)
+	})
 }
 
 func (s *Store) ListPaymentAccounts(ctx context.Context, companyID string) ([]masterdata.PaymentAccount, error) {
@@ -182,22 +182,96 @@ func (s *Store) ListPaymentAccounts(ctx context.Context, companyID string) ([]ma
 	return accounts, rows.Err()
 }
 
-func (s *Store) CreatePaymentAccount(ctx context.Context, account masterdata.PaymentAccount) (masterdata.PaymentAccount, error) {
+func (s *Store) CreatePaymentAccount(ctx context.Context, account masterdata.PaymentAccount, key masterdata.CreateIdempotency) (masterdata.PaymentAccount, error) {
 	account = account.Normalize()
 	if err := account.Validate(); err != nil {
 		return masterdata.PaymentAccount{}, err
 	}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO payment_accounts (id, company_id, display_name, method_type,
-		bank_details, version, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, account.ID, account.CompanyID,
-		account.DisplayName, account.MethodType, account.BankDetails, account.Version,
-		timeString(account.CreatedAt), timeString(account.UpdatedAt))
+	return createMasterData(ctx, s.db, account.CompanyID, key, account, func(ctx context.Context, q masterDataQuerier) error {
+		_, err := q.ExecContext(ctx, `INSERT INTO payment_accounts (id, company_id, display_name, method_type,
+			bank_details, version, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, account.ID, account.CompanyID,
+			account.DisplayName, account.MethodType, account.BankDetails, account.Version,
+			timeString(account.CreatedAt), timeString(account.UpdatedAt))
+		return masterDataWriteError("create payment account", err)
+	})
+}
+
+type masterDataQuerier interface {
+	querier
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}
+
+func createMasterData[T any](ctx context.Context, db *sql.DB, companyID string, key masterdata.CreateIdempotency, record T, insert func(context.Context, masterDataQuerier) error) (T, error) {
+	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
-		return masterdata.PaymentAccount{}, masterDataWriteError("create payment account", err)
+		return record, err
 	}
-	return account, nil
+	defer tx.Rollback()
+	if replay, ok, err := replayMasterDataTx[T](ctx, tx, companyID, key); err != nil || ok {
+		return replay, err
+	}
+	if err := insert(ctx, tx); err != nil {
+		return record, err
+	}
+	if key.Key != "" {
+		responseJSON, err := json.Marshal(record)
+		if err != nil {
+			return record, err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO idempotency_keys (company_id, key, fingerprint, record_id, created_at, response_json)
+			VALUES (?, ?, ?, ?, ?, ?)`, companyID, key.Key, key.Fingerprint, masterDataRecordID(record), time.Now().UTC().Format(time.RFC3339Nano), responseJSON); err != nil {
+			if strings.Contains(err.Error(), "UNIQUE constraint failed") {
+				tx.Rollback()
+				replayed, _, replayErr := replayMasterDataTx[T](ctx, db, companyID, key)
+				return replayed, replayErr
+			}
+			return record, err
+		}
+	}
+	return record, tx.Commit()
+}
+
+func masterDataRecordID(record any) string {
+	switch record := record.(type) {
+	case masterdata.Item:
+		return record.ID
+	case masterdata.Project:
+		return record.ID
+	case masterdata.Category:
+		return record.ID
+	case masterdata.PaymentAccount:
+		return record.ID
+	default:
+		return ""
+	}
+}
+
+func replayMasterDataTx[T any](ctx context.Context, q querier, companyID string, key masterdata.CreateIdempotency) (T, bool, error) {
+	var replay T
+	if key.Key == "" {
+		return replay, false, nil
+	}
+	var fingerprint, responseJSON string
+	err := q.QueryRowContext(ctx, `SELECT fingerprint, response_json FROM idempotency_keys WHERE company_id = ? AND key = ?`, companyID, key.Key).Scan(&fingerprint, &responseJSON)
+	if errors.Is(err, sql.ErrNoRows) {
+		return replay, false, nil
+	}
+	if err != nil {
+		return replay, false, err
+	}
+	if fingerprint != key.Fingerprint || responseJSON == "" {
+		return replay, false, party.ErrConflict
+	}
+	if err := json.Unmarshal([]byte(responseJSON), &replay); err != nil {
+		return replay, false, fmt.Errorf("decode idempotent master-data result: %w", err)
+	}
+	return replay, true, nil
 }
 
 func masterDataWriteError(operation string, err error) error {
+	if err == nil {
+		return nil
+	}
 	if strings.Contains(err.Error(), "UNIQUE constraint failed") {
 		return party.ErrConflict
 	}
