@@ -46,22 +46,8 @@ func (s *Store) CreateContact(ctx context.Context, contact party.Contact, key pa
 		return party.Contact{}, err
 	}
 	defer tx.Rollback()
-	if key.Key != "" {
-		var fingerprint, responseJSON string
-		err := tx.QueryRowContext(ctx, `SELECT fingerprint, response_json FROM idempotency_keys WHERE company_id = ? AND key = ?`, contact.CompanyID, key.Key).Scan(&fingerprint, &responseJSON)
-		if err == nil {
-			if fingerprint != key.Fingerprint || responseJSON == "" {
-				return party.Contact{}, party.ErrConflict
-			}
-			var replay party.Contact
-			if err := json.Unmarshal([]byte(responseJSON), &replay); err != nil {
-				return party.Contact{}, fmt.Errorf("decode idempotent contact result: %w", err)
-			}
-			return replay, nil
-		}
-		if !errors.Is(err, sql.ErrNoRows) {
-			return party.Contact{}, err
-		}
+	if replay, ok, err := replayContactTx(ctx, tx, contact.CompanyID, key); err != nil || ok {
+		return replay, err
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO contacts (id, company_id, role, legal_name, display_name, tax_id, branch,
 		address, email, phone, default_payment_terms, version, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -82,7 +68,12 @@ func (s *Store) CreateContact(ctx context.Context, contact party.Contact, key pa
 		if _, err := tx.ExecContext(ctx, `INSERT INTO idempotency_keys (company_id, key, fingerprint, record_id, created_at, response_json)
 			VALUES (?, ?, ?, ?, ?, ?)`, contact.CompanyID, key.Key, key.Fingerprint, contact.ID, timeString(contact.CreatedAt), responseJSON); err != nil {
 			if strings.Contains(err.Error(), "UNIQUE constraint failed") {
-				return party.Contact{}, party.ErrConflict
+				tx.Rollback()
+				replayed, _, replayErr := replayContactTx(ctx, s.db, contact.CompanyID, key)
+				if replayErr == nil {
+					return replayed, nil
+				}
+				return party.Contact{}, replayErr
 			}
 			return party.Contact{}, err
 		}
@@ -91,6 +82,28 @@ func (s *Store) CreateContact(ctx context.Context, contact party.Contact, key pa
 		return party.Contact{}, err
 	}
 	return contact, nil
+}
+
+func replayContactTx(ctx context.Context, q querier, companyID string, key party.ContactIdempotency) (party.Contact, bool, error) {
+	if key.Key == "" {
+		return party.Contact{}, false, nil
+	}
+	var fingerprint, responseJSON string
+	err := q.QueryRowContext(ctx, `SELECT fingerprint, response_json FROM idempotency_keys WHERE company_id = ? AND key = ?`, companyID, key.Key).Scan(&fingerprint, &responseJSON)
+	if errors.Is(err, sql.ErrNoRows) {
+		return party.Contact{}, false, nil
+	}
+	if err != nil {
+		return party.Contact{}, false, err
+	}
+	if fingerprint != key.Fingerprint || responseJSON == "" {
+		return party.Contact{}, false, party.ErrConflict
+	}
+	var replay party.Contact
+	if err := json.Unmarshal([]byte(responseJSON), &replay); err != nil {
+		return party.Contact{}, false, fmt.Errorf("decode idempotent contact result: %w", err)
+	}
+	return replay, true, nil
 }
 
 type contactScanner interface {
