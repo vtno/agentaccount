@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"agentaccount/accounting"
 	"agentaccount/money"
 	"agentaccount/party"
 	"agentaccount/sales"
@@ -132,30 +131,26 @@ func (s *Server) apiSales(w http.ResponseWriter, r *http.Request, actor party.Ac
 		}
 		s.writeServiceError(w, r, actor, "", err)
 	case http.MethodGet:
-		var filter accounting.SalesFilter
-		if value := r.URL.Query().Get("type"); value != "" {
-			parsed := sales.Type(value)
-			filter.Type = &parsed
-		}
-		if value := r.URL.Query().Get("status"); value != "" {
-			parsed := sales.Status(value)
-			filter.Status = &parsed
-		}
-		filter.Query = r.URL.Query().Get("q")
-		records, err := s.sales.List(r.Context(), actor, filter)
+		filter, err := parseSalesFilter(r)
 		if err != nil {
 			s.writeServiceError(w, r, actor, "", err)
 			return
 		}
-		result := make([]salesDocumentJSON, len(records))
-		for i, record := range records {
+		page, err := s.sales.List(r.Context(), actor, filter)
+		if err != nil {
+			s.writeServiceError(w, r, actor, "", err)
+			return
+		}
+		result := make([]salesDocumentJSON, len(page.Documents))
+		for i, record := range page.Documents {
 			result[i], err = s.fromSales(r.Context(), record, actor)
 			if err != nil {
 				s.writeServiceError(w, r, actor, record.ID, err)
 				return
 			}
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"sales_documents": result, "count": len(result)})
+		writeJSON(w, http.StatusOK, map[string]any{"sales_documents": result, "count": len(result), "total": page.Total, "page": page.Page,
+			"page_size": page.PageSize, "total_pages": page.TotalPages, "sort": filter.Sort, "totals": fromTotals(page.Totals)})
 	default:
 		w.Header().Set("Allow", "GET, POST")
 		writeError(w, r, http.StatusMethodNotAllowed, "method_not_allowed", "Method not allowed.", nil)

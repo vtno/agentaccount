@@ -19,14 +19,30 @@ type SalesRelation struct {
 }
 
 type SalesFilter struct {
-	Type   *sales.Type
-	Status *sales.Status
-	Query  string
+	Type     *sales.Type
+	Status   *sales.Status
+	Query    string
+	Customer string
+	Project  string
+	From     *time.Time
+	To       *time.Time
+	Sort     string
+	Page     int
+	PageSize int
+}
+
+type SalesPage struct {
+	Documents  []sales.Document
+	Totals     sales.Totals
+	Total      int
+	Page       int
+	PageSize   int
+	TotalPages int
 }
 
 type SalesStore interface {
 	Sale(ctx context.Context, companyID, id string) (sales.Document, error)
-	ListSales(ctx context.Context, companyID string, filter SalesFilter) ([]sales.Document, error)
+	ListSales(ctx context.Context, companyID string, filter SalesFilter) (SalesPage, error)
 	SalesRelations(ctx context.Context, companyID, sourceDocumentID string) ([]SalesRelation, error)
 	AuditEvents(ctx context.Context, companyID, id string) ([]AuditEvent, error)
 	CompanyProfile(ctx context.Context, companyID string) (party.CompanyProfile, error)
@@ -79,17 +95,39 @@ func (s *Sales) Get(ctx context.Context, actor party.Actor, id string) (sales.Do
 	return s.store.Sale(ctx, actor.CompanyID, id)
 }
 
-func (s *Sales) List(ctx context.Context, actor party.Actor, filter SalesFilter) ([]sales.Document, error) {
+func (s *Sales) List(ctx context.Context, actor party.Actor, filter SalesFilter) (SalesPage, error) {
 	if !actor.Authenticated() {
-		return nil, sales.ErrPermission
+		return SalesPage{}, sales.ErrPermission
 	}
 	if filter.Type != nil && !filter.Type.Valid() {
-		return nil, sales.NewValidationError(-1, "type", fmt.Errorf("%w: type must be quotation or invoice", sales.ErrInvalid))
+		return SalesPage{}, sales.NewValidationError(-1, "type", fmt.Errorf("%w: type must be quotation or invoice", sales.ErrInvalid))
 	}
 	if filter.Status != nil && !filter.Status.Valid() {
-		return nil, sales.NewValidationError(-1, "status", fmt.Errorf("%w: status is invalid", sales.ErrInvalid))
+		return SalesPage{}, sales.NewValidationError(-1, "status", fmt.Errorf("%w: status is invalid", sales.ErrInvalid))
+	}
+	if filter.From != nil && filter.To != nil && filter.To.Before(*filter.From) {
+		return SalesPage{}, sales.NewValidationError(-1, "to", fmt.Errorf("%w: to date must not precede from date", sales.ErrInvalid))
+	}
+	if filter.Sort == "" {
+		filter.Sort = "document_date_desc"
+	}
+	switch filter.Sort {
+	case "document_date_desc", "document_date_asc", "customer_asc", "gross_asc", "gross_desc":
+	default:
+		return SalesPage{}, sales.NewValidationError(-1, "sort", fmt.Errorf("%w: invalid sales sort", sales.ErrInvalid))
+	}
+	if filter.Page == 0 {
+		filter.Page = 1
+	}
+	if filter.PageSize == 0 {
+		filter.PageSize = 20
+	}
+	if filter.Page < 1 || filter.PageSize < 1 || filter.PageSize > 100 {
+		return SalesPage{}, sales.NewValidationError(-1, "page", fmt.Errorf("%w: page must be positive and page size must be between 1 and 100", sales.ErrInvalid))
 	}
 	filter.Query = strings.TrimSpace(filter.Query)
+	filter.Customer = strings.TrimSpace(filter.Customer)
+	filter.Project = strings.TrimSpace(filter.Project)
 	return s.store.ListSales(ctx, actor.CompanyID, filter)
 }
 

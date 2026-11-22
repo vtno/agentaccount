@@ -33,25 +33,42 @@ func (s *Server) webSales(w http.ResponseWriter, r *http.Request, current sessio
 		s.render(w, http.StatusBadRequest, "sales-list", pageData{Actor: current.actor, CSRF: current.csrf, Section: "sales", Error: err.Error(), DocumentType: r.URL.Query().Get("type"), Status: r.URL.Query().Get("status"), Query: r.URL.Query().Get("q")})
 		return
 	}
-	records, err := s.sales.List(r.Context(), current.actor, filter)
+	page, err := s.sales.List(r.Context(), current.actor, filter)
 	if err != nil {
 		s.webError(w, r, current, err)
 		return
 	}
-	result := make([]salesDocumentJSON, len(records))
-	for i, record := range records {
+	result := make([]salesDocumentJSON, len(page.Documents))
+	for i, record := range page.Documents {
 		result[i], err = s.fromSales(r.Context(), record, current.actor)
 		if err != nil {
 			s.webError(w, r, current, err)
 			return
 		}
 	}
-	s.render(w, http.StatusOK, "sales-list", pageData{Actor: current.actor, CSRF: current.csrf, Section: "sales", Sales: result,
-		DocumentType: r.URL.Query().Get("type"), Status: r.URL.Query().Get("status"), Query: filter.Query})
+	data := pageData{Actor: current.actor, CSRF: current.csrf, Section: "sales", Sales: result, SalesPagination: page,
+		SalesTotals: fromPurchaseTotals(accounting.PurchaseTotals{Count: page.Total, Totals: page.Totals}), SalesActiveFilters: salesActiveFilters(r, filter), SortLabel: salesSortLabel(filter.Sort),
+		DocumentType: r.URL.Query().Get("type"), Status: r.URL.Query().Get("status"), Query: filter.Query, Party: filter.Customer, Project: filter.Project,
+		From: r.URL.Query().Get("from"), To: r.URL.Query().Get("to"), Sort: filter.Sort}
+	if page.Page > 1 {
+		data.PrevURL = pageURL(r, page.Page-1)
+	}
+	if page.Page < page.TotalPages {
+		data.NextURL = pageURL(r, page.Page+1)
+	}
+	s.render(w, http.StatusOK, "sales-list", data)
 }
 
 func parseSalesFilter(r *http.Request) (accounting.SalesFilter, error) {
-	var filter accounting.SalesFilter
+	from, to, err := parseDates(r)
+	if err != nil {
+		return accounting.SalesFilter{}, sales.NewValidationError(-1, "date", fmt.Errorf("%w: %v", sales.ErrInvalid, err))
+	}
+	if from != nil && to != nil && to.Before(*from) {
+		return accounting.SalesFilter{}, sales.NewValidationError(-1, "to", fmt.Errorf("%w: to date must not precede from date", sales.ErrInvalid))
+	}
+	filter := accounting.SalesFilter{Query: r.URL.Query().Get("q"), Customer: r.URL.Query().Get("customer"), Project: r.URL.Query().Get("project"),
+		From: from, To: to, Sort: r.URL.Query().Get("sort"), Page: 1, PageSize: 20}
 	if value := r.URL.Query().Get("type"); value != "" {
 		parsed := sales.Type(value)
 		filter.Type = &parsed
@@ -60,14 +77,71 @@ func parseSalesFilter(r *http.Request) (accounting.SalesFilter, error) {
 		parsed := sales.Status(value)
 		filter.Status = &parsed
 	}
-	filter.Query = r.URL.Query().Get("q")
+	for name, destination := range map[string]*int{"page": &filter.Page, "page_size": &filter.PageSize} {
+		if value := r.URL.Query().Get(name); value != "" {
+			parsed, err := strconv.Atoi(value)
+			if err != nil || parsed < 1 {
+				return filter, sales.NewValidationError(-1, name, fmt.Errorf("%w: must be a positive integer", sales.ErrInvalid))
+			}
+			*destination = parsed
+		}
+	}
+	if filter.PageSize > 100 {
+		return filter, sales.NewValidationError(-1, "page_size", fmt.Errorf("%w: must not exceed 100", sales.ErrInvalid))
+	}
 	if filter.Type != nil && !filter.Type.Valid() {
-		return filter, errors.New("type must be quotation or invoice")
+		return filter, sales.NewValidationError(-1, "type", fmt.Errorf("%w: type must be quotation or invoice", sales.ErrInvalid))
 	}
 	if filter.Status != nil && !filter.Status.Valid() {
-		return filter, errors.New("status must be draft, sent, issued, accepted, rejected, or void")
+		return filter, sales.NewValidationError(-1, "status", fmt.Errorf("%w: status must be draft, sent, issued, accepted, rejected, or void", sales.ErrInvalid))
+	}
+	if filter.Sort != "" {
+		switch filter.Sort {
+		case "document_date_desc", "document_date_asc", "customer_asc", "gross_asc", "gross_desc":
+		default:
+			return filter, sales.NewValidationError(-1, "sort", fmt.Errorf("%w: invalid sales sort", sales.ErrInvalid))
+		}
 	}
 	return filter, nil
+}
+
+func salesActiveFilters(r *http.Request, filter accounting.SalesFilter) []purchaseActiveFilterView {
+	status := ""
+	if filter.Status != nil {
+		status = string(*filter.Status)
+	}
+	pageSize := ""
+	if filter.PageSize != 20 {
+		pageSize = strconv.Itoa(filter.PageSize)
+	}
+	values := r.URL.Query()
+	items := []struct{ name, label, value string }{
+		{"q", "Search", filter.Query}, {"type", "Type", values.Get("type")}, {"status", "Status", status},
+		{"customer", "Customer", filter.Customer}, {"project", "Project", filter.Project}, {"from", "From", values.Get("from")},
+		{"to", "To", values.Get("to")}, {"page_size", "Rows per page", pageSize},
+	}
+	var result []purchaseActiveFilterView
+	for _, item := range items {
+		if item.value != "" {
+			result = append(result, purchaseActiveFilterView{Name: item.name, Label: item.label + ": " + item.value, RemoveURL: withoutQuery(r, item.name)})
+		}
+	}
+	return result
+}
+
+func salesSortLabel(value string) string {
+	switch value {
+	case "document_date_asc":
+		return "Sort: Oldest"
+	case "customer_asc":
+		return "Sort: Customer A–Z"
+	case "gross_asc":
+		return "Sort: Gross low to high"
+	case "gross_desc":
+		return "Sort: Gross high to low"
+	default:
+		return "Sort: Newest"
+	}
 }
 
 func (s *Server) webSale(w http.ResponseWriter, r *http.Request, current session, remainder string) {
@@ -204,7 +278,12 @@ func (s *Server) webSaleCreate(w http.ResponseWriter, r *http.Request, current s
 			return
 		}
 	}
-	s.renderSalesEditor(w, r, salesEditorStatus(err), current, input, salesDocumentJSON{}, err, nil)
+	status := salesEditorStatus(err)
+	if errors.Is(err, accounting.ErrConflict) || errors.Is(err, accounting.ErrIdempotencyConflict) {
+		r.Form.Set("idempotency_key", mustToken())
+		err = errors.New("the sales draft was not created because this idempotency key was already used for another request; your values are preserved for review with a new idempotency key")
+	}
+	s.renderSalesEditor(w, r, status, current, input, salesDocumentJSON{}, err, nil)
 }
 
 func (s *Server) webSaleEdit(w http.ResponseWriter, r *http.Request, current session, id string) {
@@ -327,6 +406,9 @@ func (s *Server) renderSalesLineChange(w http.ResponseWriter, r *http.Request, c
 		index, parseErr := strconv.Atoi(r.URL.Query().Get("index"))
 		if parseErr == nil && index >= 0 && index < len(input.Lines) {
 			input.Lines = append(input.Lines[:index], input.Lines[index+1:]...)
+			for i := range input.Lines {
+				input.Lines[i].Number = i + 1
+			}
 		}
 	} else {
 		input.Lines = append(input.Lines, lineJSON{Number: nextPurchaseLineNumber(input.Lines)})
@@ -499,7 +581,7 @@ func (s *Server) webSalesAction(w http.ResponseWriter, r *http.Request, current 
 	}
 	if r.Method == http.MethodGet {
 		if !salesActionValid(record, action) {
-			err = fmt.Errorf("%s is not available for a %s in status %s at version %d", action, record.Type, record.Status, record.Version)
+			err = fmt.Errorf("%w: %s is not available for a %s in status %s at version %d", sales.ErrInvalidTransition, action, record.Type, record.Status, record.Version)
 		}
 		s.renderSalesAction(w, r, salesEditorStatus(err), current, record, action, salesActionForm{}, err)
 		return
@@ -543,6 +625,7 @@ func (s *Server) webSalesAction(w http.ResponseWriter, r *http.Request, current 
 		return
 	}
 	err = actionErr
+	status := salesEditorStatus(err)
 	if errors.Is(err, sales.ErrStaleVersion) || errors.Is(err, sales.ErrInvalidTransition) || errors.Is(err, accounting.ErrConflict) || errors.Is(err, accounting.ErrIdempotencyConflict) {
 		message := fmt.Sprintf("the sales action was not completed; current status is %s at version %d", record.Status, record.Version)
 		if salesActionValid(record, action) {
@@ -551,7 +634,7 @@ func (s *Server) webSalesAction(w http.ResponseWriter, r *http.Request, current 
 		}
 		err = errors.New(message)
 	}
-	s.renderSalesAction(w, r, salesEditorStatus(err), current, record, action, input, err)
+	s.renderSalesAction(w, r, status, current, record, action, input, err)
 }
 
 func salesActionValid(record sales.Document, action string) bool {

@@ -27,14 +27,15 @@ func (s *fakeSalesStore) Sale(_ context.Context, companyID, id string) (sales.Do
 	return record.Clone(), nil
 }
 
-func (s *fakeSalesStore) ListSales(_ context.Context, companyID string, filter accounting.SalesFilter) ([]sales.Document, error) {
-	var result []sales.Document
+func (s *fakeSalesStore) ListSales(_ context.Context, companyID string, filter accounting.SalesFilter) (accounting.SalesPage, error) {
+	page := accounting.SalesPage{Page: filter.Page, PageSize: filter.PageSize}
 	for _, record := range s.records {
 		if record.CompanyID == companyID && (filter.Type == nil || record.Type == *filter.Type) && (filter.Status == nil || record.Status == *filter.Status) {
-			result = append(result, record.Clone())
+			page.Documents = append(page.Documents, record.Clone())
 		}
 	}
-	return result, nil
+	page.Total = len(page.Documents)
+	return page, nil
 }
 
 func (s *fakeSalesStore) AuditEvents(_ context.Context, _, _ string) ([]accounting.AuditEvent, error) {
@@ -112,7 +113,7 @@ func TestSalesDraftUseCaseAuthorizationAndIdempotency(t *testing.T) {
 	}
 	invoice := sales.TypeInvoice
 	documents, err := service.List(context.Background(), actor, accounting.SalesFilter{Type: &invoice})
-	if err != nil || len(documents) != 0 {
+	if err != nil || len(documents.Documents) != 0 {
 		t.Fatalf("invoice list = %+v, %v", documents, err)
 	}
 }

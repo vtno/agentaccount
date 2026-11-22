@@ -69,6 +69,9 @@ type pageData struct {
 	PurchasePagination     accounting.PurchasePage
 	PurchaseActiveFilters  []purchaseActiveFilterView
 	Sales                  []salesDocumentJSON
+	SalesPagination        accounting.SalesPage
+	SalesTotals            purchaseTotalsJSON
+	SalesActiveFilters     []purchaseActiveFilterView
 	Sale                   salesDocumentJSON
 	SalesInput             salesDraftJSON
 	SalesRelations         []salesRelationView

@@ -134,7 +134,8 @@ func TestHTTPSalesListAuthorizationValidationAndRouting(t *testing.T) {
 		t.Fatalf("invoice create = %d %s", response.Code, response.Body.String())
 	}
 	response, body = apiRequest(t, handler, http.MethodGet, "/api/v1/sales?type=quotation", "preparer-token", "", "")
-	if response.Code != http.StatusOK || body["count"] != float64(1) || body["sales_documents"].([]any)[0].(map[string]any)["id"] != id {
+	if response.Code != http.StatusOK || body["count"] != float64(1) || body["total"] != float64(1) || body["page"] != float64(1) ||
+		body["totals"].(map[string]any)["gross"] != "1160.00" || body["sales_documents"].([]any)[0].(map[string]any)["id"] != id {
 		t.Fatalf("quotation list = %d %s", response.Code, response.Body.String())
 	}
 	response, body = apiRequest(t, handler, http.MethodGet, "/api/v1/sales", "other-token", "", "")

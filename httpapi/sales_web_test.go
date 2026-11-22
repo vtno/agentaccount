@@ -27,6 +27,18 @@ func TestWebSalesFiltersDetailRelationshipsAndAuthorization(t *testing.T) {
 	if strings.Contains(page.Body.String(), `data-sales-id="`+invoice["id"].(string)+`"`) {
 		t.Fatal("sales filters included another document type")
 	}
+	thirdInput := strings.NewReplacer(`"document_date":"2026-11-14"`, `"document_date":"2026-11-13"`, `"reference":"QT-REF-042"`, `"reference":"QT-REF-100"`, `"unit_price":"500.00"`, `"unit_price":"1000.00"`).Replace(input)
+	response, body = apiRequest(t, handler, http.MethodPost, "/api/v1/sales", "preparer-token", "sales-web-list-third", thirdInput)
+	third := salesFrom(t, body)
+	extendedQuery := "type=quotation&status=draft&q=QT-REF&customer=" + quotation["customer"].(map[string]any)["customer_id"].(string) + "&project=" + quotation["project_id"].(string) + "&from=2026-11-13&to=2026-11-14&sort=document_date_asc&page_size=1"
+	page = webRequest(t, handler, http.MethodGet, "/sales?"+extendedQuery, cookie, nil)
+	assertBodyContains(t, page, `data-sales-id="`+third["id"].(string)+`"`, "2 matching sales documents · filtered totals include every matching page · page 1 of 2",
+		`data-total="gross">3390.00`, `data-total="net">3294.60`, `rel="next"`, `data-active-filter="customer"`, `data-active-filter="from"`)
+	if strings.Contains(page.Body.String(), `data-sales-id="`+quotation["id"].(string)+`"`) {
+		t.Fatal("first sales page included the second sorted record")
+	}
+	page = webRequest(t, handler, http.MethodGet, "/sales?"+extendedQuery+"&page=2", cookie, nil)
+	assertBodyContains(t, page, `data-sales-id="`+quotation["id"].(string)+`"`, `rel="prev"`, `data-total="gross">3390.00`)
 	detail := webRequest(t, handler, http.MethodGet, quotation["web_url"].(string), cookie, nil)
 	assertBodyContains(t, detail, "Customer snapshot", "Sales lines", "Document relationships", "Audit history", "sales.create", "1160.00", "1127.30", "The issuer snapshot is frozen")
 
@@ -93,6 +105,39 @@ func TestWebSalesCustomerSelectorManualDraftAndCSRF(t *testing.T) {
 	}
 	detail := webRequest(t, handler, http.MethodGet, createdPage.Header().Get("Location"), cookie, nil)
 	assertBodyContains(t, detail, "Manually entered customer", "1.5 day", "802.50", "750.00", "52.50")
+
+	form.Set("idempotency_key", "sales-web-fixture")
+	conflict := webRequest(t, handler, http.MethodPost, "/sales", cookie, form)
+	if conflict.Code != http.StatusConflict {
+		t.Fatalf("create idempotency conflict = %d %s", conflict.Code, conflict.Body.String())
+	}
+	assertBodyContains(t, conflict, "values are preserved for review with a new idempotency key", "Manually entered customer")
+	freshKey := purchaseEditorFormValue(t, conflict.Body.String(), "idempotency_key")
+	if freshKey == "" || freshKey == "sales-web-fixture" {
+		t.Fatalf("create conflict retained idempotency key %q", freshKey)
+	}
+
+	actionPage := webRequest(t, handler, http.MethodGet, created["web_url"].(string)+"/issue", cookie, nil)
+	stale := webRequest(t, handler, http.MethodPost, created["web_url"].(string)+"/issue", cookie, url.Values{
+		"csrf": {extractCSRF(t, actionPage.Body.String())}, "version": {"999"}, "idempotency_key": {"sales-web-stale"}, "number": {"QT-STALE"},
+	})
+	if stale.Code != http.StatusConflict {
+		t.Fatalf("stale sales action = %d %s", stale.Code, stale.Body.String())
+	}
+	assertBodyContains(t, stale, "current status is draft at version 1", "current version and a new idempotency key", `value="QT-STALE"`)
+	if key := purchaseEditorFormValue(t, stale.Body.String(), "idempotency_key"); key == "sales-web-stale" || key == "" {
+		t.Fatalf("stale action retained key %q", key)
+	}
+	issue := webRequest(t, handler, http.MethodPost, created["web_url"].(string)+"/issue", cookie, url.Values{
+		"csrf": {extractCSRF(t, actionPage.Body.String())}, "version": {"1"}, "idempotency_key": {"sales-web-issue-valid"}, "number": {"QT-RECOVERY"},
+	})
+	if issue.Code != http.StatusSeeOther {
+		t.Fatalf("valid issue after stale = %d %s", issue.Code, issue.Body.String())
+	}
+	invalid := webRequest(t, handler, http.MethodGet, created["web_url"].(string)+"/issue", cookie, nil)
+	if invalid.Code != http.StatusConflict {
+		t.Fatalf("invalid sales action = %d %s", invalid.Code, invalid.Body.String())
+	}
 
 	form.Del("csrf")
 	if denied := webRequest(t, handler, http.MethodPost, "/sales", cookie, form); denied.Code != http.StatusForbidden {

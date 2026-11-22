@@ -24,12 +24,15 @@ func TestRealBrowserSalesDraftLifecycleWorkflow(t *testing.T) {
 	_, run := newPurchaseDraftBrowser(t)
 	run(chromedp.Navigate(server.URL+"/login"), chromedp.WaitVisible("#identity"), chromedp.SetValue("#identity", "demo-owner"), chromedp.Click("button[type=submit]"), chromedp.WaitVisible("#expense-results"))
 	run(chromedp.Navigate(server.URL+"/sales/new?type=quotation"), chromedp.WaitVisible("#sales-editor"))
+	setPurchaseDraftBrowserValues(run, [2]string{"#line_0_description", "Remove this row"})
+	run(chromedp.Evaluate(`document.querySelector('#add-sales-line').click()`, nil), chromedp.Poll(`!!document.querySelector('#line_1_description') && !document.querySelector('#sales-editor').classList.contains('htmx-swapping') && document.querySelectorAll('.htmx-request').length === 0`, nil))
 	setPurchaseDraftBrowserValues(run,
 		[2]string{"#customer_id", customerID}, [2]string{"#customer_name", "Browser Fictional Customer"}, [2]string{"#customer_tax_id", "0105558888888"}, [2]string{"#customer_branch", "00000"},
-		[2]string{"#due_date", "2026-11-30"}, [2]string{"#reference", "QT-BROWSER-001"}, [2]string{"#withholding_rate", "3"},
-		[2]string{"#line_0_description", "Browser planning workshop"}, [2]string{"#line_0_quantity", "1.5"}, [2]string{"#line_0_unit", "day"}, [2]string{"#line_0_unit_price", "500.00"},
-		[2]string{"#line_0_discount", "0.00"}, [2]string{"#line_0_vat_treatment", "excluded"}, [2]string{"#line_0_vat_rate", "7.00"})
-	run(chromedp.SetValue("#project_id", projectID), chromedp.Click("#preview-sales-totals"), chromedp.Poll(`document.querySelector('#sales-preview-gross')?.textContent === '802.50'`, nil))
+		[2]string{"#document_date", "2026-11-14"}, [2]string{"#due_date", "2026-11-30"}, [2]string{"#reference", "QT-BROWSER-001"}, [2]string{"#withholding_rate", "3"},
+		[2]string{"#line_1_description", "Browser planning workshop"}, [2]string{"#line_1_quantity", "1.5"}, [2]string{"#line_1_unit", "day"}, [2]string{"#line_1_unit_price", "500.00"},
+		[2]string{"#line_1_discount", "0.00"}, [2]string{"#line_1_vat_treatment", "excluded"}, [2]string{"#line_1_vat_rate", "7.00"})
+	run(chromedp.Evaluate(`document.querySelector('button[aria-label="Remove line 1"]').click()`, nil), chromedp.Poll(`document.querySelector('#line_0_description')?.value === 'Browser planning workshop' && !document.querySelector('#line_1_description') && document.querySelector('input[name="line_0_number"]')?.value === '1' && !document.querySelector('#sales-editor').classList.contains('htmx-swapping') && document.querySelectorAll('.htmx-request').length === 0`, nil))
+	run(chromedp.SetValue("#project_id", projectID), chromedp.Evaluate(`document.querySelector('#preview-sales-totals').click()`, nil), chromedp.Poll(`document.querySelector('#sales-preview-gross')?.textContent === '802.50' && document.querySelectorAll('.htmx-request').length === 0 && !document.querySelector('#sales-editor').classList.contains('htmx-swapping')`, nil))
 	assertPurchaseDraftBrowserText(t, run, "#sales-preview-gross", "802.50")
 	var quotationURL string
 	run(chromedp.Click("#save-sale"), chromedp.WaitVisible("#sales-detail .status-draft"), chromedp.Location(&quotationURL), chromedp.Click("#issue-sale"), chromedp.WaitVisible("#sales-issue-form"))
@@ -80,6 +83,13 @@ func TestRealBrowserSalesDraftLifecycleWorkflow(t *testing.T) {
 	run(chromedp.Text("#sales-detail", &detail), chromedp.Text("#sales-audit-history", &audit))
 	if !strings.Contains(detail, "Browser cancellation") || !strings.Contains(audit, "sales.void") {
 		t.Fatalf("void detail/audit incomplete: %s / %s", detail, audit)
+	}
+	run(chromedp.Navigate(server.URL+"/sales?type=invoice&status=void&q=INV-BROWSER&customer="+customerID+"&project="+projectID+"&from=2026-11-14&to=2026-11-14&sort=gross_desc&page_size=20"), chromedp.WaitVisible("#sales-table"))
+	run(chromedp.Text("#sales-results", &detail))
+	for _, expected := range []string{"INV-BROWSER-001", "1 matching sales documents", "802.50", "Customer: " + customerID, "Project: " + projectID} {
+		if !strings.Contains(detail, expected) {
+			t.Fatalf("filtered browser sales list missing %q: %s", expected, detail)
+		}
 	}
 
 	response, body = apiRequest(t, handler, http.MethodPost, "/api/v1/sales", "preparer-token", "browser-sales-reject-create", input)

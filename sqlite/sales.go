@@ -77,7 +77,8 @@ func (s *Store) Sale(ctx context.Context, companyID, id string) (sales.Document,
 	return readSale(ctx, s.db, companyID, id)
 }
 
-func (s *Store) ListSales(ctx context.Context, companyID string, filter accounting.SalesFilter) ([]sales.Document, error) {
+func (s *Store) ListSales(ctx context.Context, companyID string, filter accounting.SalesFilter) (accounting.SalesPage, error) {
+	page := accounting.SalesPage{Page: filter.Page, PageSize: filter.PageSize}
 	where := ` FROM sales_documents WHERE company_id = ?`
 	args := []any{companyID}
 	if filter.Type != nil {
@@ -88,36 +89,65 @@ func (s *Store) ListSales(ctx context.Context, companyID string, filter accounti
 		where += ` AND status = ?`
 		args = append(args, string(*filter.Status))
 	}
+	if filter.Customer != "" {
+		where += ` AND (customer_id = ? OR customer_legal_name = ?)`
+		args = append(args, filter.Customer, filter.Customer)
+	}
+	if filter.Project != "" {
+		where += ` AND project_id = ?`
+		args = append(args, filter.Project)
+	}
+	if filter.From != nil {
+		where += ` AND document_date >= ?`
+		args = append(args, dateString(*filter.From))
+	}
+	if filter.To != nil {
+		where += ` AND document_date <= ?`
+		args = append(args, dateString(*filter.To))
+	}
 	if filter.Query != "" {
 		query := strings.ToLower(filter.Query)
 		where += ` AND (instr(lower(id), ?) > 0 OR instr(lower(number), ?) > 0 OR instr(lower(customer_legal_name), ?) > 0 OR instr(lower(reference), ?) > 0 OR instr(lower(project_id), ?) > 0)`
 		args = append(args, query, query, query, query, query)
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT id`+where+` ORDER BY document_date DESC, id ASC`, args...)
+	var subtotal, discount, base, vat, gross, withholding, net int64
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(subtotal_satang), 0), COALESCE(SUM(discount_satang), 0), COALESCE(SUM(taxable_base_satang), 0), COALESCE(SUM(vat_satang), 0), COALESCE(SUM(gross_satang), 0), COALESCE(SUM(withholding_satang), 0), COALESCE(SUM(net_satang), 0)`+where, args...).Scan(
+		&page.Total, &subtotal, &discount, &base, &vat, &gross, &withholding, &net)
 	if err != nil {
-		return nil, err
+		return page, err
+	}
+	page.Totals = sales.Totals{Subtotal: money.THB(subtotal), Discount: money.THB(discount), TaxableBase: money.THB(base), VAT: money.THB(vat), Gross: money.THB(gross), Withholding: money.THB(withholding), Net: money.THB(net)}
+	page.TotalPages = (page.Total + page.PageSize - 1) / page.PageSize
+	orders := map[string]string{
+		"document_date_desc": `document_date DESC, id ASC`, "document_date_asc": `document_date ASC, id ASC`,
+		"customer_asc": `customer_legal_name ASC, id ASC`, "gross_asc": `gross_satang ASC, id ASC`, "gross_desc": `gross_satang DESC, id ASC`,
+	}
+	queryArgs := append(append([]any(nil), args...), filter.PageSize, (filter.Page-1)*filter.PageSize)
+	rows, err := s.db.QueryContext(ctx, `SELECT id`+where+` ORDER BY `+orders[filter.Sort]+` LIMIT ? OFFSET ?`, queryArgs...)
+	if err != nil {
+		return page, err
 	}
 	var ids []string
 	for rows.Next() {
 		var id string
 		if err := rows.Scan(&id); err != nil {
 			rows.Close()
-			return nil, err
+			return page, err
 		}
 		ids = append(ids, id)
 	}
 	if err := rows.Close(); err != nil {
-		return nil, err
+		return page, err
 	}
-	result := make([]sales.Document, 0, len(ids))
+	page.Documents = make([]sales.Document, 0, len(ids))
 	for _, id := range ids {
 		record, err := s.Sale(ctx, companyID, id)
 		if err != nil {
-			return nil, err
+			return page, err
 		}
-		result = append(result, record)
+		page.Documents = append(page.Documents, record)
 	}
-	return result, nil
+	return page, nil
 }
 
 func (s *Store) FindIdempotentSale(ctx context.Context, companyID string, key accounting.Idempotency) (sales.Document, bool, error) {
