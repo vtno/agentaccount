@@ -36,6 +36,7 @@ type MaterialState struct {
 	CreditDays      int               `json:"credit_days"`
 	Warehouse       string            `json:"warehouse"`
 	Supplier        MaterialSupplier  `json:"supplier"`
+	PurchaseOrderID string            `json:"purchase_order_id"`
 	Issuer          *MaterialIssuer   `json:"issuer,omitempty"`
 	IssuedAt        string            `json:"issued_at,omitempty"`
 	Project         string            `json:"project"`
@@ -216,8 +217,9 @@ func Material(record expense.Expense) MaterialState {
 	}
 	return MaterialState{
 		Status: record.Status, Version: record.Version, DocumentNumber: record.SupplierDocumentNumber, DocumentDate: documentDate,
-		Supplier: MaterialSupplier{SupplierID: record.Supplier.SupplierID, LegalName: record.Supplier.LegalName, TaxID: record.Supplier.TaxID, Branch: record.Supplier.Branch},
-		Project:  record.Project, Reference: record.Reference, Remarks: record.Remarks, InternalNotes: internalNotes,
+		Supplier:        MaterialSupplier{SupplierID: record.Supplier.SupplierID, LegalName: record.Supplier.LegalName, TaxID: record.Supplier.TaxID, Branch: record.Supplier.Branch},
+		PurchaseOrderID: record.PurchaseOrderID,
+		Project:         record.Project, Reference: record.Reference, Remarks: record.Remarks, InternalNotes: internalNotes,
 		WithholdingRate: record.WithholdingRate.String(), RoundingPolicy: record.RoundingPolicy, Lines: lines,
 		Totals:    MaterialTotals{Subtotal: totals.Subtotal.String(), Discount: totals.Discount.String(), TaxableBase: totals.TaxableBase.String(), VAT: totals.VAT.String(), Gross: totals.Gross.String(), Withholding: totals.Withholding.String(), Net: totals.Net.String()},
 		CreatedBy: record.CreatedBy, SubmittedBy: record.SubmittedBy, ApprovedBy: record.ApprovedBy, RejectedBy: record.RejectedBy, RejectionReason: record.RejectionReason,

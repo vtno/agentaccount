@@ -62,7 +62,7 @@ func run(args []string) int {
 }
 
 func newHandler(store *sqlite.Store, auth httpapi.Authenticator, clock accounting.Clock, ids accounting.IDGenerator) (http.Handler, error) {
-	expenses := accounting.NewExpenses(store, clock, ids)
+	expenses := accounting.NewExpensesWithPurchase(store, store, clock, ids)
 	payments := accounting.NewPayments(store, clock, ids)
 	purchases := accounting.NewPurchases(store, clock, ids)
 	purchasePDFs := accounting.NewPurchasePDFs(store, pdf.NewRenderer())

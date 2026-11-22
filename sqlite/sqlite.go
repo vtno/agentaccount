@@ -168,7 +168,17 @@ func readExpense(ctx context.Context, q querier, companyID, id string) (expense.
 		line.VATTreatment, line.VATRate = tax.VATTreatment(treatment), tax.Rate(vatRate)
 		record.Lines = append(record.Lines, line)
 	}
-	return record, rows.Err()
+	if err := rows.Err(); err != nil {
+		return expense.Expense{}, err
+	}
+	if err := rows.Close(); err != nil {
+		return expense.Expense{}, err
+	}
+	if err := q.QueryRowContext(ctx, `SELECT COALESCE((SELECT purchase_order_id FROM expense_purchase_links
+		WHERE company_id = ? AND expense_id = ?), '')`, companyID, id).Scan(&record.PurchaseOrderID); err != nil {
+		return expense.Expense{}, fmt.Errorf("read expense purchase link: %w", err)
+	}
+	return record, nil
 }
 
 func nullableTime(value sql.NullString) (time.Time, error) {
@@ -323,8 +333,8 @@ func (s *Store) AuditEvents(ctx context.Context, companyID, expenseID string) ([
 }
 
 func (s *Store) FindIdempotent(ctx context.Context, companyID string, key accounting.Idempotency) (expense.Expense, bool, error) {
-	var fingerprint, recordID string
-	err := s.db.QueryRowContext(ctx, `SELECT fingerprint, record_id FROM idempotency_keys WHERE company_id = ? AND key = ?`, companyID, key.Key).Scan(&fingerprint, &recordID)
+	var fingerprint, recordID, responseJSON string
+	err := s.db.QueryRowContext(ctx, `SELECT fingerprint, record_id, response_json FROM idempotency_keys WHERE company_id = ? AND key = ?`, companyID, key.Key).Scan(&fingerprint, &recordID, &responseJSON)
 	if errors.Is(err, sql.ErrNoRows) {
 		return expense.Expense{}, false, nil
 	}
@@ -333,6 +343,13 @@ func (s *Store) FindIdempotent(ctx context.Context, companyID string, key accoun
 	}
 	if fingerprint != key.Fingerprint {
 		return expense.Expense{}, false, accounting.ErrIdempotencyConflict
+	}
+	if responseJSON != "" {
+		var record expense.Expense
+		if err := json.Unmarshal([]byte(responseJSON), &record); err != nil {
+			return expense.Expense{}, false, fmt.Errorf("decode idempotent expense result: %w", err)
+		}
+		return record.Clone(), true, nil
 	}
 	record, err := s.Expense(ctx, companyID, recordID)
 	return record, err == nil, err
@@ -348,6 +365,9 @@ func (s *Store) CreateExpense(ctx context.Context, record expense.Expense, entry
 		return replay, err
 	}
 	if err := insertExpense(ctx, tx, record); err != nil {
+		return expense.Expense{}, err
+	}
+	if err := saveExpensePurchaseLinkTx(ctx, tx, record, event); err != nil {
 		return expense.Expense{}, err
 	}
 	if err := registerTx(ctx, tx, entry); err != nil {
@@ -401,6 +421,9 @@ func (s *Store) UpdateExpense(ctx context.Context, record expense.Expense, expec
 	if err := insertLines(ctx, tx, record); err != nil {
 		return expense.Expense{}, err
 	}
+	if err := saveExpensePurchaseLinkTx(ctx, tx, record, event); err != nil {
+		return expense.Expense{}, err
+	}
 	if err := registerTx(ctx, tx, entry); err != nil {
 		return expense.Expense{}, err
 	}
@@ -414,6 +437,44 @@ func (s *Store) UpdateExpense(ctx context.Context, record expense.Expense, expec
 		return expense.Expense{}, err
 	}
 	return record.Clone(), nil
+}
+
+func saveExpensePurchaseLinkTx(ctx context.Context, tx *sql.Tx, record expense.Expense, event accounting.AuditEvent) error {
+	if record.PurchaseOrderID == "" {
+		_, err := tx.ExecContext(ctx, `DELETE FROM expense_purchase_links WHERE company_id = ? AND expense_id = ?`, record.CompanyID, record.ID)
+		return err
+	}
+	invalid := func(message string) error {
+		return expense.NewValidationError(-1, "purchase_order_id", fmt.Errorf("%w: %s", expense.ErrInvalid, message))
+	}
+	var companyID, status, supplierID string
+	err := tx.QueryRowContext(ctx, `SELECT company_id, status, supplier_id FROM purchase_orders WHERE company_id = ? AND id = ?`,
+		record.CompanyID, record.PurchaseOrderID).Scan(&companyID, &status, &supplierID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return invalid("purchase order must be issued or closed")
+	}
+	if err != nil {
+		return err
+	}
+	if companyID != record.CompanyID || (status != "issued" && status != "closed") {
+		return invalid("purchase order must be issued or closed")
+	}
+	if strings.TrimSpace(record.Supplier.SupplierID) != strings.TrimSpace(supplierID) {
+		return invalid("supplier does not match purchase order")
+	}
+	createdBy, createdAt := event.ActorUserID, event.OccurredAt
+	if createdBy == "" {
+		createdBy = record.CreatedBy
+	}
+	if createdAt.IsZero() {
+		createdAt = record.UpdatedAt
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO expense_purchase_links
+		(company_id, expense_id, purchase_order_id, relation_type, created_by, created_at) VALUES (?, ?, ?, 'fulfills', ?, ?)
+		ON CONFLICT(company_id, expense_id) DO UPDATE SET purchase_order_id = excluded.purchase_order_id,
+		created_by = excluded.created_by, created_at = excluded.created_at`,
+		record.CompanyID, record.ID, record.PurchaseOrderID, createdBy, timeString(createdAt))
+	return err
 }
 
 func insertExpense(ctx context.Context, tx *sql.Tx, record expense.Expense) error {
@@ -518,8 +579,12 @@ func idempotencyTx(ctx context.Context, tx *sql.Tx, record expense.Expense, key 
 	if key.Key == "" {
 		return nil
 	}
-	_, err := tx.ExecContext(ctx, `INSERT INTO idempotency_keys (company_id, key, fingerprint, record_id, created_at) VALUES (?, ?, ?, ?, ?)`,
-		record.CompanyID, key.Key, key.Fingerprint, record.ID, timeString(record.UpdatedAt))
+	responseJSON, err := json.Marshal(record)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO idempotency_keys (company_id, key, fingerprint, record_id, created_at, response_json) VALUES (?, ?, ?, ?, ?, ?)`,
+		record.CompanyID, key.Key, key.Fingerprint, record.ID, timeString(record.UpdatedAt), responseJSON)
 	if err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed") {
 		return accounting.ErrConflict
 	}
@@ -530,8 +595,8 @@ func replayTx(ctx context.Context, tx *sql.Tx, companyID string, key accounting.
 	if key.Key == "" {
 		return expense.Expense{}, false, nil
 	}
-	var fingerprint, recordID string
-	err := tx.QueryRowContext(ctx, `SELECT fingerprint, record_id FROM idempotency_keys WHERE company_id = ? AND key = ?`, companyID, key.Key).Scan(&fingerprint, &recordID)
+	var fingerprint, recordID, responseJSON string
+	err := tx.QueryRowContext(ctx, `SELECT fingerprint, record_id, response_json FROM idempotency_keys WHERE company_id = ? AND key = ?`, companyID, key.Key).Scan(&fingerprint, &recordID, &responseJSON)
 	if errors.Is(err, sql.ErrNoRows) {
 		return expense.Expense{}, false, nil
 	}
@@ -540,6 +605,13 @@ func replayTx(ctx context.Context, tx *sql.Tx, companyID string, key accounting.
 	}
 	if fingerprint != key.Fingerprint {
 		return expense.Expense{}, false, accounting.ErrIdempotencyConflict
+	}
+	if responseJSON != "" {
+		var record expense.Expense
+		if err := json.Unmarshal([]byte(responseJSON), &record); err != nil {
+			return expense.Expense{}, false, fmt.Errorf("decode idempotent expense result: %w", err)
+		}
+		return record.Clone(), true, nil
 	}
 	record, err := readExpense(ctx, tx, companyID, recordID)
 	return record, err == nil, err

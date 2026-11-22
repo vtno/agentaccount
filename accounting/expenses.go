@@ -3,12 +3,14 @@ package accounting
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"agentaccount/expense"
 	"agentaccount/party"
+	"agentaccount/purchase"
 )
 
 type Clock interface {
@@ -19,14 +21,23 @@ type IDGenerator interface {
 	NewID() (string, error)
 }
 
+type ExpensePurchaseStore interface {
+	Purchase(ctx context.Context, companyID, id string) (purchase.Order, error)
+}
+
 type Expenses struct {
-	store ExpenseStore
-	clock Clock
-	ids   IDGenerator
+	store     ExpenseStore
+	purchases ExpensePurchaseStore
+	clock     Clock
+	ids       IDGenerator
 }
 
 func NewExpenses(store ExpenseStore, clock Clock, ids IDGenerator) *Expenses {
 	return &Expenses{store: store, clock: clock, ids: ids}
+}
+
+func NewExpensesWithPurchase(store ExpenseStore, purchases PurchaseStore, clock Clock, ids IDGenerator) *Expenses {
+	return &Expenses{store: store, purchases: purchases, clock: clock, ids: ids}
 }
 
 func (s *Expenses) Create(ctx context.Context, actor party.Actor, input expense.Draft, idempotencyKey string) (expense.Expense, error) {
@@ -36,6 +47,10 @@ func (s *Expenses) Create(ctx context.Context, actor party.Actor, input expense.
 	idempotency := makeIdempotency(actor.CompanyID, idempotencyKey, "expense.create", input)
 	if record, ok, err := s.replayed(ctx, actor.CompanyID, idempotency); err != nil || ok {
 		return record, err
+	}
+	input, err := s.validatePurchaseLink(ctx, actor.CompanyID, input)
+	if err != nil {
+		return expense.Expense{}, err
 	}
 	id, err := s.ids.NewID()
 	if err != nil {
@@ -65,6 +80,10 @@ func (s *Expenses) Update(ctx context.Context, actor party.Actor, id string, exp
 		return record, err
 	}
 	before, err := s.store.Expense(ctx, actor.CompanyID, id)
+	if err != nil {
+		return expense.Expense{}, err
+	}
+	input, err = s.validatePurchaseLink(ctx, actor.CompanyID, input)
 	if err != nil {
 		return expense.Expense{}, err
 	}
@@ -156,6 +175,37 @@ func (s *Expenses) Audit(ctx context.Context, actor party.Actor, id string) ([]A
 		return nil, err
 	}
 	return s.store.AuditEvents(ctx, actor.CompanyID, id)
+}
+
+func (s *Expenses) validatePurchaseLink(ctx context.Context, companyID string, input expense.Draft) (expense.Draft, error) {
+	input.PurchaseOrderID = strings.TrimSpace(input.PurchaseOrderID)
+	if input.PurchaseOrderID == "" {
+		return input, nil
+	}
+	invalid := func(message string) error {
+		return expense.NewValidationError(-1, "purchase_order_id", fmt.Errorf("%w: %s", expense.ErrInvalid, message))
+	}
+	if s.purchases == nil {
+		return expense.Draft{}, invalid("purchase order validation is unavailable")
+	}
+	order, err := s.purchases.Purchase(ctx, companyID, input.PurchaseOrderID)
+	if err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return expense.Draft{}, invalid("purchase order must be issued or closed")
+		}
+		return expense.Draft{}, err
+	}
+	if order.CompanyID != companyID || (order.Status != purchase.StatusIssued && order.Status != purchase.StatusClosed) {
+		return expense.Draft{}, invalid("purchase order must be issued or closed")
+	}
+	if strings.TrimSpace(input.Supplier.SupplierID) == "" {
+		input.Supplier = order.Supplier
+		return input, nil
+	}
+	if strings.TrimSpace(input.Supplier.SupplierID) != strings.TrimSpace(order.Supplier.SupplierID) {
+		return expense.Draft{}, invalid("supplier does not match purchase order")
+	}
+	return input, nil
 }
 
 func (s *Expenses) replayed(ctx context.Context, companyID string, idempotency Idempotency) (expense.Expense, bool, error) {

@@ -68,6 +68,7 @@ func (l Line) validate() error {
 
 type Draft struct {
 	Supplier               party.SupplierSnapshot
+	PurchaseOrderID        string
 	DocumentDate           time.Time
 	SupplierDocumentNumber string
 	Project                string
@@ -84,6 +85,7 @@ type Expense struct {
 	Version                uint64
 	Status                 Status
 	Supplier               party.SupplierSnapshot
+	PurchaseOrderID        string
 	DocumentDate           time.Time
 	SupplierDocumentNumber string
 	Project                string
@@ -149,6 +151,7 @@ func (e *Expense) apply(input Draft) error {
 	input.DocumentDate = dateOnly(input.DocumentDate)
 	candidate := *e
 	candidate.Supplier = input.Supplier
+	candidate.PurchaseOrderID = strings.TrimSpace(input.PurchaseOrderID)
 	candidate.DocumentDate = input.DocumentDate
 	candidate.SupplierDocumentNumber = strings.TrimSpace(input.SupplierDocumentNumber)
 	candidate.Project = strings.TrimSpace(input.Project)
