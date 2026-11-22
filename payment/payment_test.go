@@ -184,7 +184,7 @@ func TestPaymentValidation(t *testing.T) {
 		{name: "missing timestamp", id: "pay", actor: "actor", wantField: "created_at", wantLine: -1},
 		{name: "cross company", id: "pay", actor: "actor", now: fixedNow, mutate: func(in *payment.Input) { in.Allocations[0].Target.Document.CompanyID = "other-company" }, wantField: "target.company_id", wantLine: 0},
 		{name: "not approved", id: "pay", actor: "actor", now: fixedNow, mutate: func(in *payment.Input) { in.Allocations[0].Target.Approved = false }, wantField: "target.approved", wantLine: 0},
-		{name: "not expense", id: "pay", actor: "actor", now: fixedNow, mutate: func(in *payment.Input) { in.Allocations[0].Target.Document.Type = "invoice" }, wantField: "target.type", wantLine: 0},
+		{name: "unsupported target", id: "pay", actor: "actor", now: fixedNow, mutate: func(in *payment.Input) { in.Allocations[0].Target.Document.Type = document.TypePurchaseOrder }, wantField: "target.type", wantLine: 0},
 		{name: "missing document ID", id: "pay", actor: "actor", now: fixedNow, mutate: func(in *payment.Input) { in.Allocations[0].Target.Document.ID = "" }, wantField: "target.id", wantLine: 0},
 		{name: "nonpositive gross", id: "pay", actor: "actor", now: fixedNow, mutate: func(in *payment.Input) { in.Allocations[0].Target.Gross = 0 }, wantField: "target.gross", wantLine: 0},
 		{name: "zero allocation cash", id: "pay", actor: "actor", now: fixedNow, mutate: func(in *payment.Input) { in.Allocations[0].Cash = 0 }, wantField: "cash", wantLine: 0},

@@ -11,13 +11,16 @@ import (
 )
 
 var (
-	ErrInvalid         = errors.New("invalid supplier payment")
-	ErrAlreadyReversed = errors.New("supplier payment is already reversed")
+	ErrInvalid         = errors.New("invalid payment")
+	ErrAlreadyReversed = errors.New("payment is already reversed")
 )
 
 type Direction string
 
-const DirectionOutgoing Direction = "outgoing"
+const (
+	DirectionIncoming Direction = "incoming"
+	DirectionOutgoing Direction = "outgoing"
+)
 
 type Kind string
 
@@ -37,6 +40,7 @@ const (
 type Target struct {
 	Document                  document.Ref
 	Approved                  bool
+	Issued                    bool
 	Gross                     money.Money
 	ExpectedWithholding       money.Money
 	PriorCash                 money.Money
@@ -53,13 +57,14 @@ type AllocationInput struct {
 }
 
 type Input struct {
-	CompanyID      string
-	PaymentDate    time.Time
-	Method         string
-	Reference      string
-	Cash           money.Money
-	IdempotencyKey string
-	Allocations    []AllocationInput
+	CompanyID        string
+	PaymentDate      time.Time
+	Method           string
+	PaymentAccountID string
+	Reference        string
+	Cash             money.Money
+	IdempotencyKey   string
+	Allocations      []AllocationInput
 }
 
 type Allocation struct {
@@ -72,19 +77,20 @@ type Allocation struct {
 }
 
 type Payment struct {
-	ID             string
-	CompanyID      string
-	Kind           Kind
-	Direction      Direction
-	PaymentDate    time.Time
-	Method         string
-	Reference      string
-	Cash           money.Money
-	IdempotencyKey string
-	Allocations    []Allocation
-	CreatedBy      string
-	CreatedAt      time.Time
-	Reversal       *Reversal
+	ID               string
+	CompanyID        string
+	Kind             Kind
+	Direction        Direction
+	PaymentDate      time.Time
+	Method           string
+	PaymentAccountID string
+	Reference        string
+	Cash             money.Money
+	IdempotencyKey   string
+	Allocations      []Allocation
+	CreatedBy        string
+	CreatedAt        time.Time
+	Reversal         *Reversal
 }
 
 type Reversal struct {
@@ -106,14 +112,18 @@ type Balance struct {
 }
 
 func New(id string, input Input, actorID string, now time.Time) (Payment, error) {
-	return newRecord(id, input, actorID, now, KindCashPayment)
+	return newRecord(id, input, actorID, now, KindCashPayment, DirectionOutgoing)
+}
+
+func NewIncoming(id string, input Input, actorID string, now time.Time) (Payment, error) {
+	return newRecord(id, input, actorID, now, KindCashPayment, DirectionIncoming)
 }
 
 func NewWithholdingSettlement(id string, input Input, actorID string, now time.Time) (Payment, error) {
-	return newRecord(id, input, actorID, now, KindWithholdingSettlement)
+	return newRecord(id, input, actorID, now, KindWithholdingSettlement, "")
 }
 
-func newRecord(id string, input Input, actorID string, now time.Time, kind Kind) (Payment, error) {
+func newRecord(id string, input Input, actorID string, now time.Time, kind Kind, direction Direction) (Payment, error) {
 	switch {
 	case strings.TrimSpace(id) == "":
 		return Payment{}, validationError(-1, "id", "payment ID is required")
@@ -125,8 +135,10 @@ func newRecord(id string, input Input, actorID string, now time.Time, kind Kind)
 		return Payment{}, validationError(-1, "method", "payment method is required")
 	case kind == KindWithholdingSettlement && strings.TrimSpace(input.Method) != "":
 		return Payment{}, validationError(-1, "method", "withholding settlement must not have a payment method")
-	case strings.TrimSpace(input.Reference) == "":
+	case direction == DirectionOutgoing && strings.TrimSpace(input.Reference) == "":
 		return Payment{}, validationError(-1, "reference", "payment reference is required")
+	case direction == DirectionIncoming && input.PaymentAccountID != "" && strings.TrimSpace(input.PaymentAccountID) == "":
+		return Payment{}, validationError(-1, "payment_account_id", "payment account ID must not be blank")
 	case kind == KindCashPayment && input.Cash <= 0:
 		return Payment{}, validationError(-1, "cash", "payment cash must be greater than zero")
 	case kind == KindWithholdingSettlement && input.Cash != 0:
@@ -142,13 +154,13 @@ func newRecord(id string, input Input, actorID string, now time.Time, kind Kind)
 	}
 
 	record := Payment{
-		ID: strings.TrimSpace(id), CompanyID: strings.TrimSpace(input.CompanyID), Kind: kind,
-		PaymentDate: dateOnly(input.PaymentDate), Reference: strings.TrimSpace(input.Reference), Cash: input.Cash,
+		ID: strings.TrimSpace(id), CompanyID: strings.TrimSpace(input.CompanyID), Kind: kind, Direction: direction,
+		PaymentDate: dateOnly(input.PaymentDate), PaymentAccountID: strings.TrimSpace(input.PaymentAccountID),
+		Reference: strings.TrimSpace(input.Reference), Cash: input.Cash,
 		IdempotencyKey: strings.TrimSpace(input.IdempotencyKey), CreatedBy: strings.TrimSpace(actorID), CreatedAt: now.UTC(),
 		Allocations: make([]Allocation, len(input.Allocations)),
 	}
 	if kind == KindCashPayment {
-		record.Direction = DirectionOutgoing
 		record.Method = strings.TrimSpace(input.Method)
 	}
 
@@ -169,6 +181,10 @@ func newRecord(id string, input Input, actorID string, now time.Time, kind Kind)
 			return Payment{}, validationError(i, "allocated_at", "allocation timestamp is required")
 		case item.Target.Document.CompanyID != record.CompanyID:
 			return Payment{}, validationError(i, "target.company_id", "target must belong to the payment company")
+		case direction == DirectionIncoming && item.Target.Document.Type != document.TypeInvoice:
+			return Payment{}, validationError(i, "target.type", "incoming payment target must be an invoice")
+		case direction == DirectionOutgoing && item.Target.Document.Type != document.TypeExpense:
+			return Payment{}, validationError(i, "target.type", "outgoing payment target must be an expense")
 		case kind == KindCashPayment && item.Cash <= 0:
 			return Payment{}, validationError(i, "cash", "allocated cash must be greater than zero")
 		case kind == KindWithholdingSettlement && item.Cash != 0:
@@ -318,14 +334,16 @@ func (p *Payment) Reverse(id, actorID, reason string, now time.Time) (Reversal, 
 
 func validateTarget(target Target, allocation int) error {
 	switch {
-	case target.Document.Type != document.TypeExpense:
-		return validationError(allocation, "target.type", "payment target must be an expense")
+	case target.Document.Type != document.TypeExpense && target.Document.Type != document.TypeInvoice:
+		return validationError(allocation, "target.type", "payment target must be an expense or invoice")
 	case strings.TrimSpace(target.Document.ID) == "":
 		return validationError(allocation, "target.id", "target document ID is required")
 	case strings.TrimSpace(target.Document.CompanyID) == "":
 		return validationError(allocation, "target.company_id", "target company ID is required")
-	case !target.Approved:
+	case target.Document.Type == document.TypeExpense && !target.Approved:
 		return validationError(allocation, "target.approved", "payment target must be approved")
+	case target.Document.Type == document.TypeInvoice && !target.Issued:
+		return validationError(allocation, "target.issued", "payment target must be issued")
 	case target.Gross <= 0:
 		return validationError(allocation, "target.gross", "target gross must be greater than zero")
 	case target.ExpectedWithholding < 0:

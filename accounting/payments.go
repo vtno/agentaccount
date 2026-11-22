@@ -44,18 +44,19 @@ type PaymentAuditEvent struct {
 }
 
 type PaymentMaterial struct {
-	Status      string                      `json:"status"`
-	Revision    uint64                      `json:"revision"`
-	Kind        payment.Kind                `json:"kind"`
-	Direction   payment.Direction           `json:"direction"`
-	PaymentDate string                      `json:"payment_date"`
-	Method      string                      `json:"method"`
-	Reference   string                      `json:"reference"`
-	Cash        string                      `json:"cash"`
-	CreatedBy   string                      `json:"created_by"`
-	CreatedAt   string                      `json:"created_at"`
-	Allocations []PaymentMaterialAllocation `json:"allocations"`
-	Reversal    *PaymentMaterialReversal    `json:"reversal,omitempty"`
+	Status           string                      `json:"status"`
+	Revision         uint64                      `json:"revision"`
+	Kind             payment.Kind                `json:"kind"`
+	Direction        payment.Direction           `json:"direction"`
+	PaymentDate      string                      `json:"payment_date"`
+	Method           string                      `json:"method"`
+	PaymentAccountID string                      `json:"payment_account_id,omitempty"`
+	Reference        string                      `json:"reference"`
+	Cash             string                      `json:"cash"`
+	CreatedBy        string                      `json:"created_by"`
+	CreatedAt        string                      `json:"created_at"`
+	Allocations      []PaymentMaterialAllocation `json:"allocations"`
+	Reversal         *PaymentMaterialReversal    `json:"reversal,omitempty"`
 }
 
 type PaymentMaterialAllocation struct {
@@ -221,6 +222,9 @@ func (s *Payments) Reverse(ctx context.Context, actor party.Actor, paymentID, re
 	if err != nil {
 		return payment.Payment{}, err
 	}
+	if before.Direction == payment.DirectionIncoming {
+		return payment.Payment{}, ErrNotFound
+	}
 	targets := make([]payment.Target, len(before.Allocations))
 	for i, allocation := range before.Allocations {
 		target, err := s.store.PaymentTarget(ctx, actor.CompanyID, allocation.Document.ID)
@@ -252,7 +256,14 @@ func (s *Payments) Get(ctx context.Context, actor party.Actor, id string) (payme
 	if !actor.Authenticated() {
 		return payment.Payment{}, ErrPaymentPermission
 	}
-	return s.store.Payment(ctx, actor.CompanyID, id)
+	record, err := s.store.Payment(ctx, actor.CompanyID, id)
+	if err != nil {
+		return payment.Payment{}, err
+	}
+	if record.Direction == payment.DirectionIncoming {
+		return payment.Payment{}, ErrNotFound
+	}
+	return record, nil
 }
 
 func (s *Payments) History(ctx context.Context, actor party.Actor, expenseID string) ([]payment.Payment, error) {
@@ -307,8 +318,8 @@ func PaymentMaterialFor(record payment.Payment) PaymentMaterial {
 	status, revision := "recorded", uint64(1)
 	material := PaymentMaterial{
 		Status: status, Revision: revision, Kind: record.Kind, Direction: record.Direction,
-		PaymentDate: record.PaymentDate.Format("2006-01-02"), Method: record.Method, Reference: record.Reference,
-		Cash: record.Cash.String(), CreatedBy: record.CreatedBy, CreatedAt: timeStringForAudit(record.CreatedAt),
+		PaymentDate: record.PaymentDate.Format("2006-01-02"), Method: record.Method, PaymentAccountID: record.PaymentAccountID,
+		Reference: record.Reference, Cash: record.Cash.String(), CreatedBy: record.CreatedBy, CreatedAt: timeStringForAudit(record.CreatedAt),
 		Allocations: paymentMaterialAllocations(record.Allocations),
 	}
 	if record.Reversal != nil {

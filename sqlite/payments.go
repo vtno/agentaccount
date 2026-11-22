@@ -38,9 +38,13 @@ func paymentTarget(ctx context.Context, q querier, companyID, expenseID string) 
 	}
 	var cash, confirmed int64
 	err = q.QueryRowContext(ctx, `SELECT COALESCE(SUM(cash_satang), 0), COALESCE(SUM(confirmed_withholding_satang), 0) FROM (
-		SELECT cash_satang, confirmed_withholding_satang FROM payment_allocations WHERE company_id = ? AND document_id = ?
+		SELECT a.cash_satang, a.confirmed_withholding_satang FROM payment_allocations a
+		JOIN payments p ON p.company_id = a.company_id AND p.id = a.payment_id
+		WHERE a.company_id = ? AND a.document_type = 'expense' AND a.document_id = ? AND p.direction IN ('outgoing', '')
 		UNION ALL
-		SELECT cash_satang, confirmed_withholding_satang FROM payment_reversal_allocations WHERE company_id = ? AND document_id = ?
+		SELECT r.cash_satang, r.confirmed_withholding_satang FROM payment_reversal_allocations r
+		JOIN payments p ON p.company_id = r.company_id AND p.id = r.payment_id
+		WHERE r.company_id = ? AND r.document_id = ? AND p.direction IN ('outgoing', '')
 	)`, companyID, expenseID, companyID, expenseID).Scan(&cash, &confirmed)
 	if err != nil {
 		return payment.Target{}, err
@@ -57,9 +61,9 @@ func readPayment(ctx context.Context, q querier, companyID, id string) (payment.
 	var record payment.Payment
 	var kind, direction, paymentDate, createdAt string
 	var cash int64
-	err := q.QueryRowContext(ctx, `SELECT id, company_id, kind, direction, payment_date, method, reference, cash_satang,
+	err := q.QueryRowContext(ctx, `SELECT id, company_id, kind, direction, payment_date, method, payment_account_id, reference, cash_satang,
 		idempotency_key, created_by, created_at FROM payments WHERE company_id = ? AND id = ?`, companyID, id).
-		Scan(&record.ID, &record.CompanyID, &kind, &direction, &paymentDate, &record.Method, &record.Reference, &cash,
+		Scan(&record.ID, &record.CompanyID, &kind, &direction, &paymentDate, &record.Method, &record.PaymentAccountID, &record.Reference, &cash,
 			&record.IdempotencyKey, &record.CreatedBy, &createdAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return payment.Payment{}, accounting.ErrNotFound
@@ -74,7 +78,7 @@ func readPayment(ctx context.Context, q querier, companyID, id string) (payment.
 	if record.CreatedAt, err = time.Parse(time.RFC3339Nano, createdAt); err != nil {
 		return payment.Payment{}, err
 	}
-	rows, err := q.QueryContext(ctx, `SELECT id, document_id, allocated_at, cash_satang, confirmed_withholding_satang, withholding_reference
+	rows, err := q.QueryContext(ctx, `SELECT id, document_id, document_type, allocated_at, cash_satang, confirmed_withholding_satang, withholding_reference
 		FROM payment_allocations WHERE company_id = ? AND payment_id = ? ORDER BY allocation_index`, companyID, id)
 	if err != nil {
 		return payment.Payment{}, err
@@ -92,8 +96,9 @@ func readPayment(ctx context.Context, q querier, companyID, id string) (payment.
 		if reversal.ReversedAt, err = time.Parse(time.RFC3339Nano, reversedAt); err != nil {
 			return payment.Payment{}, err
 		}
-		rows, err := q.QueryContext(ctx, `SELECT allocation_id, document_id, allocated_at, cash_satang, confirmed_withholding_satang, withholding_reference
-			FROM payment_reversal_allocations WHERE company_id = ? AND payment_id = ? ORDER BY allocation_index`, companyID, id)
+		rows, err := q.QueryContext(ctx, `SELECT r.allocation_id, r.document_id, a.document_type, r.allocated_at, r.cash_satang, r.confirmed_withholding_satang, r.withholding_reference
+			FROM payment_reversal_allocations r JOIN payment_allocations a ON a.company_id = r.company_id AND a.payment_id = r.payment_id AND a.id = r.allocation_id
+			WHERE r.company_id = ? AND r.payment_id = ? ORDER BY r.allocation_index`, companyID, id)
 		if err != nil {
 			return payment.Payment{}, err
 		}
@@ -115,14 +120,14 @@ func scanPaymentAllocations(rows *sql.Rows, companyID string) ([]payment.Allocat
 		var allocation payment.Allocation
 		var allocatedAt string
 		var cash, withholding int64
-		if err := rows.Scan(&allocation.ID, &allocation.Document.ID, &allocatedAt, &cash, &withholding, &allocation.WithholdingReference); err != nil {
+		if err := rows.Scan(&allocation.ID, &allocation.Document.ID, &allocation.Document.Type, &allocatedAt, &cash, &withholding, &allocation.WithholdingReference); err != nil {
 			return nil, err
 		}
 		var err error
 		if allocation.AllocatedAt, err = time.Parse(time.RFC3339Nano, allocatedAt); err != nil {
 			return nil, err
 		}
-		allocation.Document.CompanyID, allocation.Document.Type = companyID, document.TypeExpense
+		allocation.Document.CompanyID = companyID
 		allocation.Cash, allocation.ConfirmedWithholding = money.THB(cash), money.THB(withholding)
 		result = append(result, allocation)
 	}
@@ -130,8 +135,8 @@ func scanPaymentAllocations(rows *sql.Rows, companyID string) ([]payment.Allocat
 }
 
 func (s *Store) PaymentHistory(ctx context.Context, companyID, expenseID string) ([]payment.Payment, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT p.id FROM payments p WHERE p.company_id = ? AND EXISTS (
-		SELECT 1 FROM payment_allocations a WHERE a.company_id = p.company_id AND a.payment_id = p.id AND a.document_id = ?
+	rows, err := s.db.QueryContext(ctx, `SELECT p.id FROM payments p WHERE p.company_id = ? AND p.direction IN ('outgoing', '') AND EXISTS (
+		SELECT 1 FROM payment_allocations a WHERE a.company_id = p.company_id AND a.payment_id = p.id AND a.document_type = 'expense' AND a.document_id = ?
 	) ORDER BY p.payment_date, p.id`, companyID, expenseID)
 	if err != nil {
 		return nil, err
@@ -191,19 +196,22 @@ func (s *Store) RecordPayment(ctx context.Context, record payment.Payment, targe
 	if err := validatePaymentTargetsTx(ctx, tx, record.CompanyID, targets); err != nil {
 		return payment.Payment{}, err
 	}
+	if err := validatePaymentAccountTx(ctx, tx, record); err != nil {
+		return payment.Payment{}, err
+	}
 	if record.Reversal != nil {
 		return payment.Payment{}, fmt.Errorf("%w: a new payment cannot already be reversed", payment.ErrInvalid)
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO payments (id, company_id, revision, status, kind, direction, payment_date, method,
-		reference, cash_satang, idempotency_key, created_by, created_at) VALUES (?, ?, 1, 'recorded', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		record.ID, record.CompanyID, record.Kind, record.Direction, dateString(record.PaymentDate), record.Method, record.Reference,
+		payment_account_id, reference, cash_satang, idempotency_key, created_by, created_at) VALUES (?, ?, 1, 'recorded', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		record.ID, record.CompanyID, record.Kind, record.Direction, dateString(record.PaymentDate), record.Method, record.PaymentAccountID, record.Reference,
 		record.Cash.Satang(), record.IdempotencyKey, record.CreatedBy, timeString(record.CreatedAt)); err != nil {
 		return payment.Payment{}, paymentConstraintError(err)
 	}
 	for i, allocation := range record.Allocations {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO payment_allocations (id, company_id, payment_id, document_id, allocation_index,
-			allocated_at, cash_satang, confirmed_withholding_satang, withholding_reference) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			allocation.ID, record.CompanyID, record.ID, allocation.Document.ID, i, timeString(allocation.AllocatedAt),
+		if _, err := tx.ExecContext(ctx, `INSERT INTO payment_allocations (id, company_id, payment_id, document_id, document_type, allocation_index,
+			allocated_at, cash_satang, confirmed_withholding_satang, withholding_reference) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			allocation.ID, record.CompanyID, record.ID, allocation.Document.ID, allocation.Document.Type, i, timeString(allocation.AllocatedAt),
 			allocation.Cash.Satang(), allocation.ConfirmedWithholding.Satang(), allocation.WithholdingReference); err != nil {
 			return payment.Payment{}, paymentConstraintError(err)
 		}
@@ -333,7 +341,16 @@ func reversalValidationError(allocation int, field, format string, args ...any) 
 
 func validatePaymentTargetsTx(ctx context.Context, tx *sql.Tx, companyID string, targets []payment.Target) error {
 	for _, expected := range targets {
-		current, err := paymentTarget(ctx, tx, companyID, expected.Document.ID)
+		var current payment.Target
+		var err error
+		switch expected.Document.Type {
+		case document.TypeExpense:
+			current, err = paymentTarget(ctx, tx, companyID, expected.Document.ID)
+		case document.TypeInvoice:
+			current, err = incomingPaymentTarget(ctx, tx, companyID, expected.Document.ID)
+		default:
+			return payment.NewValidationError(-1, "target.type", fmt.Errorf("%w: unsupported payment target", payment.ErrInvalid))
+		}
 		if err != nil {
 			return err
 		}
@@ -342,6 +359,21 @@ func validatePaymentTargetsTx(ctx context.Context, tx *sql.Tx, companyID string,
 		}
 	}
 	return nil
+}
+
+func validatePaymentAccountTx(ctx context.Context, tx *sql.Tx, record payment.Payment) error {
+	if record.PaymentAccountID == "" {
+		return nil
+	}
+	if record.Direction != payment.DirectionIncoming {
+		return payment.NewValidationError(-1, "payment_account_id", fmt.Errorf("%w: payment accounts are supported for incoming payments", payment.ErrInvalid))
+	}
+	var exists int
+	err := tx.QueryRowContext(ctx, `SELECT 1 FROM payment_accounts WHERE company_id = ? AND id = ?`, record.CompanyID, record.PaymentAccountID).Scan(&exists)
+	if errors.Is(err, sql.ErrNoRows) {
+		return payment.NewValidationError(-1, "payment_account_id", fmt.Errorf("%w: payment account must belong to the payment company", payment.ErrInvalid))
+	}
+	return err
 }
 
 func paymentConstraintError(err error) error {
@@ -449,9 +481,13 @@ func (s *Store) PaymentAuditEvents(ctx context.Context, companyID, paymentID str
 }
 
 const payableBase = `WITH allocation_effects AS (
-	SELECT company_id, document_id, cash_satang, confirmed_withholding_satang FROM payment_allocations
+	SELECT a.company_id, a.document_id, a.cash_satang, a.confirmed_withholding_satang FROM payment_allocations a
+	JOIN payments p ON p.company_id = a.company_id AND p.id = a.payment_id
+	WHERE a.document_type = 'expense' AND p.direction IN ('outgoing', '')
 	UNION ALL
-	SELECT company_id, document_id, cash_satang, confirmed_withholding_satang FROM payment_reversal_allocations
+	SELECT r.company_id, r.document_id, r.cash_satang, r.confirmed_withholding_satang FROM payment_reversal_allocations r
+	JOIN payments p ON p.company_id = r.company_id AND p.id = r.payment_id
+	WHERE p.direction IN ('outgoing', '')
 ), payable_totals AS (
 	SELECT company_id, document_id, SUM(cash_satang) AS cash_paid, SUM(confirmed_withholding_satang) AS confirmed_withholding
 	FROM allocation_effects GROUP BY company_id, document_id

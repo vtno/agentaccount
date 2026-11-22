@@ -30,6 +30,7 @@ type Store struct {
 var (
 	_ accounting.ExpenseStore         = (*Store)(nil)
 	_ accounting.PaymentStore         = (*Store)(nil)
+	_ accounting.IncomingPaymentStore = (*Store)(nil)
 	_ accounting.CompanySettingsStore = (*Store)(nil)
 )
 
