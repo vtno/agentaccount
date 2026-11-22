@@ -1,0 +1,75 @@
+package sqlite
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	"agentaccount/party"
+)
+
+var _ party.ContactStore = (*Store)(nil)
+
+func (s *Store) ListContacts(ctx context.Context, companyID string) ([]party.Contact, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id, company_id, role, legal_name, display_name, tax_id, branch, address,
+		email, phone, default_payment_terms, version, created_at, updated_at FROM contacts
+		WHERE company_id = ? ORDER BY display_name, legal_name, id`, companyID)
+	if err != nil {
+		return nil, fmt.Errorf("list contacts: %w", err)
+	}
+	defer rows.Close()
+	contacts := make([]party.Contact, 0)
+	for rows.Next() {
+		contact, err := scanContact(rows)
+		if err != nil {
+			return nil, err
+		}
+		contacts = append(contacts, contact)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return contacts, nil
+}
+
+func (s *Store) CreateContact(ctx context.Context, contact party.Contact) (party.Contact, error) {
+	contact = contact.Normalize()
+	if err := contact.Validate(); err != nil {
+		return party.Contact{}, err
+	}
+	_, err := s.db.ExecContext(ctx, `INSERT INTO contacts (id, company_id, role, legal_name, display_name, tax_id, branch,
+		address, email, phone, default_payment_terms, version, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		contact.ID, contact.CompanyID, contact.Role, contact.LegalName, contact.DisplayName, contact.TaxID, contact.Branch,
+		contact.Address, contact.Email, contact.Phone, contact.DefaultPaymentTerms, contact.Version,
+		timeString(contact.CreatedAt), timeString(contact.UpdatedAt))
+	if err != nil {
+		if strings.Contains(err.Error(), "UNIQUE constraint failed") {
+			return party.Contact{}, party.ErrConflict
+		}
+		return party.Contact{}, fmt.Errorf("create contact: %w", err)
+	}
+	return contact, nil
+}
+
+type contactScanner interface {
+	Scan(dest ...any) error
+}
+
+func scanContact(row contactScanner) (party.Contact, error) {
+	var contact party.Contact
+	var createdAt, updatedAt string
+	if err := row.Scan(&contact.ID, &contact.CompanyID, &contact.Role, &contact.LegalName, &contact.DisplayName,
+		&contact.TaxID, &contact.Branch, &contact.Address, &contact.Email, &contact.Phone, &contact.DefaultPaymentTerms,
+		&contact.Version, &createdAt, &updatedAt); err != nil {
+		return party.Contact{}, err
+	}
+	var err error
+	if contact.CreatedAt, err = time.Parse(time.RFC3339Nano, createdAt); err != nil {
+		return party.Contact{}, fmt.Errorf("parse contact creation time: %w", err)
+	}
+	if contact.UpdatedAt, err = time.Parse(time.RFC3339Nano, updatedAt); err != nil {
+		return party.Contact{}, fmt.Errorf("parse contact update time: %w", err)
+	}
+	return contact, contact.Validate()
+}

@@ -1,0 +1,86 @@
+package sqlite
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"testing"
+	"time"
+
+	"agentaccount/party"
+)
+
+type contactTestClock struct{}
+
+func (contactTestClock) Now() time.Time { return testTime }
+
+type contactTestIDs struct{ next int }
+
+func (g *contactTestIDs) NewID() (string, error) {
+	g.next++
+	return fmt.Sprintf("contact-%03d", g.next), nil
+}
+
+func TestContactLifecycleOrderingAndCompanyIsolation(t *testing.T) {
+	ctx := context.Background()
+	store := openTestStore(t)
+	if err := store.CreateCompanyProfile(ctx, companyProfileFixture("company-b")); err != nil {
+		t.Fatal(err)
+	}
+	service := party.NewContacts(store, contactTestClock{}, &contactTestIDs{})
+	preparer := party.Actor{UserID: "preparer", CompanyID: "company-a", Role: party.RolePreparer}
+	second, err := service.Create(ctx, preparer, party.Contact{
+		Role: party.ContactRoleSupplier, LegalName: "บริษัท สมมุติ จำกัด", DisplayName: "Zulu Supplier",
+		TaxID: "0105551111111", Branch: "00000", Address: "1 Fictional Road", Email: "supplier@example.test",
+		Phone: "02-000-0000", DefaultPaymentTerms: "30 days",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := service.Create(ctx, preparer, party.Contact{Role: party.ContactRoleCustomer, LegalName: "Alpha Customer Co.", DisplayName: "Alpha Customer"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.ID == second.ID || first.CompanyID != "company-a" || first.Version != 1 || !first.CreatedAt.Equal(testTime) || !first.UpdatedAt.Equal(testTime) {
+		t.Fatalf("created contacts = %+v, %+v", first, second)
+	}
+	contacts, err := service.List(ctx, party.Actor{UserID: "reader", CompanyID: "company-a", Role: party.RoleApprover})
+	if err != nil || len(contacts) != 2 || contacts[0].ID != first.ID || contacts[1].ID != second.ID {
+		t.Fatalf("ordered contacts = %+v, %v", contacts, err)
+	}
+	got := contacts[1]
+	if got.Role != party.ContactRoleSupplier || got.LegalName != second.LegalName || got.TaxID != second.TaxID ||
+		got.Branch != second.Branch || got.Address != second.Address || got.Email != second.Email || got.Phone != second.Phone ||
+		got.DefaultPaymentTerms != second.DefaultPaymentTerms {
+		t.Fatalf("round trip = %+v", got)
+	}
+	other, err := service.List(ctx, party.Actor{UserID: "other", CompanyID: "company-b", Role: party.RoleOwner})
+	if err != nil || len(other) != 0 {
+		t.Fatalf("cross-company contacts = %+v, %v", other, err)
+	}
+}
+
+func TestContactPersistenceRejectsDuplicateAndInvalidRecords(t *testing.T) {
+	ctx := context.Background()
+	store := openTestStore(t)
+	contact, err := party.NewContact("contact-duplicate", testPreparer, party.Contact{Role: party.ContactRoleBoth, LegalName: "Fictional Partner"}, testTime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.CreateContact(ctx, contact); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.CreateContact(ctx, contact); !errors.Is(err, party.ErrConflict) {
+		t.Fatalf("duplicate contact = %v", err)
+	}
+	invalid := contact
+	invalid.ID = "contact-invalid"
+	invalid.Role = "vendor"
+	if _, err := store.CreateContact(ctx, invalid); !errors.Is(err, party.ErrInvalid) {
+		t.Fatalf("invalid contact = %v", err)
+	}
+	contacts, err := store.ListContacts(ctx, contact.CompanyID)
+	if err != nil || len(contacts) != 1 {
+		t.Fatalf("contacts after rejected writes = %+v, %v", contacts, err)
+	}
+}
