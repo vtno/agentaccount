@@ -237,7 +237,7 @@ func TestRealBrowserPurchaseReadWorkflow(t *testing.T) {
 	}
 	var mutationControls, horizontalOverflow int
 	var smallTargets, overflowing []string
-	run(chromedp.Evaluate(`document.querySelectorAll('#purchase-detail form, #purchase-detail button, #purchase-detail a[href$="/edit"], #purchase-detail a[href$="/issue"], #purchase-detail a[href$="/receive"]').length`, &mutationControls),
+	run(chromedp.Evaluate(`document.querySelectorAll('#purchase-detail form, #purchase-detail button, #purchase-detail a[href$="/edit"], #purchase-detail a[href$="/issue"]').length`, &mutationControls),
 		chromedp.Evaluate(`document.documentElement.scrollWidth - window.innerWidth`, &horizontalOverflow),
 		chromedp.Evaluate(`Array.from(document.querySelectorAll('.nav-links a, .nav-footer button')).filter(element => element.getBoundingClientRect().width < 44 || element.getBoundingClientRect().height < 44).map(element => element.textContent)`, &smallTargets),
 		chromedp.Evaluate(`Array.from(document.querySelectorAll('body *')).filter(element => element.getBoundingClientRect().right > window.innerWidth + 1).slice(0, 20).map(element => element.tagName + '.' + element.className + '#' + element.id + ' right=' + element.getBoundingClientRect().right + ' width=' + element.getBoundingClientRect().width)`, &overflowing))

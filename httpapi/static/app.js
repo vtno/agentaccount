@@ -6,7 +6,7 @@ htmx.config.refreshOnHistoryMiss = true;
 
 document.addEventListener("submit", event => {
   const form = event.target;
-  if (!(form instanceof HTMLFormElement) || form.id !== "purchase-issue-form") {
+  if (!(form instanceof HTMLFormElement) || !form.hasAttribute("data-pending-form")) {
     return;
   }
   if (form.dataset.pending === "true") {
@@ -16,6 +16,7 @@ document.addEventListener("submit", event => {
 
   form.dataset.pending = "true";
   form.setAttribute("aria-busy", "true");
-  form.querySelector("#confirm-issue-purchase").disabled = true;
-  document.querySelector("#purchase-issue-pending").textContent = "Issuing purchase order…";
+  form.querySelector("[data-pending-submit]").disabled = true;
+  document.getElementById(form.dataset.pendingStatus).textContent =
+    form.id === "purchase-receiving-form" ? "Recording goods receipt…" : "Issuing purchase order…";
 }, true);

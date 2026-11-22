@@ -12,6 +12,8 @@ import (
 
 type purchaseLineView struct {
 	lineJSON
+	Index     int
+	Received  string
 	Remaining string
 }
 
@@ -129,7 +131,7 @@ func purchaseSortLabel(value string) string {
 
 func (s *Server) webPurchase(w http.ResponseWriter, r *http.Request, current session, remainder string) {
 	parts := strings.Split(strings.Trim(remainder, "/"), "/")
-	if len(parts) == 2 && parts[0] != "" && (parts[1] == "edit" || parts[1] == "issue") {
+	if len(parts) == 2 && parts[0] != "" && (parts[1] == "edit" || parts[1] == "issue" || parts[1] == "receive") {
 		switch {
 		case parts[1] == "edit" && r.Method == http.MethodGet:
 			s.webPurchaseEdit(w, r, current, parts[0])
@@ -137,6 +139,8 @@ func (s *Server) webPurchase(w http.ResponseWriter, r *http.Request, current ses
 			s.webPurchaseUpdate(w, r, current, parts[0])
 		case parts[1] == "issue" && (r.Method == http.MethodGet || r.Method == http.MethodPost):
 			s.webPurchaseIssue(w, r, current, parts[0])
+		case parts[1] == "receive" && (r.Method == http.MethodGet || r.Method == http.MethodPost):
+			s.webPurchaseReceive(w, r, current, parts[0])
 		default:
 			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		}
@@ -163,7 +167,7 @@ func (s *Server) webPurchase(w http.ResponseWriter, r *http.Request, current ses
 		return
 	}
 	s.render(w, http.StatusOK, "purchase-detail", pageData{Actor: current.actor, CSRF: current.csrf, Section: "purchases",
-		Purchase: view, PurchaseCanIssue: record.CanIssue(), PurchaseLines: lines, PurchaseAudit: fromPurchaseAudit(events)})
+		Purchase: view, PurchaseCanIssue: record.CanIssue(), PurchaseCanReceive: record.CanReceive(), PurchaseLines: lines, PurchaseAudit: fromPurchaseAudit(events)})
 }
 
 func purchaseView(record purchase.Order, actor party.Actor) (purchaseOrderJSON, error) {
@@ -191,7 +195,11 @@ func purchaseDetailView(record purchase.Order, actor party.Actor) (purchaseOrder
 		if !ok {
 			return purchaseOrderJSON{}, nil, fmt.Errorf("remaining quantity missing for purchase line %d", line.Number)
 		}
-		lines[i] = purchaseLineView{lineJSON: view.Lines[i], Remaining: quantity.String()}
+		received, err := line.Quantity.Sub(quantity)
+		if err != nil {
+			return purchaseOrderJSON{}, nil, err
+		}
+		lines[i] = purchaseLineView{lineJSON: view.Lines[i], Index: i, Received: received.String(), Remaining: quantity.String()}
 	}
 	return view, lines, nil
 }
