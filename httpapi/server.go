@@ -134,6 +134,10 @@ func (s *Server) web(w http.ResponseWriter, r *http.Request) {
 	}
 	path := strings.TrimSuffix(r.URL.Path, "/")
 	switch {
+	case path == "/settings/company" && s.settings != nil:
+		s.webSettingsCompany(w, r, current)
+	case strings.HasPrefix(path, "/settings/numbering/") && s.settings != nil:
+		s.webSettingsNumbering(w, r, current, strings.TrimPrefix(path, "/settings/numbering/"))
 	case path == "/payables" && r.Method == http.MethodGet && s.payments != nil:
 		s.webPayables(w, r, current, false)
 	case path == "/payables/outstanding" && r.Method == http.MethodGet && s.payments != nil:
