@@ -46,7 +46,7 @@ func (s *Sales) Create(ctx context.Context, actor party.Actor, input sales.Draft
 	if err != nil {
 		return sales.Document{}, err
 	}
-	event, err := s.salesAudit(actor, record, "sales.create", idempotency.Key)
+	event, err := s.salesAudit(actor, record, "sales.create", MaterialState{}, MaterialSales(record), idempotency.Key)
 	if err != nil {
 		return sales.Document{}, err
 	}
@@ -93,14 +93,14 @@ func (s *Sales) Update(ctx context.Context, actor party.Actor, id string, expect
 	if err := record.Edit(actor, expectedVersion, input, s.clock.Now()); err != nil {
 		return sales.Document{}, err
 	}
-	event, err := s.salesAudit(actor, record, "sales.update", idempotency.Key)
+	event, err := s.salesAudit(actor, record, "sales.update", MaterialSales(before), MaterialSales(record), idempotency.Key)
 	if err != nil {
 		return sales.Document{}, err
 	}
 	return s.store.UpdateSale(ctx, record, before.Version, SalesRegistryFor(record), event, idempotency)
 }
 
-func (s *Sales) salesAudit(actor party.Actor, record sales.Document, action, requestID string) (AuditEvent, error) {
+func (s *Sales) salesAudit(actor party.Actor, record sales.Document, action string, before, after MaterialState, requestID string) (AuditEvent, error) {
 	id, err := s.ids.NewID()
 	if err != nil {
 		return AuditEvent{}, fmt.Errorf("generate audit ID: %w", err)
@@ -109,8 +109,7 @@ func (s *Sales) salesAudit(actor party.Actor, record sales.Document, action, req
 	return AuditEvent{
 		ID: id, CompanyID: actor.CompanyID, AggregateType: "sales_document", AggregateID: record.ID,
 		Action: action, ActorUserID: userID, AgentID: agentID, RequestID: requestID,
-		After:      MaterialState{Status: expense.Status(record.Status), Version: record.Version},
-		OccurredAt: record.UpdatedAt,
+		Before: before, After: after, OccurredAt: record.UpdatedAt,
 	}, nil
 }
 
@@ -118,5 +117,48 @@ func SalesRegistryFor(record sales.Document) RegistryEntry {
 	return RegistryEntry{
 		ID: "registry-sales-" + record.ID, CompanyID: record.CompanyID, RecordType: "sales_document", RecordID: record.ID,
 		Status: string(record.Status), OccurredOn: record.DocumentDate, SourceRevision: record.Version,
+	}
+}
+
+func MaterialSales(record sales.Document) MaterialState {
+	totals, _ := record.Totals()
+	lineTotals, _ := record.LineTotals()
+	if len(lineTotals) != len(record.Lines) {
+		lineTotals = make([]sales.LineTotals, len(record.Lines))
+	}
+	lines := make([]MaterialLine, len(record.Lines))
+	for i, line := range record.Lines {
+		lines[i] = MaterialLine{
+			Number: line.Number, Description: line.Description, Quantity: line.Quantity.String(), Unit: line.Unit,
+			UnitPrice: line.UnitPrice.String(), UnitPriceSet: line.UnitPriceSet || line.UnitPrice != 0,
+			Discount: line.Discount.String(), VATTreatment: string(line.VATTreatment), VATRate: line.VATRate.String(),
+			VATRateSet: line.VATRateSet || line.VATRate != 0, Subtotal: lineTotals[i].Subtotal.String(),
+			TaxableBase: lineTotals[i].Base.String(), VAT: lineTotals[i].VAT.String(), Gross: lineTotals[i].Gross.String(),
+		}
+	}
+	internalNotes := ""
+	if record.InternalNotes != "" {
+		internalNotes = "[redacted]"
+	}
+	documentDate, dueDate := "", ""
+	if !record.DocumentDate.IsZero() {
+		documentDate = record.DocumentDate.Format("2006-01-02")
+	}
+	if !record.DueDate.IsZero() {
+		dueDate = record.DueDate.Format("2006-01-02")
+	}
+	return MaterialState{
+		Status: expense.Status(record.Status), DocumentType: string(record.Type), Version: record.Version,
+		DocumentDate: documentDate, DueDate: dueDate, Project: record.ProjectID, Reference: record.Reference,
+		Remarks: record.Remarks, InternalNotes: internalNotes, WithholdingRate: record.WithholdingRate.String(),
+		RoundingPolicy: record.RoundingPolicy, Lines: lines, CreatedBy: record.CreatedBy,
+		Customer: MaterialCustomer{
+			CustomerID: record.Customer.CustomerID, LegalName: record.Customer.LegalName, TaxID: record.Customer.TaxID,
+			Branch: record.Customer.Branch, Email: record.Customer.Email, Phone: record.Customer.Phone,
+		},
+		Totals: MaterialTotals{
+			Subtotal: totals.Subtotal.String(), Discount: totals.Discount.String(), TaxableBase: totals.TaxableBase.String(),
+			VAT: totals.VAT.String(), Gross: totals.Gross.String(), Withholding: totals.Withholding.String(), Net: totals.Net.String(),
+		},
 	}
 }

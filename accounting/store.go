@@ -31,6 +31,7 @@ type MaterialState struct {
 	CompanyProfile  *MaterialCompanyProfile  `json:"company_profile,omitempty"`
 	NumberingPolicy *MaterialNumberingPolicy `json:"numbering_policy,omitempty"`
 	Status          expense.Status           `json:"status"`
+	DocumentType    string                   `json:"document_type,omitempty"`
 	Version         uint64                   `json:"version"`
 	DocumentNumber  string                   `json:"document_number"`
 	DocumentDate    string                   `json:"document_date"`
@@ -39,6 +40,7 @@ type MaterialState struct {
 	CreditDays      int                      `json:"credit_days"`
 	Warehouse       string                   `json:"warehouse"`
 	Supplier        MaterialSupplier         `json:"supplier"`
+	Customer        MaterialCustomer         `json:"customer,omitempty"`
 	PurchaseOrderID string                   `json:"purchase_order_id"`
 	Issuer          *MaterialIssuer          `json:"issuer,omitempty"`
 	IssuedAt        string                   `json:"issued_at,omitempty"`
@@ -116,6 +118,15 @@ type MaterialSupplier struct {
 	LegalName  string `json:"legal_name"`
 	TaxID      string `json:"tax_id"`
 	Branch     string `json:"branch"`
+}
+
+type MaterialCustomer struct {
+	CustomerID string `json:"customer_id"`
+	LegalName  string `json:"legal_name"`
+	TaxID      string `json:"tax_id"`
+	Branch     string `json:"branch"`
+	Email      string `json:"email"`
+	Phone      string `json:"phone"`
 }
 
 type MaterialIssuer struct {

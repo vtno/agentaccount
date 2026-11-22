@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"agentaccount/accounting"
+	"agentaccount/masterdata"
 	"agentaccount/money"
 	"agentaccount/party"
 	"agentaccount/sales"
@@ -32,6 +33,7 @@ func TestSalesDraftSQLiteRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Close()
+	createSalesReferenceFixtures(t, store, "company-1", "customer-1", "project-1", party.ContactRoleCustomer)
 	service := accounting.NewSales(store, salesClock{time.Date(2026, 11, 22, 9, 0, 0, 0, time.UTC)}, &salesIDs{})
 	actor := party.Actor{UserID: "preparer", CompanyID: "company-1", Role: party.RolePreparer}
 	quantity, err := money.ParseDecimal("1.5")
@@ -96,5 +98,81 @@ func TestSalesDraftSQLiteRoundTrip(t *testing.T) {
 	events, err := store.AuditEvents(context.Background(), actor.CompanyID, created.ID)
 	if err != nil || len(events) != 2 {
 		t.Fatalf("audit events = %+v, %v", events, err)
+	}
+	updateEvent := events[1]
+	if updateEvent.Before.Reference != input.Reference || updateEvent.After.Reference != updatedInput.Reference ||
+		updateEvent.Before.Version != 1 || updateEvent.After.Version != 2 ||
+		updateEvent.Before.Customer.CustomerID != input.Customer.CustomerID || updateEvent.After.Customer.LegalName != input.Customer.LegalName ||
+		updateEvent.Before.InternalNotes != "[redacted]" || updateEvent.After.InternalNotes != "[redacted]" {
+		t.Fatalf("update audit material = before %+v, after %+v", updateEvent.Before, updateEvent.After)
+	}
+}
+
+func TestSalesDraftReferencesAreCompanyScoped(t *testing.T) {
+	store, err := sqlite.Open(context.Background(), ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	createSalesReferenceFixtures(t, store, "company-1", "customer-1", "project-1", party.ContactRoleCustomer)
+	createSalesReferenceFixtures(t, store, "company-2", "other-customer", "other-project", party.ContactRoleBoth)
+	createSalesReferenceFixtures(t, store, "company-1", "supplier-1", "unused-project", party.ContactRoleSupplier)
+	service := accounting.NewSales(store, salesClock{time.Date(2026, 11, 22, 9, 0, 0, 0, time.UTC)}, &salesIDs{})
+	actor := party.Actor{UserID: "preparer", CompanyID: "company-1", Role: party.RolePreparer}
+	valid := sales.Draft{Type: sales.TypeInvoice, Customer: sales.Customer{CustomerID: "customer-1"}, ProjectID: "project-1"}
+	tests := []struct {
+		name   string
+		mutate func(*sales.Draft)
+	}{
+		{"dangling customer", func(input *sales.Draft) { input.Customer.CustomerID = "missing" }},
+		{"cross-company customer", func(input *sales.Draft) { input.Customer.CustomerID = "other-customer" }},
+		{"supplier-only contact", func(input *sales.Draft) { input.Customer.CustomerID = "supplier-1" }},
+		{"dangling project", func(input *sales.Draft) { input.ProjectID = "missing" }},
+		{"cross-company project", func(input *sales.Draft) { input.ProjectID = "other-project" }},
+	}
+	for _, test := range tests {
+		t.Run("create "+test.name, func(t *testing.T) {
+			input := valid
+			test.mutate(&input)
+			if _, err := service.Create(context.Background(), actor, input, ""); !errors.Is(err, sales.ErrInvalid) {
+				t.Fatalf("create invalid reference = %v", err)
+			}
+		})
+	}
+	created, err := service.Create(context.Background(), actor, valid, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range tests {
+		t.Run("update "+test.name, func(t *testing.T) {
+			input := valid
+			test.mutate(&input)
+			if _, err := service.Update(context.Background(), actor, created.ID, created.Version, input, ""); !errors.Is(err, sales.ErrInvalid) {
+				t.Fatalf("update invalid reference = %v", err)
+			}
+		})
+	}
+	unchanged, err := service.Get(context.Background(), actor, created.ID)
+	if err != nil || unchanged.Version != 1 || unchanged.Customer.CustomerID != "customer-1" || unchanged.ProjectID != "project-1" {
+		t.Fatalf("invalid updates changed record: %+v, %v", unchanged, err)
+	}
+}
+
+func createSalesReferenceFixtures(t *testing.T, store *sqlite.Store, companyID, customerID, projectID string, role party.ContactRole) {
+	t.Helper()
+	now := time.Date(2026, 11, 22, 8, 0, 0, 0, time.UTC)
+	_, err := store.CreateContact(context.Background(), party.Contact{
+		ID: customerID, CompanyID: companyID, Role: role, LegalName: "Reference Contact",
+		Version: 1, CreatedAt: now, UpdatedAt: now,
+	}, party.ContactIdempotency{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = store.CreateProject(context.Background(), masterdata.Project{
+		ID: projectID, CompanyID: companyID, Name: "Reference Project", Code: projectID,
+		Active: true, Version: 1, CreatedAt: now, UpdatedAt: now,
+	}, masterdata.CreateIdempotency{})
+	if err != nil {
+		t.Fatal(err)
 	}
 }

@@ -60,6 +60,9 @@ func (s *Store) UpdateSale(ctx context.Context, record sales.Document, expectedV
 	if replay, ok, err := replaySaleTx(ctx, tx, record.CompanyID, key); err != nil || ok {
 		return replay, err
 	}
+	if err := validateSaleReferences(ctx, tx, record); err != nil {
+		return sales.Document{}, err
+	}
 	totals, err := record.Totals()
 	if err != nil {
 		return sales.Document{}, err
@@ -188,7 +191,34 @@ func insertSaleIdempotency(ctx context.Context, tx *sql.Tx, record sales.Documen
 	return err
 }
 
+func validateSaleReferences(ctx context.Context, tx *sql.Tx, record sales.Document) error {
+	if record.Customer.CustomerID != "" {
+		var role string
+		err := tx.QueryRowContext(ctx, `SELECT role FROM contacts WHERE company_id = ? AND id = ?`, record.CompanyID, record.Customer.CustomerID).Scan(&role)
+		if errors.Is(err, sql.ErrNoRows) || (err == nil && role != "customer" && role != "both") {
+			return sales.NewValidationError(-1, "customer_id", fmt.Errorf("%w: customer must be a same-company customer contact", sales.ErrInvalid))
+		}
+		if err != nil {
+			return err
+		}
+	}
+	if record.ProjectID != "" {
+		var exists int
+		err := tx.QueryRowContext(ctx, `SELECT 1 FROM projects WHERE company_id = ? AND id = ?`, record.CompanyID, record.ProjectID).Scan(&exists)
+		if errors.Is(err, sql.ErrNoRows) {
+			return sales.NewValidationError(-1, "project_id", fmt.Errorf("%w: project must belong to the same company", sales.ErrInvalid))
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func insertSale(ctx context.Context, tx *sql.Tx, record sales.Document) error {
+	if err := validateSaleReferences(ctx, tx, record); err != nil {
+		return err
+	}
 	totals, err := record.Totals()
 	if err != nil {
 		return err
