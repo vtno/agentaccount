@@ -27,6 +27,10 @@ func (s *incomingPreviewStore) IncomingPaymentTarget(_ context.Context, companyI
 	return s.target, nil
 }
 
+func (s *incomingPreviewStore) IncomingPaymentSettlementTarget(ctx context.Context, companyID, invoiceID string) (payment.Target, error) {
+	return s.IncomingPaymentTarget(ctx, companyID, invoiceID)
+}
+
 func TestIncomingPaymentPreviewUsesCurrentIssuedInvoiceBalance(t *testing.T) {
 	store := &incomingPreviewStore{target: payment.Target{
 		Document: document.Ref{ID: "invoice-1", CompanyID: "company-1", Type: document.TypeInvoice},

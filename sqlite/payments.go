@@ -193,7 +193,7 @@ func (s *Store) RecordPayment(ctx context.Context, record payment.Payment, targe
 	if replay, ok, err := replayPaymentTx(ctx, tx, record.CompanyID, key); err != nil || ok {
 		return replay, err
 	}
-	if err := validatePaymentTargetsTx(ctx, tx, record.CompanyID, targets); err != nil {
+	if err := validatePaymentTargetsTx(ctx, tx, record.CompanyID, targets, false); err != nil {
 		return payment.Payment{}, err
 	}
 	if err := validatePaymentAccountTx(ctx, tx, record); err != nil {
@@ -223,6 +223,14 @@ func (s *Store) RecordPayment(ctx context.Context, record payment.Payment, targe
 		return payment.Payment{}, err
 	}
 	if err := paymentIdempotencyTx(ctx, tx, record.CompanyID, record.ID, record.CreatedAt, key); err != nil {
+		if errors.Is(err, accounting.ErrConflict) && key.Key != "" {
+			tx.Rollback()
+			replayed, _, replayErr := replayPaymentTx(ctx, s.db, record.CompanyID, key)
+			if replayErr == nil {
+				return replayed, nil
+			}
+			return payment.Payment{}, replayErr
+		}
 		return payment.Payment{}, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -250,7 +258,7 @@ func (s *Store) ReversePayment(ctx context.Context, record payment.Payment, targ
 	if current.Reversal != nil {
 		return payment.Payment{}, payment.ErrAlreadyReversed
 	}
-	if err := validatePaymentTargetsTx(ctx, tx, record.CompanyID, targets); err != nil {
+	if err := validatePaymentTargetsTx(ctx, tx, record.CompanyID, targets, true); err != nil {
 		return payment.Payment{}, err
 	}
 	reversal := *record.Reversal
@@ -339,7 +347,7 @@ func reversalValidationError(allocation int, field, format string, args ...any) 
 	return payment.NewValidationError(allocation, field, fmt.Errorf("%w: %s", payment.ErrInvalid, fmt.Sprintf(format, args...)))
 }
 
-func validatePaymentTargetsTx(ctx context.Context, tx *sql.Tx, companyID string, targets []payment.Target) error {
+func validatePaymentTargetsTx(ctx context.Context, tx *sql.Tx, companyID string, targets []payment.Target, historicalInvoice bool) error {
 	for _, expected := range targets {
 		var current payment.Target
 		var err error
@@ -347,7 +355,11 @@ func validatePaymentTargetsTx(ctx context.Context, tx *sql.Tx, companyID string,
 		case document.TypeExpense:
 			current, err = paymentTarget(ctx, tx, companyID, expected.Document.ID)
 		case document.TypeInvoice:
-			current, err = incomingPaymentTarget(ctx, tx, companyID, expected.Document.ID)
+			if historicalInvoice {
+				current, err = incomingPaymentSettlementTarget(ctx, tx, companyID, expected.Document.ID)
+			} else {
+				current, err = incomingPaymentTarget(ctx, tx, companyID, expected.Document.ID)
+			}
 		default:
 			return payment.NewValidationError(-1, "target.type", fmt.Errorf("%w: unsupported payment target", payment.ErrInvalid))
 		}
@@ -415,12 +427,12 @@ func paymentIdempotencyTx(ctx context.Context, tx *sql.Tx, companyID, recordID s
 	return err
 }
 
-func replayPaymentTx(ctx context.Context, tx *sql.Tx, companyID string, key accounting.Idempotency) (payment.Payment, bool, error) {
+func replayPaymentTx(ctx context.Context, q querier, companyID string, key accounting.Idempotency) (payment.Payment, bool, error) {
 	if key.Key == "" {
 		return payment.Payment{}, false, nil
 	}
 	var fingerprint, recordID string
-	err := tx.QueryRowContext(ctx, `SELECT fingerprint, record_id FROM idempotency_keys WHERE company_id = ? AND key = ?`, companyID, key.Key).
+	err := q.QueryRowContext(ctx, `SELECT fingerprint, record_id FROM idempotency_keys WHERE company_id = ? AND key = ?`, companyID, key.Key).
 		Scan(&fingerprint, &recordID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return payment.Payment{}, false, nil
@@ -431,7 +443,7 @@ func replayPaymentTx(ctx context.Context, tx *sql.Tx, companyID string, key acco
 	if fingerprint != key.Fingerprint {
 		return payment.Payment{}, false, accounting.ErrIdempotencyConflict
 	}
-	record, err := readPayment(ctx, tx, companyID, recordID)
+	record, err := readPayment(ctx, q, companyID, recordID)
 	return record, err == nil, err
 }
 

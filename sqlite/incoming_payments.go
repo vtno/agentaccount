@@ -16,21 +16,37 @@ func (s *Store) IncomingPaymentTarget(ctx context.Context, companyID, invoiceID 
 	return incomingPaymentTarget(ctx, s.db, companyID, invoiceID)
 }
 
+func (s *Store) IncomingPaymentSettlementTarget(ctx context.Context, companyID, invoiceID string) (payment.Target, error) {
+	return incomingPaymentSettlementTarget(ctx, s.db, companyID, invoiceID)
+}
+
 func incomingPaymentTarget(ctx context.Context, q querier, companyID, invoiceID string) (payment.Target, error) {
+	return incomingPaymentTargetMode(ctx, q, companyID, invoiceID, false)
+}
+
+func incomingPaymentSettlementTarget(ctx context.Context, q querier, companyID, invoiceID string) (payment.Target, error) {
+	return incomingPaymentTargetMode(ctx, q, companyID, invoiceID, true)
+}
+
+func incomingPaymentTargetMode(ctx context.Context, q querier, companyID, invoiceID string, historical bool) (payment.Target, error) {
 	var documentType, status string
+	var issuedAt sql.NullString
 	var gross, withholding int64
-	err := q.QueryRowContext(ctx, `SELECT type, status, gross_satang, withholding_satang FROM sales_documents
-		WHERE company_id = ? AND id = ?`, companyID, invoiceID).Scan(&documentType, &status, &gross, &withholding)
+	err := q.QueryRowContext(ctx, `SELECT type, status, issued_at, gross_satang, withholding_satang FROM sales_documents
+		WHERE company_id = ? AND id = ?`, companyID, invoiceID).Scan(&documentType, &status, &issuedAt, &gross, &withholding)
 	if errors.Is(err, sql.ErrNoRows) {
 		return payment.Target{}, accounting.ErrNotFound
 	}
 	if err != nil {
 		return payment.Target{}, err
 	}
+	issued := documentType == string(sales.TypeInvoice) && status == string(sales.StatusIssued)
+	if historical && documentType == string(sales.TypeInvoice) && status == string(sales.StatusVoid) && issuedAt.Valid {
+		issued = true
+	}
 	target := payment.Target{
 		Document: document.Ref{ID: invoiceID, CompanyID: companyID, Type: document.Type(documentType)},
-		Issued:   documentType == string(sales.TypeInvoice) && status == string(sales.StatusIssued),
-		Gross:    money.THB(gross), ExpectedWithholding: money.THB(withholding),
+		Issued:   issued, Gross: money.THB(gross), ExpectedWithholding: money.THB(withholding),
 	}
 	var cash, confirmed int64
 	err = q.QueryRowContext(ctx, `SELECT COALESCE(SUM(cash_satang), 0), COALESCE(SUM(confirmed_withholding_satang), 0) FROM (

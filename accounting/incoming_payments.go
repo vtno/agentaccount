@@ -29,6 +29,7 @@ type RecordIncomingPaymentInput struct {
 
 type IncomingPaymentStore interface {
 	IncomingPaymentTarget(ctx context.Context, companyID, invoiceID string) (payment.Target, error)
+	IncomingPaymentSettlementTarget(ctx context.Context, companyID, invoiceID string) (payment.Target, error)
 	Payment(ctx context.Context, companyID, id string) (payment.Payment, error)
 	IncomingPaymentHistory(ctx context.Context, companyID, invoiceID string) ([]payment.Payment, error)
 	FindIdempotentPayment(ctx context.Context, companyID string, key Idempotency) (payment.Payment, bool, error)
@@ -98,7 +99,7 @@ func (s *IncomingPayments) PreviewAllocation(ctx context.Context, actor party.Ac
 	if !actor.CanPay() {
 		return payment.Balance{}, ErrPaymentPermission
 	}
-	target, err := s.store.IncomingPaymentTarget(ctx, actor.CompanyID, input.InvoiceID)
+	target, err := s.store.IncomingPaymentSettlementTarget(ctx, actor.CompanyID, input.InvoiceID)
 	if err != nil {
 		return payment.Balance{}, err
 	}
@@ -112,7 +113,7 @@ func (s *IncomingPayments) InvoiceBalance(ctx context.Context, actor party.Actor
 	if !actor.Authenticated() {
 		return payment.Balance{}, ErrPaymentPermission
 	}
-	target, err := s.store.IncomingPaymentTarget(ctx, actor.CompanyID, invoiceID)
+	target, err := s.store.IncomingPaymentSettlementTarget(ctx, actor.CompanyID, invoiceID)
 	if err != nil {
 		return payment.Balance{}, err
 	}
@@ -139,7 +140,7 @@ func (s *IncomingPayments) Reverse(ctx context.Context, actor party.Actor, payme
 	}
 	targets := make([]payment.Target, len(before.Allocations))
 	for i, allocation := range before.Allocations {
-		target, err := s.store.IncomingPaymentTarget(ctx, actor.CompanyID, allocation.Document.ID)
+		target, err := s.store.IncomingPaymentSettlementTarget(ctx, actor.CompanyID, allocation.Document.ID)
 		if err != nil {
 			return payment.Payment{}, err
 		}

@@ -135,7 +135,7 @@ func newRecord(id string, input Input, actorID string, now time.Time, kind Kind,
 		return Payment{}, validationError(-1, "method", "payment method is required")
 	case kind == KindWithholdingSettlement && strings.TrimSpace(input.Method) != "":
 		return Payment{}, validationError(-1, "method", "withholding settlement must not have a payment method")
-	case direction == DirectionOutgoing && strings.TrimSpace(input.Reference) == "":
+	case (direction == DirectionOutgoing || direction == DirectionIncoming) && strings.TrimSpace(input.Reference) == "":
 		return Payment{}, validationError(-1, "reference", "payment reference is required")
 	case direction == DirectionIncoming && input.PaymentAccountID != "" && strings.TrimSpace(input.PaymentAccountID) == "":
 		return Payment{}, validationError(-1, "payment_account_id", "payment account ID must not be blank")

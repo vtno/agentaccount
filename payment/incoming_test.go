@@ -21,13 +21,12 @@ func TestIncomingPaymentTracksCashAndConfirmedWithholdingSeparately(t *testing.T
 	t.Parallel()
 	target := invoiceTarget(10001, 301)
 	input := paymentInput(9700, allocation(target, 9700, 301))
-	input.Reference = ""
 	input.PaymentAccountID = "account-001"
 	recorded, err := payment.NewIncoming("incoming-001", input, "user-owner", fixedNow)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if recorded.Direction != payment.DirectionIncoming || recorded.Reference != "" || recorded.PaymentAccountID != "account-001" {
+	if recorded.Direction != payment.DirectionIncoming || recorded.Reference != "PAY-202611-001" || recorded.PaymentAccountID != "account-001" {
 		t.Fatalf("incoming payment metadata = %+v", recorded)
 	}
 	balance, err := payment.Settlement(target, recorded.Allocations...)
@@ -35,6 +34,14 @@ func TestIncomingPaymentTracksCashAndConfirmedWithholdingSeparately(t *testing.T
 		t.Fatal(err)
 	}
 	assertBalance(t, balance, 9700, 301, 0, 0, payment.SettlementSettled)
+}
+
+func TestIncomingPaymentRequiresReference(t *testing.T) {
+	t.Parallel()
+	input := paymentInput(10000, allocation(invoiceTarget(10000, 0), 10000, 0))
+	input.Reference = " "
+	_, err := payment.NewIncoming("incoming-missing-reference", input, "user-owner", fixedNow)
+	assertValidation(t, err, "reference", -1)
 }
 
 func TestIncomingPaymentRejectsDraftOverpaymentAndUnexpectedWithholding(t *testing.T) {
