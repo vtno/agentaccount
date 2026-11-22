@@ -144,10 +144,14 @@ form[data-pending-form][data-pending="true"] .button { cursor: wait; opacity: .6
 #purchase-issue-pending, #purchase-receiving-pending { min-height: 1.5em; margin: 0; }
 .settings-form { display: grid; gap: var(--space-5); max-width: 960px; }
 .settings-checkboxes { gap: var(--space-5); }
-.contact-create { max-width: 960px; margin-bottom: var(--space-5); }
-.contact-create > summary { width: fit-content; cursor: pointer; }
-.contact-create[open] > summary { margin-bottom: var(--space-5); }
-.contact-create > .settings-form { max-width: none; }
+.contact-create, .master-data-create { max-width: 960px; margin-bottom: var(--space-5); }
+.contact-create > summary, .master-data-create > summary { width: fit-content; cursor: pointer; }
+.contact-create[open] > summary, .master-data-create[open] > summary { margin-bottom: var(--space-5); }
+.contact-create > .settings-form, .master-data-create > .settings-form { max-width: none; }
+.master-data-nav > summary { min-height: 36px; padding: 12px 14px; border-radius: var(--radius-pill); cursor: pointer; list-style: none; }
+.master-data-nav > summary.active { background: var(--color-accent); color: var(--color-ink); font-weight: 700; }
+.master-data-nav > div { display: grid; padding-left: var(--space-3); }
+.master-data-nav a { font-size: 1rem; }
 @media (max-width: 1050px) {
   .summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .editor-layout, .detail-grid { grid-template-columns: minmax(0, 1fr); }
@@ -159,7 +163,7 @@ form[data-pending-form][data-pending="true"] .button { cursor: wait; opacity: .6
   input, select, textarea { min-height: 44px; }
   .shell { display: block; }
   .nav { padding: 14px 18px; display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
-  .nav-links { display: flex; }
+  .nav-links { display: flex; flex-wrap: wrap; }
   .nav-links a { min-height: 44px; padding: 10px 12px; }
   .nav-footer { margin: 0 0 0 auto; }
   .nav-footer .identity { display: none; }
@@ -173,6 +177,8 @@ form[data-pending-form][data-pending="true"] .button { cursor: wait; opacity: .6
   .dropdown { width: 100%; }
   .dropdown-summary, .sort-menu .dropdown-summary { width: 100%; }
   .filter-remove { flex-basis: 44px; min-width: 44px; min-height: 44px; }
+  .checkbox-field input { width: 44px; height: 44px; flex-basis: 44px; }
+  .master-data-nav > summary { min-width: 44px; min-height: 44px; }
   .dropdown-panel { position: static; width: 100%; margin-top: var(--space-2); box-shadow: none; }
   .dropdown-options { min-width: 0; }
   .dropdown-option { min-height: 44px; }
@@ -201,12 +207,12 @@ form[data-pending-form][data-pending="true"] .button { cursor: wait; opacity: .6
 .status-reversed { color: var(--color-danger); background: #fbe9e6; }
 @media (max-width: 700px) {
   .payables-summary { grid-template-columns: 1fr; }
-  .payable-table, .contact-table { overflow: visible; }
-  .payable-table table, .payable-table tbody, .payable-table tr, .payable-table td, .contact-table table, .contact-table tbody, .contact-table tr, .contact-table td { display: block; width: 100%; }
-  .payable-table thead, .contact-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
-  .payable-table tr, .contact-table tr { border: 1px solid var(--color-border); border-radius: var(--radius-md); margin-bottom: var(--space-4); padding: var(--space-2) var(--space-3); }
-  .payable-table td, .contact-table td { display: grid; grid-template-columns: minmax(110px, 1fr) minmax(0, 1.4fr); gap: var(--space-3); align-items: center; text-align: left; white-space: normal; }
-  .payable-table td::before, .contact-table td::before { content: attr(data-label); color: var(--color-ink-muted); font-size: 1rem; font-weight: 650; }
+  .payable-table, .contact-table, .master-data-table { overflow: visible; }
+  .payable-table table, .payable-table tbody, .payable-table tr, .payable-table td, .contact-table table, .contact-table tbody, .contact-table tr, .contact-table td, .master-data-table table, .master-data-table tbody, .master-data-table tr, .master-data-table td { display: block; width: 100%; }
+  .payable-table thead, .contact-table thead, .master-data-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .payable-table tr, .contact-table tr, .master-data-table tr { border: 1px solid var(--color-border); border-radius: var(--radius-md); margin-bottom: var(--space-4); padding: var(--space-2) var(--space-3); }
+  .payable-table td, .contact-table td, .master-data-table td { display: grid; grid-template-columns: minmax(110px, 1fr) minmax(0, 1.4fr); gap: var(--space-3); align-items: center; text-align: left; white-space: normal; }
+  .payable-table td::before, .contact-table td::before, .master-data-table td::before { content: attr(data-label); color: var(--color-ink-muted); font-size: 1rem; font-weight: 650; }
   .payable-table td .record-actions { min-width: 0; }
 }
 @media (prefers-reduced-motion: no-preference) {

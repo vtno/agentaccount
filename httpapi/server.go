@@ -153,6 +153,8 @@ func (s *Server) web(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case path == "/contacts" && s.contacts != nil:
 		s.webContacts(w, r, current)
+	case path == "/items" && s.items != nil, path == "/projects" && s.projects != nil, path == "/categories" && s.categories != nil, path == "/payment-accounts" && s.paymentAccounts != nil:
+		s.webMasterData(w, r, current, strings.TrimPrefix(path, "/"))
 	case path == "/settings/company" && s.settings != nil:
 		s.webSettingsCompany(w, r, current)
 	case strings.HasPrefix(path, "/settings/numbering/") && s.settings != nil:

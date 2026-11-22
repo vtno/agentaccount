@@ -24,7 +24,11 @@ document.addEventListener("submit", event => {
     "purchase-void-form": "Voiding purchase order…",
     "company-settings-form": "Saving company profile…",
     "numbering-settings-form": "Saving numbering…",
-    "contact-create-form": "Creating contact…"
+    "contact-create-form": "Creating contact…",
+    "items-create-form": "Creating item…",
+    "projects-create-form": "Creating project…",
+    "categories-create-form": "Creating category…",
+    "payment-accounts-create-form": "Creating payment account…"
   };
   document.getElementById(form.dataset.pendingStatus).textContent = pendingMessages[form.id];
 }, true);

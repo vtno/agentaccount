@@ -43,7 +43,10 @@ func TestRealCLIMasterData(t *testing.T) {
 		t.Run(test.resource, func(t *testing.T) {
 			args := []string{test.resource, "create", "--input", "-", "--idempotency-key", "cli-" + test.resource, "--output", "json"}
 			code, created, stdout, stderr := run("preparer", test.input, args...)
-			if code != 0 || stdout == "" || stderr != "" || created[test.result].(map[string]any)["id"] != test.id {
+			prefix := map[string]string{"items": "item", "projects": "project", "categories": "category", "payment-accounts": "payment-account"}[test.resource]
+			webURL := "/" + test.resource + "#" + prefix + "-" + test.id
+			if code != 0 || stdout == "" || stderr != "" || created[test.result].(map[string]any)["id"] != test.id ||
+				created[test.result].(map[string]any)["web_url"] != webURL || len(created[test.result].(map[string]any)["next_actions"].([]any)) != 0 {
 				t.Fatalf("create code=%d stdout=%q stderr=%q", code, stdout, stderr)
 			}
 			if test.resource == "payment-accounts" && strings.Contains(stdout, "private-cli-account") {

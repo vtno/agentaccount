@@ -12,17 +12,19 @@ import (
 )
 
 type itemJSON struct {
-	ID                   string `json:"id"`
-	CompanyID            string `json:"company_id"`
-	Description          string `json:"description"`
-	Unit                 string `json:"unit"`
-	DefaultSellPrice     string `json:"default_sell_price"`
-	DefaultPurchasePrice string `json:"default_purchase_price"`
-	DefaultVATTreatment  string `json:"default_vat_treatment"`
-	StockTracked         bool   `json:"stock_tracked"`
-	CreatedAt            string `json:"created_at"`
-	UpdatedAt            string `json:"updated_at"`
-	Version              uint64 `json:"version"`
+	ID                   string       `json:"id"`
+	CompanyID            string       `json:"company_id"`
+	Description          string       `json:"description"`
+	Unit                 string       `json:"unit"`
+	DefaultSellPrice     string       `json:"default_sell_price"`
+	DefaultPurchasePrice string       `json:"default_purchase_price"`
+	DefaultVATTreatment  string       `json:"default_vat_treatment"`
+	StockTracked         bool         `json:"stock_tracked"`
+	CreatedAt            string       `json:"created_at"`
+	UpdatedAt            string       `json:"updated_at"`
+	Version              uint64       `json:"version"`
+	WebURL               string       `json:"web_url"`
+	NextActions          []actionJSON `json:"next_actions"`
 }
 
 type itemInputJSON struct {
@@ -84,18 +86,21 @@ func fromItem(item masterdata.Item) itemJSON {
 		DefaultSellPrice: item.DefaultSellPrice.String(), DefaultPurchasePrice: item.DefaultPurchasePrice.String(),
 		DefaultVATTreatment: string(item.DefaultVATTreatment), StockTracked: item.StockTracked,
 		CreatedAt: item.CreatedAt.UTC().Format(time.RFC3339Nano), UpdatedAt: item.UpdatedAt.UTC().Format(time.RFC3339Nano), Version: item.Version,
+		WebURL: "/items#item-" + item.ID, NextActions: []actionJSON{},
 	}
 }
 
 type projectJSON struct {
-	ID        string `json:"id"`
-	CompanyID string `json:"company_id"`
-	Name      string `json:"name"`
-	Code      string `json:"code"`
-	Active    bool   `json:"active"`
-	CreatedAt string `json:"created_at"`
-	UpdatedAt string `json:"updated_at"`
-	Version   uint64 `json:"version"`
+	ID          string       `json:"id"`
+	CompanyID   string       `json:"company_id"`
+	Name        string       `json:"name"`
+	Code        string       `json:"code"`
+	Active      bool         `json:"active"`
+	CreatedAt   string       `json:"created_at"`
+	UpdatedAt   string       `json:"updated_at"`
+	Version     uint64       `json:"version"`
+	WebURL      string       `json:"web_url"`
+	NextActions []actionJSON `json:"next_actions"`
 }
 
 type projectInputJSON struct {
@@ -139,21 +144,24 @@ func fromProject(project masterdata.Project) projectJSON {
 	return projectJSON{
 		ID: project.ID, CompanyID: project.CompanyID, Name: project.Name, Code: project.Code, Active: project.Active,
 		CreatedAt: project.CreatedAt.UTC().Format(time.RFC3339Nano), UpdatedAt: project.UpdatedAt.UTC().Format(time.RFC3339Nano), Version: project.Version,
+		WebURL: "/projects#project-" + project.ID, NextActions: []actionJSON{},
 	}
 }
 
 type categoryJSON struct {
-	ID               string `json:"id"`
-	CompanyID        string `json:"company_id"`
-	Name             string `json:"name"`
-	Code             string `json:"code"`
-	AccountMapping   string `json:"account_mapping"`
-	Active           bool   `json:"active"`
-	MappingValidFrom string `json:"mapping_valid_from"`
-	MappingValidTo   string `json:"mapping_valid_to"`
-	CreatedAt        string `json:"created_at"`
-	UpdatedAt        string `json:"updated_at"`
-	Version          uint64 `json:"version"`
+	ID               string       `json:"id"`
+	CompanyID        string       `json:"company_id"`
+	Name             string       `json:"name"`
+	Code             string       `json:"code"`
+	AccountMapping   string       `json:"account_mapping"`
+	Active           bool         `json:"active"`
+	MappingValidFrom string       `json:"mapping_valid_from"`
+	MappingValidTo   string       `json:"mapping_valid_to"`
+	CreatedAt        string       `json:"created_at"`
+	UpdatedAt        string       `json:"updated_at"`
+	Version          uint64       `json:"version"`
+	WebURL           string       `json:"web_url"`
+	NextActions      []actionJSON `json:"next_actions"`
 }
 
 type categoryInputJSON struct {
@@ -215,17 +223,20 @@ func fromCategory(category masterdata.Category) categoryJSON {
 		AccountMapping: category.AccountMapping, Active: category.Active,
 		MappingValidFrom: masterDataDateString(category.MappingValidFrom), MappingValidTo: masterDataDateString(category.MappingValidTo),
 		CreatedAt: category.CreatedAt.UTC().Format(time.RFC3339Nano), UpdatedAt: category.UpdatedAt.UTC().Format(time.RFC3339Nano), Version: category.Version,
+		WebURL: "/categories#category-" + category.ID, NextActions: []actionJSON{},
 	}
 }
 
 type paymentAccountJSON struct {
-	ID          string `json:"id"`
-	CompanyID   string `json:"company_id"`
-	DisplayName string `json:"display_name"`
-	MethodType  string `json:"method_type"`
-	CreatedAt   string `json:"created_at"`
-	UpdatedAt   string `json:"updated_at"`
-	Version     uint64 `json:"version"`
+	ID          string       `json:"id"`
+	CompanyID   string       `json:"company_id"`
+	DisplayName string       `json:"display_name"`
+	MethodType  string       `json:"method_type"`
+	CreatedAt   string       `json:"created_at"`
+	UpdatedAt   string       `json:"updated_at"`
+	Version     uint64       `json:"version"`
+	WebURL      string       `json:"web_url"`
+	NextActions []actionJSON `json:"next_actions"`
 }
 
 type paymentAccountInputJSON struct {
@@ -271,6 +282,7 @@ func fromPaymentAccount(account masterdata.PaymentAccount) paymentAccountJSON {
 	return paymentAccountJSON{
 		ID: account.ID, CompanyID: account.CompanyID, DisplayName: account.DisplayName, MethodType: string(account.MethodType),
 		CreatedAt: account.CreatedAt.UTC().Format(time.RFC3339Nano), UpdatedAt: account.UpdatedAt.UTC().Format(time.RFC3339Nano), Version: account.Version,
+		WebURL: "/payment-accounts#payment-account-" + account.ID, NextActions: []actionJSON{},
 	}
 }
 

@@ -21,7 +21,7 @@ func TestRealBrowserContactsCreatePendingValidationRoleAndLink(t *testing.T) {
 	if key == "" {
 		t.Fatal("contact form has no per-submission idempotency key")
 	}
-	run(chromedp.Evaluate(`
+	run(chromedp.Poll(`document.readyState === 'complete'`, nil), chromedp.Evaluate(`
 		window.contactSubmitEvents = [];
 		document.querySelector('#contact-create-form').addEventListener('submit', event => {
 			window.contactSubmitEvents.push(event.defaultPrevented);

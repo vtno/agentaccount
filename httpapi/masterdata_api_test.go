@@ -28,7 +28,7 @@ func TestRealHTTPMasterDataListCreateAndIdempotency(t *testing.T) {
 			resource: "items", key: "item-create", result: "item", list: "items", id: "exp-test-001",
 			input: `{"description":"Consulting","unit":"hour","default_sell_price":"1250.55","default_purchase_price":"900.01","default_vat_treatment":"included","stock_tracked":true}`,
 			check: func(t *testing.T, record map[string]any) {
-				if len(record) != 11 || record["default_sell_price"] != "1250.55" || record["default_purchase_price"] != "900.01" || record["default_vat_treatment"] != "included" || !record["stock_tracked"].(bool) {
+				if len(record) != 13 || record["default_sell_price"] != "1250.55" || record["default_purchase_price"] != "900.01" || record["default_vat_treatment"] != "included" || !record["stock_tracked"].(bool) {
 					t.Fatalf("item = %+v", record)
 				}
 			},
@@ -37,7 +37,7 @@ func TestRealHTTPMasterDataListCreateAndIdempotency(t *testing.T) {
 			resource: "projects", key: "project-create", result: "project", list: "projects", id: "exp-test-004",
 			input: `{"name":"Alpha Project","code":"ALPHA","active":true}`,
 			check: func(t *testing.T, record map[string]any) {
-				if len(record) != 8 || record["name"] != "Alpha Project" || record["code"] != "ALPHA" || !record["active"].(bool) {
+				if len(record) != 10 || record["name"] != "Alpha Project" || record["code"] != "ALPHA" || !record["active"].(bool) {
 					t.Fatalf("project = %+v", record)
 				}
 			},
@@ -46,7 +46,7 @@ func TestRealHTTPMasterDataListCreateAndIdempotency(t *testing.T) {
 			resource: "categories", key: "category-create", result: "category", list: "categories", id: "exp-test-007",
 			input: `{"name":"Software","code":"SW","account_mapping":"5200","active":true,"mapping_valid_from":"2026-01-01","mapping_valid_to":"2026-12-31"}`,
 			check: func(t *testing.T, record map[string]any) {
-				if len(record) != 11 || record["account_mapping"] != "5200" || record["mapping_valid_from"] != "2026-01-01" || record["mapping_valid_to"] != "2026-12-31" {
+				if len(record) != 13 || record["account_mapping"] != "5200" || record["mapping_valid_from"] != "2026-01-01" || record["mapping_valid_to"] != "2026-12-31" {
 					t.Fatalf("category = %+v", record)
 				}
 			},
@@ -55,7 +55,7 @@ func TestRealHTTPMasterDataListCreateAndIdempotency(t *testing.T) {
 			resource: "payment-accounts", key: "account-create", result: "payment_account", list: "payment_accounts", id: "exp-test-010",
 			input: `{"display_name":"Main Bank","method_type":"bank","bank_details":"sensitive account 123-456-789"}`,
 			check: func(t *testing.T, record map[string]any) {
-				if len(record) != 7 || record["display_name"] != "Main Bank" || record["method_type"] != "bank" {
+				if len(record) != 9 || record["display_name"] != "Main Bank" || record["method_type"] != "bank" {
 					t.Fatalf("payment account = %+v", record)
 				}
 				if _, present := record["bank_details"]; present || strings.Contains(fmt.Sprint(record), "123-456-789") {
@@ -74,8 +74,9 @@ func TestRealHTTPMasterDataListCreateAndIdempotency(t *testing.T) {
 			if record["id"] != test.id || record["company_id"] != "company-test" || record["version"] != float64(1) {
 				t.Fatalf("identity = %+v", record)
 			}
-			if _, present := record["web_url"]; present {
-				t.Fatalf("unimplemented web URL exposed: %+v", record)
+			prefix := map[string]string{"items": "item", "projects": "project", "categories": "category", "payment-accounts": "payment-account"}[test.resource]
+			if record["web_url"] != "/"+test.resource+"#"+prefix+"-"+test.id || len(record["next_actions"].([]any)) != 0 {
+				t.Fatalf("links/actions = %+v", record)
 			}
 			for _, field := range []string{"created_at", "updated_at"} {
 				if _, err := time.Parse(time.RFC3339Nano, record[field].(string)); err != nil {

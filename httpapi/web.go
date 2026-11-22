@@ -68,6 +68,15 @@ type pageData struct {
 	CompanyInput           companyJSON
 	Contacts               []contactJSON
 	ContactInput           contactInputJSON
+	MasterDataKind         string
+	Items                  []itemJSON
+	ItemInput              itemInputJSON
+	Projects               []projectJSON
+	ProjectInput           projectInputJSON
+	Categories             []categoryJSON
+	CategoryInput          categoryInputJSON
+	PaymentAccounts        []paymentAccountJSON
+	PaymentAccountInput    paymentAccountInputJSON
 	Numbering              numberingJSON
 	NumberingInput         numberingForm
 	Success                string
