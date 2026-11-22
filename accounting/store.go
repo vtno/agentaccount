@@ -77,6 +77,7 @@ type MaterialCompanyProfile struct {
 }
 
 type MaterialNumberingPolicy struct {
+	ID            string `json:"id"`
 	CompanyID     string `json:"company_id"`
 	DocumentType  string `json:"document_type"`
 	Prefix        string `json:"prefix"`
@@ -85,6 +86,8 @@ type MaterialNumberingPolicy struct {
 	Format        string `json:"format"`
 	FormatVersion uint64 `json:"format_version"`
 	Version       uint64 `json:"version"`
+	CreatedAt     string `json:"created_at"`
+	UpdatedAt     string `json:"updated_at"`
 }
 
 type MaterialReceipt struct {

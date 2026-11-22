@@ -1,6 +1,7 @@
 package document
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"strings"
 	"time"
@@ -19,6 +20,7 @@ const (
 )
 
 type NumberingPolicy struct {
+	ID            string
 	CompanyID     string
 	DocumentType  Type
 	Prefix        string
@@ -27,37 +29,52 @@ type NumberingPolicy struct {
 	Format        string
 	FormatVersion uint64
 	Version       uint64
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
 }
 
 func DefaultNumberingPolicy(companyID string, documentType Type) NumberingPolicy {
+	identity := sha256.Sum256([]byte(companyID + "\x00" + string(documentType)))
+	now := time.Now().UTC()
 	return NumberingPolicy{
-		CompanyID: companyID, DocumentType: documentType, Prefix: "PO", PeriodRule: NumberingPeriodMonthly,
-		NextValue: 1, Format: NumberingFormatPrefixPeriodSequence, FormatVersion: NumberingFormatVersion1, Version: 1,
+		ID: fmt.Sprintf("num_%x", identity[:16]), CompanyID: companyID, DocumentType: documentType,
+		Prefix: "PO", PeriodRule: NumberingPeriodMonthly, NextValue: 1,
+		Format: NumberingFormatPrefixPeriodSequence, FormatVersion: NumberingFormatVersion1, Version: 1,
+		CreatedAt: now, UpdatedAt: now,
 	}
 }
 
 func (p NumberingPolicy) Validate() error {
-	if strings.TrimSpace(p.CompanyID) == "" || strings.TrimSpace(string(p.DocumentType)) == "" {
-		return fmt.Errorf("%w: numbering company and document type are required", ErrInvalid)
+	invalid := func(field, format string, args ...any) error {
+		return NewValidationError(-1, field, fmt.Errorf("%w: %s", ErrInvalid, fmt.Sprintf(format, args...)))
+	}
+	if strings.TrimSpace(p.CompanyID) == "" {
+		return invalid("company_id", "numbering company is required")
+	}
+	if strings.TrimSpace(string(p.DocumentType)) == "" {
+		return invalid("document_type", "numbering document type is required")
 	}
 	if strings.TrimSpace(p.Prefix) == "" {
-		return fmt.Errorf("%w: numbering prefix is required", ErrInvalid)
+		return invalid("prefix", "numbering prefix is required")
+	}
+	if p.PeriodRule != NumberingPeriodMonthly && p.PeriodRule != NumberingPeriodYearly {
+		return invalid("period_rule", "unsupported numbering period %q", p.PeriodRule)
 	}
 	if p.NextValue == 0 {
-		return fmt.Errorf("%w: numbering next value must be positive", ErrInvalid)
+		return invalid("next_value", "numbering next value must be positive")
+	}
+	if p.Format != NumberingFormatPrefixPeriodSequence {
+		return invalid("format", "unsupported numbering format %q", p.Format)
 	}
 	formatVersion := p.FormatVersion
 	if formatVersion == 0 && p.Version == NumberingFormatVersion1 {
 		formatVersion = NumberingFormatVersion1
 	}
-	if p.Format != NumberingFormatPrefixPeriodSequence || formatVersion != NumberingFormatVersion1 {
-		return fmt.Errorf("%w: unsupported numbering format %q version %d", ErrInvalid, p.Format, formatVersion)
+	if formatVersion != NumberingFormatVersion1 {
+		return invalid("format_version", "unsupported numbering format version %d", formatVersion)
 	}
 	if p.Version == 0 {
-		return fmt.Errorf("%w: numbering policy version must be positive", ErrInvalid)
-	}
-	if p.PeriodRule != NumberingPeriodMonthly && p.PeriodRule != NumberingPeriodYearly {
-		return fmt.Errorf("%w: unsupported numbering period %q", ErrInvalid, p.PeriodRule)
+		return invalid("version", "numbering policy version must be positive")
 	}
 	return nil
 }

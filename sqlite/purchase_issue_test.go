@@ -138,7 +138,10 @@ func TestCompanyProfileSeedAndMissingProfileIssue(t *testing.T) {
 		t.Fatalf("demo profile = %+v, want %+v", profile, wantProfile)
 	}
 	policy, err := readNumberingPolicy(context.Background(), store.db, "company-demo-th", document.TypePurchaseOrder)
-	if err != nil || policy != document.DefaultNumberingPolicy("company-demo-th", document.TypePurchaseOrder) {
+	wantPolicy := document.DefaultNumberingPolicy("company-demo-th", document.TypePurchaseOrder)
+	wantPolicy.ID = policy.ID
+	wantPolicy.CreatedAt, wantPolicy.UpdatedAt = policy.CreatedAt, policy.UpdatedAt
+	if err != nil || policy.ID == "" || policy.CreatedAt.IsZero() || !policy.UpdatedAt.Equal(policy.CreatedAt) || policy != wantPolicy {
 		t.Fatalf("demo numbering policy = %+v, %v", policy, err)
 	}
 	missing := testPreparer

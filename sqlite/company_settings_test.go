@@ -130,14 +130,19 @@ func TestCompanySettingsNumberingReplayAndMonotonicity(t *testing.T) {
 		t.Fatalf("first number = %q", got.Number)
 	}
 	policy, err := settings.NumberingPolicy(ctx, testApprover, document.TypePurchaseOrder)
-	if err != nil || policy.Version != 1 || policy.FormatVersion != 1 {
+	if err != nil || policy.Version != 1 || policy.FormatVersion != 1 || policy.ID == "" || policy.CreatedAt.IsZero() || !policy.UpdatedAt.Equal(policy.CreatedAt) {
 		t.Fatalf("policy read = %+v, %v", policy, err)
 	}
+	originalID, originalCreatedAt := policy.ID, policy.CreatedAt
 	policy.CompanyID = "company-b"
+	policy.ID = "caller-supplied-id"
+	policy.CreatedAt = testTime.Add(-24 * time.Hour)
+	policy.UpdatedAt = testTime.Add(-24 * time.Hour)
 	policy.NextValue = 10
 	policy.Prefix = "BUY"
 	updated, err := settings.UpdateNumberingPolicy(ctx, owner, 1, policy, "numbering-forward")
-	if err != nil || updated.Version != 2 || updated.CompanyID != "company-a" {
+	if err != nil || updated.Version != 2 || updated.CompanyID != "company-a" || updated.ID != originalID ||
+		!updated.CreatedAt.Equal(originalCreatedAt) || !updated.UpdatedAt.Equal(testTime) {
 		t.Fatalf("policy update = %+v, %v", updated, err)
 	}
 	if got := issue("settings-number-0010"); got.Number != "BUY-202611-0010" {
@@ -241,6 +246,10 @@ func TestCompanySettingsMigrationPreservesLegacyProfile(t *testing.T) {
 		VALUES ('legacy-company', 'Legacy Name', 'Legacy Address', '0105559999999', '00001', 'th', 0, 1)`); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := legacy.Exec(`INSERT INTO numbering_policies (company_id, document_type, prefix, period_rule, next_value, format, version)
+		VALUES ('legacy-company', 'purchase_order', 'LEG', 'yearly', 7, 'prefix-period-sequence', 3)`); err != nil {
+		t.Fatal(err)
+	}
 	if err := legacy.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -254,13 +263,27 @@ func TestCompanySettingsMigrationPreservesLegacyProfile(t *testing.T) {
 		profile.Currency != "THB" || profile.TimeZone != "Asia/Bangkok" || profile.Version != 1 || !profile.CreatedAt.Equal(time.Unix(0, 0).UTC()) {
 		t.Fatalf("migrated profile = %+v, %v", profile, err)
 	}
-	policy, err := store.NumberingPolicy(context.Background(), "legacy-company", document.TypePurchaseOrder)
-	if !errors.Is(err, accounting.ErrNotFound) {
-		t.Fatalf("unexpected legacy numbering policy = %+v, %v", policy, err)
-	}
 	seeded, err := store.NumberingPolicy(context.Background(), "company-demo-th", document.TypePurchaseOrder)
-	if err != nil || seeded.FormatVersion != 1 || seeded.Version != 1 {
+	if err != nil || seeded.FormatVersion != 1 || seeded.Version != 1 || seeded.ID == "" || seeded.CreatedAt.IsZero() || seeded.UpdatedAt.IsZero() {
 		t.Fatalf("migrated numbering format = %+v, %v", seeded, err)
+	}
+	migrated, err := store.NumberingPolicy(context.Background(), "legacy-company", document.TypePurchaseOrder)
+	if err != nil || migrated.ID == "" || migrated.ID == seeded.ID || migrated.Prefix != "LEG" || migrated.NextValue != 7 || migrated.Version != 3 ||
+		migrated.CreatedAt.IsZero() || !migrated.UpdatedAt.Equal(migrated.CreatedAt) {
+		t.Fatalf("migrated legacy numbering = %+v, %v", migrated, err)
+	}
+	settings := accounting.NewCompanySettings(store, purchaseClock{now: testTime}, &prefixedPurchaseIDs{prefix: "migration-settings"})
+	migrated.CompanyID = "ignored"
+	migrated.ID = "replacement-id"
+	migrated.CreatedAt = time.Time{}
+	migrated.Prefix = "NEW"
+	updated, err := settings.UpdateNumberingPolicy(context.Background(), party.Actor{UserID: "legacy-owner", CompanyID: "legacy-company", Role: party.RoleOwner}, 3, migrated, "migration-update")
+	if err != nil || updated.ID == "replacement-id" || updated.ID == "" || updated.CreatedAt.IsZero() || !updated.UpdatedAt.Equal(testTime) {
+		t.Fatalf("updated migrated numbering = %+v, %v", updated, err)
+	}
+	reread, err := store.NumberingPolicy(context.Background(), "legacy-company", document.TypePurchaseOrder)
+	if err != nil || reread.ID != updated.ID || !reread.CreatedAt.Equal(updated.CreatedAt) || !reread.UpdatedAt.Equal(testTime) || reread.NextValue != 7 {
+		t.Fatalf("reread migrated numbering = %+v, %v", reread, err)
 	}
 }
 
@@ -281,5 +304,29 @@ func TestCompanySettingsInvalidNumbering(t *testing.T) {
 		if _, err := service.UpdateNumberingPolicy(context.Background(), owner, 1, invalid, fmt.Sprintf("invalid-%d", i)); !errors.Is(err, document.ErrInvalid) {
 			t.Fatalf("invalid policy %d = %v", i, err)
 		}
+	}
+}
+
+func TestSaveNumberingPolicyPreservesRecordMetadata(t *testing.T) {
+	store := openTestStore(t)
+	ctx := context.Background()
+	before, err := store.NumberingPolicy(ctx, "company-a", document.TypePurchaseOrder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed := before
+	changed.ID = ""
+	changed.CreatedAt = time.Time{}
+	changed.UpdatedAt = testTime
+	changed.Prefix = "SAVE"
+	changed.Version = 2
+	changed.NextValue = 8
+	if err := store.SaveNumberingPolicy(ctx, changed); err != nil {
+		t.Fatal(err)
+	}
+	after, err := store.NumberingPolicy(ctx, "company-a", document.TypePurchaseOrder)
+	if err != nil || after.ID != before.ID || !after.CreatedAt.Equal(before.CreatedAt) || !after.UpdatedAt.Equal(testTime) ||
+		after.Prefix != "SAVE" || after.Version != 2 || after.NextValue != 8 {
+		t.Fatalf("saved numbering metadata = %+v, %v", after, err)
 	}
 }

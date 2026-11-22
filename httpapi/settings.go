@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -45,6 +46,7 @@ type companyUpdateJSON struct {
 }
 
 type numberingJSON struct {
+	ID            string `json:"id"`
 	CompanyID     string `json:"company_id"`
 	DocumentType  string `json:"document_type"`
 	Prefix        string `json:"prefix"`
@@ -53,6 +55,8 @@ type numberingJSON struct {
 	Format        string `json:"format"`
 	FormatVersion uint64 `json:"format_version"`
 	Version       uint64 `json:"version"`
+	CreatedAt     string `json:"created_at"`
+	UpdatedAt     string `json:"updated_at"`
 }
 
 type numberingUpdateJSON struct {
@@ -72,7 +76,7 @@ func (s *Server) apiSettingsCompany(w http.ResponseWriter, r *http.Request, acto
 			s.writeSettingsError(w, r, actor, "", err)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"company": fromCompany(profile)})
+		writeJSON(w, http.StatusOK, companySettingsResponse(profile, actor))
 	case http.MethodPatch:
 		var input companyUpdateJSON
 		if err := decodeJSON(r, &input); err != nil {
@@ -89,7 +93,7 @@ func (s *Server) apiSettingsCompany(w http.ResponseWriter, r *http.Request, acto
 			s.writeSettingsError(w, r, actor, "", err)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"company": fromCompany(profile)})
+		writeJSON(w, http.StatusOK, companySettingsResponse(profile, actor))
 	default:
 		w.Header().Set("Allow", "GET, PATCH")
 		writeError(w, r, http.StatusMethodNotAllowed, "method_not_allowed", "Method not allowed.", nil)
@@ -99,7 +103,9 @@ func (s *Server) apiSettingsCompany(w http.ResponseWriter, r *http.Request, acto
 func (s *Server) apiSettingsNumbering(w http.ResponseWriter, r *http.Request, actor party.Actor, rawType string) {
 	documentType := document.Type(strings.TrimSpace(rawType))
 	if documentType != document.TypeExpense && documentType != document.TypePurchaseOrder {
-		writeError(w, r, http.StatusBadRequest, "validation_failed", "document_type must be expense or purchase_order", nil)
+		writeJSON(w, http.StatusBadRequest, errorBody{Error: errorDetail{
+			Code: "validation_failed", Message: "document_type must be expense or purchase_order", Field: "document_type",
+		}})
 		return
 	}
 	switch r.Method {
@@ -109,7 +115,7 @@ func (s *Server) apiSettingsNumbering(w http.ResponseWriter, r *http.Request, ac
 			s.writeSettingsError(w, r, actor, documentType, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"numbering": fromNumbering(policy)})
+		writeJSON(w, http.StatusOK, numberingSettingsResponse(policy, actor))
 	case http.MethodPatch:
 		var input numberingUpdateJSON
 		if err := decodeJSON(r, &input); err != nil {
@@ -124,7 +130,7 @@ func (s *Server) apiSettingsNumbering(w http.ResponseWriter, r *http.Request, ac
 			s.writeSettingsError(w, r, actor, documentType, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"numbering": fromNumbering(policy)})
+		writeJSON(w, http.StatusOK, numberingSettingsResponse(policy, actor))
 	default:
 		w.Header().Set("Allow", "GET, PATCH")
 		writeError(w, r, http.StatusMethodNotAllowed, "method_not_allowed", "Method not allowed.", nil)
@@ -148,6 +154,17 @@ func (s *Server) writeSettingsError(w http.ResponseWriter, r *http.Request, acto
 		message = err.Error()
 	}
 	detail := errorDetail{Code: code, Message: message}
+	var companyValidation *party.ValidationError
+	if errors.As(err, &companyValidation) {
+		detail.Field = companyValidation.Field
+	}
+	var numberingValidation *document.ValidationError
+	if errors.As(err, &numberingValidation) {
+		detail.Field = numberingValidation.Field
+		if numberingValidation.Line >= 0 {
+			detail.LineIndex = &numberingValidation.Line
+		}
+	}
 	if status == http.StatusConflict {
 		if documentType == "" {
 			if current, getErr := s.settings.Profile(r.Context(), actor); getErr == nil {
@@ -158,6 +175,34 @@ func (s *Server) writeSettingsError(w http.ResponseWriter, r *http.Request, acto
 		}
 	}
 	writeJSON(w, status, errorBody{Error: detail})
+}
+
+func companySettingsResponse(profile party.CompanyProfile, actor party.Actor) map[string]any {
+	actions := []actionJSON{}
+	if actor.Authenticated() && actor.Role == party.RoleOwner {
+		actions = append(actions, actionJSON{
+			Action: "update_company", Method: http.MethodPatch, Href: "/api/v1/settings/company", ExpectedVersion: profile.Version,
+		})
+	}
+	return map[string]any{
+		"company": fromCompany(profile), "summary": fmt.Sprintf("Company profile for %s", profile.LegalName),
+		"web_url": "/settings/company", "next_actions": actions,
+	}
+}
+
+func numberingSettingsResponse(policy document.NumberingPolicy, actor party.Actor) map[string]any {
+	actions := []actionJSON{}
+	path := "/settings/numbering/" + string(policy.DocumentType)
+	if actor.Authenticated() && actor.Role == party.RoleOwner {
+		actions = append(actions, actionJSON{
+			Action: "update_numbering", Method: http.MethodPatch, Href: "/api/v1" + path, ExpectedVersion: policy.Version,
+		})
+	}
+	return map[string]any{
+		"numbering": fromNumbering(policy),
+		"summary":   fmt.Sprintf("%s numbering uses prefix %s and next value %d.", policy.DocumentType, policy.Prefix, policy.NextValue),
+		"web_url":   path, "next_actions": actions,
+	}
 }
 
 func fromCompany(profile party.CompanyProfile) companyJSON {
@@ -172,8 +217,9 @@ func fromCompany(profile party.CompanyProfile) companyJSON {
 
 func fromNumbering(policy document.NumberingPolicy) numberingJSON {
 	return numberingJSON{
-		CompanyID: policy.CompanyID, DocumentType: string(policy.DocumentType), Prefix: policy.Prefix,
+		ID: policy.ID, CompanyID: policy.CompanyID, DocumentType: string(policy.DocumentType), Prefix: policy.Prefix,
 		PeriodRule: string(policy.PeriodRule), NextValue: policy.NextValue, Format: policy.Format,
 		FormatVersion: policy.FormatVersion, Version: policy.Version,
+		CreatedAt: policy.CreatedAt.UTC().Format(time.RFC3339Nano), UpdatedAt: policy.UpdatedAt.UTC().Format(time.RFC3339Nano),
 	}
 }

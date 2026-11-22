@@ -88,7 +88,9 @@ func (s *CompanySettings) UpdateNumberingPolicy(ctx context.Context, actor party
 	if err := input.Validate(); err != nil {
 		return document.NumberingPolicy{}, err
 	}
-	event, err := s.settingsAudit(actor, "numbering_policy", string(input.DocumentType), "numbering_policy.update", idempotency.Key, s.clock.Now())
+	now := s.clock.Now().UTC()
+	input.UpdatedAt = now
+	event, err := s.settingsAudit(actor, "numbering_policy", string(input.DocumentType), "numbering_policy.update", idempotency.Key, now)
 	if err != nil {
 		return document.NumberingPolicy{}, err
 	}
@@ -119,8 +121,9 @@ func MaterialCompany(profile party.CompanyProfile) MaterialState {
 
 func MaterialNumbering(policy document.NumberingPolicy) MaterialState {
 	return MaterialState{NumberingPolicy: &MaterialNumberingPolicy{
-		CompanyID: policy.CompanyID, DocumentType: string(policy.DocumentType), Prefix: policy.Prefix,
+		ID: policy.ID, CompanyID: policy.CompanyID, DocumentType: string(policy.DocumentType), Prefix: policy.Prefix,
 		PeriodRule: string(policy.PeriodRule), NextValue: policy.NextValue, Format: policy.Format,
 		FormatVersion: policy.FormatVersion, Version: policy.Version,
+		CreatedAt: policy.CreatedAt.UTC().Format(time.RFC3339Nano), UpdatedAt: policy.UpdatedAt.UTC().Format(time.RFC3339Nano),
 	}}
 }

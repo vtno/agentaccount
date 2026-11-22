@@ -20,6 +20,23 @@ var (
 	ErrConflict   = errors.New("concurrent modification conflict")
 )
 
+type ValidationError struct {
+	Field string
+	Cause error
+}
+
+func NewValidationError(field string, cause error) *ValidationError {
+	return &ValidationError{Field: field, Cause: cause}
+}
+
+func (e *ValidationError) Error() string {
+	return fmt.Sprintf("%s: %v", e.Field, e.Cause)
+}
+
+func (e *ValidationError) Unwrap() []error {
+	return []error{ErrInvalid, e.Cause}
+}
+
 type CompanyProfile struct {
 	CompanyID        string
 	LegalName        string
@@ -68,36 +85,42 @@ func (p CompanyProfile) WithDefaults() CompanyProfile {
 
 func (p CompanyProfile) Validate() error {
 	p = p.Normalize()
-	for field, value := range map[string]string{
-		"company_id": p.CompanyID, "legal_name": p.LegalName, "address": p.Address,
-		"tax_id": p.TaxID, "branch": p.Branch,
+	invalid := func(field, format string, args ...any) error {
+		return NewValidationError(field, fmt.Errorf("%w: %s", ErrInvalid, fmt.Sprintf(format, args...)))
+	}
+	for _, required := range []struct {
+		field string
+		value string
+	}{
+		{"company_id", p.CompanyID}, {"legal_name", p.LegalName}, {"address", p.Address},
+		{"tax_id", p.TaxID}, {"branch", p.Branch},
 	} {
-		if value == "" {
-			return fmt.Errorf("%w: %s is required", ErrInvalid, field)
+		if required.value == "" {
+			return invalid(required.field, "%s is required", required.field)
 		}
 	}
 	if p.OutputLanguage != "en" && p.OutputLanguage != "th" {
-		return fmt.Errorf("%w: output_language must be en or th", ErrInvalid)
+		return invalid("output_language", "output_language must be en or th")
 	}
 	if p.Currency != CompanyCurrencyTHB {
-		return fmt.Errorf("%w: currency must be THB", ErrInvalid)
+		return invalid("currency", "currency must be THB")
 	}
 	if p.TimeZone != CompanyTimeZoneBangkok {
-		return fmt.Errorf("%w: time_zone must be Asia/Bangkok", ErrInvalid)
+		return invalid("time_zone", "time_zone must be Asia/Bangkok")
 	}
 	if p.Version == 0 {
-		return fmt.Errorf("%w: version must be positive", ErrInvalid)
+		return invalid("version", "version must be positive")
 	}
 	if p.ContactEmail != "" {
 		address, err := mail.ParseAddress(p.ContactEmail)
 		if err != nil || address.Address != p.ContactEmail || !strings.Contains(address.Address, "@") {
-			return fmt.Errorf("%w: contact_email is invalid", ErrInvalid)
+			return invalid("contact_email", "contact_email is invalid")
 		}
 	}
 	if p.Website != "" {
 		website, err := url.ParseRequestURI(p.Website)
 		if err != nil || (website.Scheme != "http" && website.Scheme != "https") || website.Host == "" || website.User != nil {
-			return fmt.Errorf("%w: website must be an absolute HTTP or HTTPS URL", ErrInvalid)
+			return invalid("website", "website must be an absolute HTTP or HTTPS URL")
 		}
 	}
 	return nil

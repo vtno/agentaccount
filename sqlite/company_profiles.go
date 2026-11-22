@@ -98,16 +98,27 @@ func saveNumberingPolicyTx(ctx context.Context, tx *sql.Tx, policy document.Numb
 	if policy.FormatVersion == 0 {
 		policy.FormatVersion = document.NumberingFormatVersion1
 	}
+	defaults := document.DefaultNumberingPolicy(policy.CompanyID, policy.DocumentType)
+	if policy.ID == "" {
+		policy.ID = defaults.ID
+	}
+	if policy.CreatedAt.IsZero() {
+		policy.CreatedAt = defaults.CreatedAt
+	}
+	if policy.UpdatedAt.IsZero() {
+		policy.UpdatedAt = policy.CreatedAt
+	}
 	if err := policy.Validate(); err != nil {
 		return err
 	}
 	_, err := tx.ExecContext(ctx, `INSERT INTO numbering_policies (
-		company_id, document_type, prefix, period_rule, next_value, format, format_version, version
-	) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		id, company_id, document_type, prefix, period_rule, next_value, format, format_version, version, created_at, updated_at
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	ON CONFLICT(company_id, document_type) DO UPDATE SET
 		prefix = excluded.prefix, period_rule = excluded.period_rule, next_value = excluded.next_value,
-		format = excluded.format, format_version = excluded.format_version, version = excluded.version`,
-		policy.CompanyID, policy.DocumentType, policy.Prefix, policy.PeriodRule, policy.NextValue, policy.Format, policy.FormatVersion, policy.Version)
+		format = excluded.format, format_version = excluded.format_version, version = excluded.version, updated_at = excluded.updated_at`,
+		policy.ID, policy.CompanyID, policy.DocumentType, policy.Prefix, policy.PeriodRule, policy.NextValue, policy.Format,
+		policy.FormatVersion, policy.Version, timeString(policy.CreatedAt), timeString(policy.UpdatedAt))
 	if err != nil {
 		return err
 	}
@@ -122,14 +133,22 @@ func (s *Store) NumberingPolicy(ctx context.Context, companyID string, documentT
 
 func readNumberingPolicy(ctx context.Context, q querier, companyID string, documentType document.Type) (document.NumberingPolicy, error) {
 	var policy document.NumberingPolicy
-	err := q.QueryRowContext(ctx, `SELECT company_id, document_type, prefix, period_rule, next_value, format, format_version, version
+	var createdAt, updatedAt string
+	err := q.QueryRowContext(ctx, `SELECT id, company_id, document_type, prefix, period_rule, next_value, format, format_version, version, created_at, updated_at
 		FROM numbering_policies WHERE company_id = ? AND document_type = ?`, companyID, documentType).Scan(
-		&policy.CompanyID, &policy.DocumentType, &policy.Prefix, &policy.PeriodRule, &policy.NextValue, &policy.Format, &policy.FormatVersion, &policy.Version)
+		&policy.ID, &policy.CompanyID, &policy.DocumentType, &policy.Prefix, &policy.PeriodRule, &policy.NextValue,
+		&policy.Format, &policy.FormatVersion, &policy.Version, &createdAt, &updatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return document.NumberingPolicy{}, accounting.ErrNotFound
 	}
 	if err != nil {
 		return document.NumberingPolicy{}, fmt.Errorf("read numbering policy: %w", err)
+	}
+	if policy.CreatedAt, err = time.Parse(time.RFC3339Nano, createdAt); err != nil {
+		return document.NumberingPolicy{}, err
+	}
+	if policy.UpdatedAt, err = time.Parse(time.RFC3339Nano, updatedAt); err != nil {
+		return document.NumberingPolicy{}, err
 	}
 	return policy, policy.Validate()
 }
@@ -199,9 +218,14 @@ func (s *Store) UpdateNumberingPolicy(ctx context.Context, policy document.Numbe
 	if before.Version != expectedVersion {
 		return document.NumberingPolicy{}, accounting.ErrConflict
 	}
+	policy.ID = before.ID
+	policy.CreatedAt = before.CreatedAt
+	if policy.UpdatedAt.IsZero() {
+		policy.UpdatedAt = time.Now().UTC()
+	}
 	result, err := tx.ExecContext(ctx, `UPDATE numbering_policies SET prefix = ?, period_rule = ?, next_value = ?, format = ?,
-		format_version = ?, version = ? WHERE company_id = ? AND document_type = ? AND version = ?`, policy.Prefix, policy.PeriodRule,
-		policy.NextValue, policy.Format, policy.FormatVersion, policy.Version, policy.CompanyID, policy.DocumentType, expectedVersion)
+		format_version = ?, version = ?, updated_at = ? WHERE company_id = ? AND document_type = ? AND version = ?`, policy.Prefix, policy.PeriodRule,
+		policy.NextValue, policy.Format, policy.FormatVersion, policy.Version, timeString(policy.UpdatedAt), policy.CompanyID, policy.DocumentType, expectedVersion)
 	if err != nil {
 		return document.NumberingPolicy{}, err
 	}

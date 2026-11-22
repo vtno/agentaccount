@@ -25,23 +25,25 @@ func TestCompanyProfileDefaultsAndValidation(t *testing.T) {
 		t.Fatalf("trimmed contact fields = %+v", profile)
 	}
 	for _, test := range []struct {
-		name   string
-		change func(*CompanyProfile)
+		name, field string
+		change      func(*CompanyProfile)
 	}{
-		{name: "legal name", change: func(p *CompanyProfile) { p.LegalName = " " }},
-		{name: "address", change: func(p *CompanyProfile) { p.Address = "" }},
-		{name: "tax ID", change: func(p *CompanyProfile) { p.TaxID = "" }},
-		{name: "branch", change: func(p *CompanyProfile) { p.Branch = "" }},
-		{name: "language", change: func(p *CompanyProfile) { p.OutputLanguage = "fr" }},
-		{name: "currency", change: func(p *CompanyProfile) { p.Currency = "USD" }},
-		{name: "time zone", change: func(p *CompanyProfile) { p.TimeZone = "UTC" }},
-		{name: "email", change: func(p *CompanyProfile) { p.ContactEmail = "not-an-email" }},
-		{name: "website", change: func(p *CompanyProfile) { p.Website = "javascript:alert(1)" }},
+		{name: "legal name", field: "legal_name", change: func(p *CompanyProfile) { p.LegalName = " " }},
+		{name: "address", field: "address", change: func(p *CompanyProfile) { p.Address = "" }},
+		{name: "tax ID", field: "tax_id", change: func(p *CompanyProfile) { p.TaxID = "" }},
+		{name: "branch", field: "branch", change: func(p *CompanyProfile) { p.Branch = "" }},
+		{name: "language", field: "output_language", change: func(p *CompanyProfile) { p.OutputLanguage = "fr" }},
+		{name: "currency", field: "currency", change: func(p *CompanyProfile) { p.Currency = "USD" }},
+		{name: "time zone", field: "time_zone", change: func(p *CompanyProfile) { p.TimeZone = "UTC" }},
+		{name: "email", field: "contact_email", change: func(p *CompanyProfile) { p.ContactEmail = "not-an-email" }},
+		{name: "website", field: "website", change: func(p *CompanyProfile) { p.Website = "javascript:alert(1)" }},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			invalid := profile
 			test.change(&invalid)
-			if err := invalid.Validate(); !errors.Is(err, ErrInvalid) {
+			err := invalid.Validate()
+			var validation *ValidationError
+			if !errors.Is(err, ErrInvalid) || !errors.As(err, &validation) || validation.Field != test.field || validation.Cause == nil {
 				t.Fatalf("validation error = %v", err)
 			}
 		})
