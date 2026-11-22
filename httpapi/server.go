@@ -18,6 +18,7 @@ type Server struct {
 	payments     *accounting.Payments
 	purchases    *accounting.Purchases
 	purchasePDFs *accounting.PurchasePDFs
+	settings     *accounting.CompanySettings
 	auth         Authenticator
 	templates    *template.Template
 	sessions     sessionStore
@@ -29,6 +30,7 @@ type Services struct {
 	Payments     *accounting.Payments
 	Purchases    *accounting.Purchases
 	PurchasePDFs *accounting.PurchasePDFs
+	Settings     *accounting.CompanySettings
 	Auth         Authenticator
 }
 
@@ -65,6 +67,7 @@ func NewWithServices(services Services) (*Server, error) {
 	server.payments = services.Payments
 	server.purchases = services.Purchases
 	server.purchasePDFs = services.PurchasePDFs
+	server.settings = services.Settings
 	return server, nil
 }
 

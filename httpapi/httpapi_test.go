@@ -65,8 +65,9 @@ func testServerWithPurchases(t *testing.T) (http.Handler, *accounting.Purchases)
 	payments := accounting.NewPayments(store, testClock{}, ids)
 	purchases := accounting.NewPurchases(store, testClock{}, ids)
 	purchasePDFs := accounting.NewPurchasePDFs(store, pdf.NewRenderer())
+	settings := accounting.NewCompanySettings(store, testClock{}, ids)
 	server, err := httpapi.NewWithServices(httpapi.Services{
-		Expenses: expenses, Payments: payments, Purchases: purchases, PurchasePDFs: purchasePDFs, Auth: auth,
+		Expenses: expenses, Payments: payments, Purchases: purchases, PurchasePDFs: purchasePDFs, Settings: settings, Auth: auth,
 	})
 	if err != nil {
 		t.Fatal(err)

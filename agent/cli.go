@@ -29,7 +29,7 @@ func (c *CLI) Run(ctx context.Context, args []string) int {
 	if len(args) < 2 {
 		return c.usage()
 	}
-	if args[0] != "expense" && args[0] != "payment" && args[0] != "payable" && args[0] != "purchase" {
+	if args[0] != "expense" && args[0] != "payment" && args[0] != "payable" && args[0] != "purchase" && args[0] != "settings" {
 		return c.usage()
 	}
 	if c.Token == "" {
@@ -44,6 +44,9 @@ func (c *CLI) Run(ctx context.Context, args []string) int {
 	}
 	if args[0] == "purchase" {
 		return c.purchase(ctx, args[1:])
+	}
+	if args[0] == "settings" {
+		return c.settings(ctx, args[1:])
 	}
 	command := args[1]
 	if command == "approved-total" {
@@ -72,6 +75,7 @@ func (c *CLI) usage() int {
 	fmt.Fprintln(c.Stderr, "       agentaccount payment create|settle-withholding|reverse|get|history [flags]")
 	fmt.Fprintln(c.Stderr, "       agentaccount payable list [flags]")
 	fmt.Fprintln(c.Stderr, "       agentaccount purchase create|list|get|update|issue|close|void|receive|pdf [flags]")
+	fmt.Fprintln(c.Stderr, "       agentaccount settings get|update company|numbering [TYPE] [flags]")
 	return 2
 }
 

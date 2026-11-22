@@ -47,6 +47,10 @@ func (s *Server) handleAPI(w http.ResponseWriter, r *http.Request) {
 		s.apiList(w, r, actor)
 	case path == "/reports/approved-expenses" && r.Method == http.MethodGet:
 		s.apiApprovedTotal(w, r, actor)
+	case path == "/settings/company" && s.settings != nil:
+		s.apiSettingsCompany(w, r, actor)
+	case strings.HasPrefix(path, "/settings/numbering/") && s.settings != nil:
+		s.apiSettingsNumbering(w, r, actor, strings.TrimPrefix(path, "/settings/numbering/"))
 	case path == "/purchase-orders" && s.purchases != nil:
 		s.apiPurchaseOrders(w, r, actor)
 	case strings.HasPrefix(path, "/purchase-orders/") && s.purchases != nil:
