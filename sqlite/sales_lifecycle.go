@@ -68,8 +68,8 @@ func (s *Store) updateSaleTx(ctx context.Context, tx *sql.Tx, record sales.Docum
 		customer_branch = ?, customer_address = ?, customer_email = ?, customer_phone = ?, document_date = ?, due_date = ?, project_id = ?,
 		reference = ?, remarks = ?, internal_notes = ?, withholding_rate_bp = ?, subtotal_satang = ?, discount_satang = ?, taxable_base_satang = ?,
 		vat_satang = ?, gross_satang = ?, withholding_satang = ?, net_satang = ?, updated_at = ?, status = ?, number = ?,
-		issuer_legal_name = ?, issuer_address = ?, issuer_tax_id = ?, issuer_branch = ?, issuer_language = ?, issuer_include_signature = ?, issuer_include_stamp = ?,
-		issued_by = ?, issued_at = ?, accepted_by = ?, accepted_at = ?, voided_by = ?, voided_at = ?, void_reason = ?
+		issuer_legal_name = ?, issuer_address = ?, issuer_tax_id = ?, issuer_branch = ?, issuer_language = ?, issuer_contact_email = ?, issuer_website = ?, issuer_include_signature = ?, issuer_include_stamp = ?,
+		issued_by = ?, issued_at = ?, accepted_by = ?, accepted_at = ?, rejected_by = ?, rejected_at = ?, rejection_reason = ?, voided_by = ?, voided_at = ?, void_reason = ?
 		WHERE company_id = ? AND id = ? AND version = ?`, record.Version,
 		record.Customer.CustomerID, record.Customer.LegalName, record.Customer.TaxID, record.Customer.Branch, record.Customer.Address,
 		record.Customer.Email, record.Customer.Phone, dateString(record.DocumentDate), dateString(record.DueDate), record.ProjectID,
@@ -77,8 +77,9 @@ func (s *Store) updateSaleTx(ctx context.Context, tx *sql.Tx, record sales.Docum
 		totals.Subtotal.Satang(), totals.Discount.Satang(), totals.TaxableBase.Satang(), totals.VAT.Satang(), totals.Gross.Satang(),
 		totals.Withholding.Satang(), totals.Net.Satang(), timeString(record.UpdatedAt), record.Status, record.Number,
 		record.Issuer.LegalName, record.Issuer.Address, record.Issuer.TaxID, record.Issuer.Branch, record.Issuer.Language,
-		record.Issuer.IncludeSignature, record.Issuer.IncludeStamp, record.IssuedBy, nullableTimeString(record.IssuedAt),
-		record.AcceptedBy, nullableTimeString(record.AcceptedAt), record.VoidedBy, nullableTimeString(record.VoidedAt), record.VoidReason,
+		record.Issuer.ContactEmail, record.Issuer.Website, record.Issuer.IncludeSignature, record.Issuer.IncludeStamp, record.IssuedBy, nullableTimeString(record.IssuedAt),
+		record.AcceptedBy, nullableTimeString(record.AcceptedAt), record.RejectedBy, nullableTimeString(record.RejectedAt), record.RejectionReason,
+		record.VoidedBy, nullableTimeString(record.VoidedAt), record.VoidReason,
 		record.CompanyID, record.ID, expectedVersion)
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE constraint failed") {
@@ -154,7 +155,7 @@ func insertSaleConversionTx(ctx context.Context, tx *sql.Tx, record sales.Docume
 	var documentType, status string
 	err := tx.QueryRowContext(ctx, `SELECT type, status FROM sales_documents WHERE company_id = ? AND id = ?`,
 		record.CompanyID, record.SourceQuotationID).Scan(&documentType, &status)
-	if errors.Is(err, sql.ErrNoRows) || (err == nil && (record.Type != sales.TypeInvoice || documentType != string(sales.TypeQuotation) || (status != string(sales.StatusIssued) && status != string(sales.StatusAccepted)))) {
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && (record.Type != sales.TypeInvoice || documentType != string(sales.TypeQuotation) || status != string(sales.StatusAccepted))) {
 		return sales.ErrInvalidTransition
 	}
 	if err != nil {

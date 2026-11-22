@@ -31,8 +31,10 @@ type Status string
 
 const (
 	StatusDraft    Status = "draft"
+	StatusSent     Status = "sent"
 	StatusIssued   Status = "issued"
 	StatusAccepted Status = "accepted"
+	StatusRejected Status = "rejected"
 	StatusVoid     Status = "void"
 )
 
@@ -42,6 +44,8 @@ type IssuerSnapshot struct {
 	TaxID            string
 	Branch           string
 	Language         string
+	ContactEmail     string
+	Website          string
 	IncludeSignature bool
 	IncludeStamp     bool
 }
@@ -105,6 +109,9 @@ type Document struct {
 	IssuedAt           time.Time
 	AcceptedBy         string
 	AcceptedAt         time.Time
+	RejectedBy         string
+	RejectedAt         time.Time
+	RejectionReason    string
 	VoidedBy           string
 	VoidedAt           time.Time
 	VoidReason         string
@@ -204,6 +211,7 @@ func (d *Document) Issue(actor party.Actor, expectedVersion uint64, number strin
 	candidate.Issuer = IssuerSnapshot{
 		LegalName: strings.TrimSpace(issuer.LegalName), Address: strings.TrimSpace(issuer.Address),
 		TaxID: strings.TrimSpace(issuer.TaxID), Branch: strings.TrimSpace(issuer.Branch), Language: strings.TrimSpace(issuer.Language),
+		ContactEmail: strings.TrimSpace(issuer.ContactEmail), Website: strings.TrimSpace(issuer.Website),
 		IncludeSignature: issuer.IncludeSignature, IncludeStamp: issuer.IncludeStamp,
 	}
 	if err := candidate.validateForIssue(); err != nil {
@@ -219,6 +227,9 @@ func (d *Document) Issue(actor party.Actor, expectedVersion uint64, number strin
 	}
 	candidate.Number = number
 	candidate.Status = StatusIssued
+	if candidate.Type == TypeQuotation {
+		candidate.Status = StatusSent
+	}
 	candidate.TotalSnapshot = totals
 	candidate.LineTotalSnapshots = append([]LineTotals(nil), lineTotals...)
 	candidate.IssuedBy = actor.UserID
@@ -236,12 +247,31 @@ func (d *Document) Accept(actor party.Actor, expectedVersion uint64, now time.Ti
 	if err := d.checkVersion(expectedVersion); err != nil {
 		return err
 	}
-	if d.Type != TypeQuotation || d.Status != StatusIssued {
+	if d.Type != TypeQuotation || d.Status != StatusSent {
 		return ErrInvalidTransition
 	}
 	d.Status = StatusAccepted
 	d.AcceptedBy = actor.UserID
 	d.AcceptedAt = now.UTC()
+	d.Version++
+	d.UpdatedAt = now.UTC()
+	return nil
+}
+
+func (d *Document) Reject(actor party.Actor, expectedVersion uint64, reason string, now time.Time) error {
+	if !actor.CanApprove() || actor.CompanyID != d.CompanyID {
+		return ErrPermission
+	}
+	if err := d.checkVersion(expectedVersion); err != nil {
+		return err
+	}
+	if d.Type != TypeQuotation || d.Status != StatusSent {
+		return ErrInvalidTransition
+	}
+	d.Status = StatusRejected
+	d.RejectedBy = actor.UserID
+	d.RejectedAt = now.UTC()
+	d.RejectionReason = strings.TrimSpace(reason)
 	d.Version++
 	d.UpdatedAt = now.UTC()
 	return nil
@@ -254,7 +284,7 @@ func (d *Document) Void(actor party.Actor, expectedVersion uint64, reason string
 	if err := d.checkVersion(expectedVersion); err != nil {
 		return err
 	}
-	if d.Status != StatusIssued {
+	if (d.Type == TypeQuotation && d.Status != StatusSent) || (d.Type == TypeInvoice && d.Status != StatusIssued) {
 		return ErrInvalidTransition
 	}
 	reason = strings.TrimSpace(reason)
@@ -274,7 +304,7 @@ func NewInvoiceFromQuotation(id string, actor party.Actor, quotation Document, n
 	if !actor.CanPrepare() || actor.CompanyID != quotation.CompanyID {
 		return Document{}, ErrPermission
 	}
-	if quotation.Type != TypeQuotation || (quotation.Status != StatusIssued && quotation.Status != StatusAccepted) {
+	if quotation.Type != TypeQuotation || quotation.Status != StatusAccepted {
 		return Document{}, ErrInvalidTransition
 	}
 	invoice, err := New(id, actor, Draft{

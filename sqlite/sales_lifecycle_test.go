@@ -34,7 +34,7 @@ func salesLifecycleFixture(t *testing.T) (*Store, *accounting.Sales, party.Actor
 	store := openTestStore(t)
 	companyID := testPreparer.CompanyID
 	now := time.Date(2026, 11, 22, 9, 0, 0, 0, time.UTC)
-	if _, err := store.db.Exec(`UPDATE company_profiles SET legal_name = 'Original Issuer' WHERE company_id = ?`, companyID); err != nil {
+	if _, err := store.db.Exec(`UPDATE company_profiles SET legal_name = 'Original Issuer', contact_email = 'original@example.test', website = 'https://original.example.test' WHERE company_id = ?`, companyID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.CreateContact(context.Background(), party.Contact{
@@ -74,10 +74,10 @@ func TestSalesIssueNumberingSnapshotsRegistryAndOriginalReplay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if issued.Status != sales.StatusIssued || issued.Number != "QT-202611-0001" || issued.Version != 2 || issued.Issuer.LegalName != "Original Issuer" || issued.TotalSnapshot.Gross != money.THB(214000) || len(issued.LineTotalSnapshots) != 1 {
+	if issued.Status != sales.StatusSent || issued.Number != "QT-202611-0001" || issued.Version != 2 || issued.Issuer.LegalName != "Original Issuer" || issued.Issuer.ContactEmail != "original@example.test" || issued.Issuer.Website != "https://original.example.test" || issued.TotalSnapshot.Gross != money.THB(214000) || len(issued.LineTotalSnapshots) != 1 {
 		t.Fatalf("issued quotation = %+v", issued)
 	}
-	if _, err := store.db.Exec(`UPDATE company_profiles SET legal_name = 'Changed Issuer' WHERE company_id = ?`, preparer.CompanyID); err != nil {
+	if _, err := store.db.Exec(`UPDATE company_profiles SET legal_name = 'Changed Issuer', contact_email = 'changed@example.test', website = 'https://changed.example.test' WHERE company_id = ?`, preparer.CompanyID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.db.Exec(`UPDATE contacts SET legal_name = 'Changed Master Customer', address = 'Changed address' WHERE company_id = ? AND id = 'customer-1'`, preparer.CompanyID); err != nil {
@@ -92,7 +92,7 @@ func TestSalesIssueNumberingSnapshotsRegistryAndOriginalReplay(t *testing.T) {
 	}
 	var status, number string
 	var version uint64
-	if err := store.db.QueryRow(`SELECT status, document_number, source_revision FROM registry_entries WHERE company_id = ? AND record_type = 'sales_document' AND record_id = ?`, preparer.CompanyID, issued.ID).Scan(&status, &number, &version); err != nil || status != "issued" || number != issued.Number || version != 2 {
+	if err := store.db.QueryRow(`SELECT status, document_number, source_revision FROM registry_entries WHERE company_id = ? AND record_type = 'sales_document' AND record_id = ?`, preparer.CompanyID, issued.ID).Scan(&status, &number, &version); err != nil || status != "sent" || number != issued.Number || version != 2 {
 		t.Fatalf("registry = %s/%s/%d, %v", status, number, version, err)
 	}
 	accepted, err := service.Accept(context.Background(), approver, issued.ID, 2, "quote-accept")
@@ -123,8 +123,41 @@ func TestSalesIssueNumberingSnapshotsRegistryAndOriginalReplay(t *testing.T) {
 	}
 }
 
+func TestSalesRejectDecisionAuditAndOriginalReplay(t *testing.T) {
+	store, service, preparer, approver, input := salesLifecycleFixture(t)
+	created, err := service.Create(context.Background(), preparer, input, "reject-create")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sent, err := service.Issue(context.Background(), preparer, created.ID, 1, "", "", "reject-issue")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Reject(context.Background(), preparer, sent.ID, 2, "Denied", "reject-denied"); !errors.Is(err, sales.ErrPermission) {
+		t.Fatalf("preparer reject = %v", err)
+	}
+	rejected, err := service.Reject(context.Background(), approver, sent.ID, 2, "Customer declined", "reject-original")
+	if err != nil || rejected.Status != sales.StatusRejected || rejected.RejectedBy != approver.UserID || rejected.RejectionReason != "Customer declined" || rejected.RejectedAt.IsZero() {
+		t.Fatalf("rejected = %+v, %v", rejected, err)
+	}
+	replayed, err := service.Reject(context.Background(), approver, sent.ID, 2, "Customer declined", "reject-original")
+	if err != nil || !reflect.DeepEqual(replayed, rejected) {
+		t.Fatalf("reject replay = %+v, %v", replayed, err)
+	}
+	if _, err := service.Convert(context.Background(), preparer, rejected.ID, 3, "rejected-convert"); !errors.Is(err, sales.ErrInvalidTransition) {
+		t.Fatalf("rejected conversion = %v", err)
+	}
+	if _, err := service.Accept(context.Background(), approver, rejected.ID, 3, "rejected-accept"); !errors.Is(err, sales.ErrInvalidTransition) {
+		t.Fatalf("rejected accept = %v", err)
+	}
+	events, err := store.AuditEvents(context.Background(), preparer.CompanyID, rejected.ID)
+	if err != nil || len(events) != 3 || events[2].Action != "sales.reject" || events[2].Reason != "Customer declined" || events[2].After.Status != "rejected" || events[2].After.RejectedBy != approver.UserID {
+		t.Fatalf("reject audit = %+v, %v", events, err)
+	}
+}
+
 func TestSalesConversionIndependentLinkedInvoiceAndNumbering(t *testing.T) {
-	_, service, preparer, approver, input := salesLifecycleFixture(t)
+	store, service, preparer, approver, input := salesLifecycleFixture(t)
 	created, err := service.Create(context.Background(), preparer, input, "convert-create")
 	if err != nil {
 		t.Fatal(err)
@@ -132,6 +165,9 @@ func TestSalesConversionIndependentLinkedInvoiceAndNumbering(t *testing.T) {
 	issued, err := service.Issue(context.Background(), preparer, created.ID, 1, "", "", "convert-issue")
 	if err != nil {
 		t.Fatal(err)
+	}
+	if _, err := service.Convert(context.Background(), preparer, issued.ID, 2, "sent-convert"); !errors.Is(err, sales.ErrInvalidTransition) {
+		t.Fatalf("sent quotation conversion = %v", err)
 	}
 	accepted, err := service.Accept(context.Background(), approver, issued.ID, 2, "convert-accept")
 	if err != nil {
@@ -147,6 +183,10 @@ func TestSalesConversionIndependentLinkedInvoiceAndNumbering(t *testing.T) {
 	relations, err := service.Relations(context.Background(), preparer, invoice.ID)
 	if err != nil || len(relations) != 1 || relations[0].TargetDocumentID != accepted.ID || relations[0].RelationType != sales.RelationConvertedFrom {
 		t.Fatalf("relations = %+v, %v", relations, err)
+	}
+	events, err := store.AuditEvents(context.Background(), preparer.CompanyID, invoice.ID)
+	if err != nil || len(events) != 1 || events[0].Action != "sales.convert" || events[0].After.SourceQuotationID != accepted.ID {
+		t.Fatalf("conversion audit = %+v, %v", events, err)
 	}
 	changed := input
 	changed.Type = sales.TypeInvoice

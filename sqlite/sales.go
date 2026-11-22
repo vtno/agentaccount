@@ -189,9 +189,9 @@ func insertSale(ctx context.Context, tx *sql.Tx, record sales.Document) error {
 		id, company_id, type, version, status, customer_id, customer_legal_name, customer_tax_id, customer_branch, customer_address,
 		customer_email, customer_phone, document_date, due_date, project_id, reference, remarks, internal_notes, withholding_rate_bp, rounding_policy,
 		subtotal_satang, discount_satang, taxable_base_satang, vat_satang, gross_satang, withholding_satang, net_satang, created_by, created_at, updated_at,
-		number, issuer_legal_name, issuer_address, issuer_tax_id, issuer_branch, issuer_language, issuer_include_signature, issuer_include_stamp,
-		issued_by, issued_at, accepted_by, accepted_at, voided_by, voided_at, void_reason, source_quotation_id
-	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		number, issuer_legal_name, issuer_address, issuer_tax_id, issuer_branch, issuer_language, issuer_contact_email, issuer_website, issuer_include_signature, issuer_include_stamp,
+		issued_by, issued_at, accepted_by, accepted_at, rejected_by, rejected_at, rejection_reason, voided_by, voided_at, void_reason, source_quotation_id
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		record.ID, record.CompanyID, record.Type, record.Version, record.Status,
 		record.Customer.CustomerID, record.Customer.LegalName, record.Customer.TaxID, record.Customer.Branch, record.Customer.Address,
 		record.Customer.Email, record.Customer.Phone, dateString(record.DocumentDate), dateString(record.DueDate), record.ProjectID,
@@ -199,8 +199,9 @@ func insertSale(ctx context.Context, tx *sql.Tx, record sales.Document) error {
 		totals.Subtotal.Satang(), totals.Discount.Satang(), totals.TaxableBase.Satang(), totals.VAT.Satang(), totals.Gross.Satang(),
 		totals.Withholding.Satang(), totals.Net.Satang(), record.CreatedBy, timeString(record.CreatedAt), timeString(record.UpdatedAt),
 		record.Number, record.Issuer.LegalName, record.Issuer.Address, record.Issuer.TaxID, record.Issuer.Branch, record.Issuer.Language,
-		record.Issuer.IncludeSignature, record.Issuer.IncludeStamp, record.IssuedBy, nullableTimeString(record.IssuedAt),
-		record.AcceptedBy, nullableTimeString(record.AcceptedAt), record.VoidedBy, nullableTimeString(record.VoidedAt), record.VoidReason, record.SourceQuotationID)
+		record.Issuer.ContactEmail, record.Issuer.Website, record.Issuer.IncludeSignature, record.Issuer.IncludeStamp, record.IssuedBy, nullableTimeString(record.IssuedAt),
+		record.AcceptedBy, nullableTimeString(record.AcceptedAt), record.RejectedBy, nullableTimeString(record.RejectedAt), record.RejectionReason,
+		record.VoidedBy, nullableTimeString(record.VoidedAt), record.VoidReason, record.SourceQuotationID)
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE constraint failed") {
 			return accounting.ErrConflict
@@ -235,20 +236,20 @@ func readSale(ctx context.Context, q querier, companyID, id string) (sales.Docum
 	row := q.QueryRowContext(ctx, `SELECT id, company_id, type, version, status, customer_id, customer_legal_name, customer_tax_id,
 		customer_branch, customer_address, customer_email, customer_phone, document_date, due_date, project_id, reference, remarks,
 		internal_notes, withholding_rate_bp, rounding_policy, created_by, created_at, updated_at,
-		number, issuer_legal_name, issuer_address, issuer_tax_id, issuer_branch, issuer_language, issuer_include_signature, issuer_include_stamp,
-		issued_by, issued_at, accepted_by, accepted_at, voided_by, voided_at, void_reason, source_quotation_id,
+		number, issuer_legal_name, issuer_address, issuer_tax_id, issuer_branch, issuer_language, issuer_contact_email, issuer_website, issuer_include_signature, issuer_include_stamp,
+		issued_by, issued_at, accepted_by, accepted_at, rejected_by, rejected_at, rejection_reason, voided_by, voided_at, void_reason, source_quotation_id,
 		subtotal_satang, discount_satang, taxable_base_satang, vat_satang, gross_satang, withholding_satang, net_satang FROM sales_documents WHERE company_id = ? AND id = ?`, companyID, id)
 	var record sales.Document
 	var documentType, status, documentDate, dueDate, createdAt, updatedAt string
-	var issuedAt, acceptedAt, voidedAt sql.NullString
+	var issuedAt, acceptedAt, rejectedAt, voidedAt sql.NullString
 	var withholdingRate int64
 	err := row.Scan(&record.ID, &record.CompanyID, &documentType, &record.Version, &status,
 		&record.Customer.CustomerID, &record.Customer.LegalName, &record.Customer.TaxID, &record.Customer.Branch, &record.Customer.Address,
 		&record.Customer.Email, &record.Customer.Phone, &documentDate, &dueDate, &record.ProjectID, &record.Reference, &record.Remarks,
 		&record.InternalNotes, &withholdingRate, &record.RoundingPolicy, &record.CreatedBy, &createdAt, &updatedAt,
 		&record.Number, &record.Issuer.LegalName, &record.Issuer.Address, &record.Issuer.TaxID, &record.Issuer.Branch, &record.Issuer.Language,
-		&record.Issuer.IncludeSignature, &record.Issuer.IncludeStamp, &record.IssuedBy, &issuedAt, &record.AcceptedBy, &acceptedAt,
-		&record.VoidedBy, &voidedAt, &record.VoidReason, &record.SourceQuotationID,
+		&record.Issuer.ContactEmail, &record.Issuer.Website, &record.Issuer.IncludeSignature, &record.Issuer.IncludeStamp, &record.IssuedBy, &issuedAt, &record.AcceptedBy, &acceptedAt,
+		&record.RejectedBy, &rejectedAt, &record.RejectionReason, &record.VoidedBy, &voidedAt, &record.VoidReason, &record.SourceQuotationID,
 		&record.TotalSnapshot.Subtotal, &record.TotalSnapshot.Discount, &record.TotalSnapshot.TaxableBase, &record.TotalSnapshot.VAT,
 		&record.TotalSnapshot.Gross, &record.TotalSnapshot.Withholding, &record.TotalSnapshot.Net)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -274,6 +275,9 @@ func readSale(ctx context.Context, q querier, companyID, id string) (sales.Docum
 		return sales.Document{}, err
 	}
 	if record.AcceptedAt, err = nullableTime(acceptedAt); err != nil {
+		return sales.Document{}, err
+	}
+	if record.RejectedAt, err = nullableTime(rejectedAt); err != nil {
 		return sales.Document{}, err
 	}
 	if record.VoidedAt, err = nullableTime(voidedAt); err != nil {

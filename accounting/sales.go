@@ -135,7 +135,8 @@ func (s *Sales) Issue(ctx context.Context, actor party.Actor, id string, expecte
 	}
 	issuer := sales.IssuerSnapshot{
 		LegalName: profile.LegalName, Address: profile.Address, TaxID: profile.TaxID, Branch: profile.Branch,
-		Language: profile.OutputLanguage, IncludeSignature: profile.IncludeSignature, IncludeStamp: profile.IncludeStamp,
+		Language: profile.OutputLanguage, ContactEmail: profile.ContactEmail, Website: profile.Website,
+		IncludeSignature: profile.IncludeSignature, IncludeStamp: profile.IncludeStamp,
 	}
 	now := s.clock.Now()
 	event, err := s.salesAudit(actor, sales.Document{ID: id, UpdatedAt: now}, "sales.issue", MaterialState{}, MaterialState{}, idempotency.Key)
@@ -149,6 +150,12 @@ func (s *Sales) Issue(ctx context.Context, actor party.Actor, id string, expecte
 func (s *Sales) Accept(ctx context.Context, actor party.Actor, id string, expectedVersion uint64, idempotencyKey string) (sales.Document, error) {
 	return s.transition(ctx, actor, id, expectedVersion, "", idempotencyKey, "sales.accept", func(record *sales.Document, now time.Time) error {
 		return record.Accept(actor, expectedVersion, now)
+	})
+}
+
+func (s *Sales) Reject(ctx context.Context, actor party.Actor, id string, expectedVersion uint64, reason, idempotencyKey string) (sales.Document, error) {
+	return s.transition(ctx, actor, id, expectedVersion, reason, idempotencyKey, "sales.reject", func(record *sales.Document, now time.Time) error {
+		return record.Reject(actor, expectedVersion, reason, now)
 	})
 }
 
@@ -289,12 +296,14 @@ func MaterialSales(record sales.Document) MaterialState {
 		issuedAt = record.IssuedAt.UTC().Format(time.RFC3339Nano)
 		issuer = &MaterialIssuer{
 			LegalName: record.Issuer.LegalName, Address: record.Issuer.Address, TaxID: record.Issuer.TaxID, Branch: record.Issuer.Branch,
-			OutputLanguage: record.Issuer.Language, IncludeSignature: record.Issuer.IncludeSignature, IncludeStamp: record.Issuer.IncludeStamp,
+			OutputLanguage: record.Issuer.Language, ContactEmail: record.Issuer.ContactEmail, Website: record.Issuer.Website,
+			IncludeSignature: record.Issuer.IncludeSignature, IncludeStamp: record.Issuer.IncludeStamp,
 		}
 	}
 	return MaterialState{
 		Status: expense.Status(record.Status), DocumentType: string(record.Type), Version: record.Version,
 		DocumentNumber: record.Number, Issuer: issuer, IssuedAt: issuedAt, SubmittedBy: record.IssuedBy,
+		SourceQuotationID: record.SourceQuotationID, RejectedBy: record.RejectedBy, RejectionReason: record.RejectionReason,
 		DocumentDate: documentDate, DueDate: dueDate, Project: record.ProjectID, Reference: record.Reference,
 		Remarks: record.Remarks, InternalNotes: internalNotes, WithholdingRate: record.WithholdingRate.String(),
 		RoundingPolicy: record.RoundingPolicy, Lines: lines, CreatedBy: record.CreatedBy,
