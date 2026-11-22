@@ -3,6 +3,7 @@ package accounting_test
 import (
 	"context"
 	"errors"
+	"sort"
 	"testing"
 	"time"
 
@@ -54,6 +55,24 @@ func (s *fakeStore) ListExpenses(_ context.Context, companyID string, filter acc
 		}
 	}
 	return accounting.ExpensePage{Expenses: result, Total: len(result), Page: filter.Page, PageSize: filter.PageSize}, nil
+}
+func (s *fakeStore) ExpensesForPurchase(_ context.Context, companyID, purchaseOrderID string) ([]accounting.PurchaseExpense, error) {
+	var result []accounting.PurchaseExpense
+	for _, record := range s.records {
+		if record.CompanyID != companyID || record.PurchaseOrderID != purchaseOrderID {
+			continue
+		}
+		totals, _ := record.Totals()
+		result = append(result, accounting.PurchaseExpense{ID: record.ID, SupplierDocumentNumber: record.SupplierDocumentNumber,
+			DocumentDate: record.DocumentDate, Status: record.Status, Gross: totals.Gross})
+	}
+	sort.Slice(result, func(i, j int) bool {
+		if result[i].DocumentDate.Equal(result[j].DocumentDate) {
+			return result[i].ID < result[j].ID
+		}
+		return result[i].DocumentDate.Before(result[j].DocumentDate)
+	})
+	return result, nil
 }
 func (s *fakeStore) ApprovedTotal(_ context.Context, companyID string, filter accounting.ExpenseFilter) (accounting.ApprovedReport, error) {
 	var report accounting.ApprovedReport
@@ -148,6 +167,13 @@ func TestServiceDeniesCrossCompanyAndUnauthorizedRoles(t *testing.T) {
 	approver := party.Actor{UserID: "appr", CompanyID: "co", Role: party.RoleApprover}
 	if _, err := service.Create(context.Background(), approver, testDraft(), ""); !errors.Is(err, expense.ErrPermission) {
 		t.Fatalf("approver create error = %v", err)
+	}
+}
+
+func TestForPurchaseRequiresAuthentication(t *testing.T) {
+	service := accounting.NewExpenses(newFakeStore(), fixedClock{time.Now()}, &sequenceIDs{})
+	if _, err := service.ForPurchase(context.Background(), party.Actor{}, "po"); !errors.Is(err, expense.ErrPermission) {
+		t.Fatalf("anonymous purchase bills error = %v", err)
 	}
 }
 

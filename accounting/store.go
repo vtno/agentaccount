@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"agentaccount/expense"
+	"agentaccount/money"
 	"agentaccount/party"
 )
 
@@ -169,9 +170,18 @@ type ApprovedReport struct {
 	To     *time.Time
 }
 
+type PurchaseExpense struct {
+	ID                     string
+	SupplierDocumentNumber string
+	DocumentDate           time.Time
+	Status                 expense.Status
+	Gross                  money.Money
+}
+
 type ExpenseStore interface {
 	Expense(ctx context.Context, companyID, id string) (expense.Expense, error)
 	ListExpenses(ctx context.Context, companyID string, filter ExpenseFilter) (ExpensePage, error)
+	ExpensesForPurchase(ctx context.Context, companyID, purchaseOrderID string) ([]PurchaseExpense, error)
 	ApprovedTotal(ctx context.Context, companyID string, filter ExpenseFilter) (ApprovedReport, error)
 	AuditEvents(ctx context.Context, companyID, expenseID string) ([]AuditEvent, error)
 	FindIdempotent(ctx context.Context, companyID string, idempotency Idempotency) (expense.Expense, bool, error)

@@ -184,7 +184,7 @@ func TestWebPurchaseDetailSnapshotsReceivingAndSafeAudit(t *testing.T) {
 			t.Fatalf("%q rendered %d times; audit payload may have leaked: %s", value, count, body)
 		}
 	}
-	for _, forbidden := range []string{"Internal only", "Next actions", "/edit", "/issue", "/receive", "New purchase", "supplier-bill"} {
+	for _, forbidden := range []string{"Internal only", "Next actions", "/edit", "/issue", "/receive", "New purchase"} {
 		if strings.Contains(body, forbidden) {
 			t.Fatalf("read-only purchase detail contains %q", forbidden)
 		}

@@ -243,6 +243,35 @@ func (s *Store) ListExpenses(ctx context.Context, companyID string, filter accou
 	return page, nil
 }
 
+func (s *Store) ExpensesForPurchase(ctx context.Context, companyID, purchaseOrderID string) ([]accounting.PurchaseExpense, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT e.id, e.supplier_document_number, e.document_date, e.status, e.gross_satang
+		FROM expenses e JOIN expense_purchase_links l ON l.company_id = e.company_id AND l.expense_id = e.id
+		WHERE e.company_id = ? AND l.purchase_order_id = ? ORDER BY e.document_date ASC, e.id ASC`, companyID, purchaseOrderID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var result []accounting.PurchaseExpense
+	for rows.Next() {
+		var bill accounting.PurchaseExpense
+		var documentDate, status string
+		var gross int64
+		if err := rows.Scan(&bill.ID, &bill.SupplierDocumentNumber, &documentDate, &status, &gross); err != nil {
+			return nil, err
+		}
+		if documentDate != "" {
+			bill.DocumentDate, err = time.Parse("2006-01-02", documentDate)
+			if err != nil {
+				return nil, err
+			}
+		}
+		bill.Status = expense.Status(status)
+		bill.Gross = money.THB(gross)
+		result = append(result, bill)
+	}
+	return result, rows.Err()
+}
+
 func (s *Store) ApprovedTotal(ctx context.Context, companyID string, filter accounting.ExpenseFilter) (accounting.ApprovedReport, error) {
 	where, args := expenseFilterWhere(companyID, filter, true)
 	query := `SELECT COUNT(*), COALESCE(SUM(subtotal_satang), 0), COALESCE(SUM(discount_satang), 0),

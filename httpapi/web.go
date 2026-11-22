@@ -60,6 +60,7 @@ type pageData struct {
 	PurchaseCanReceive     bool
 	PurchaseLines          []purchaseLineView
 	PurchaseAudit          []purchaseAuditView
+	PurchaseExpenses       []purchaseExpenseView
 	PurchaseTotals         purchaseTotalsJSON
 	PurchasePagination     accounting.PurchasePage
 	PurchaseActiveFilters  []purchaseActiveFilterView
@@ -369,8 +370,9 @@ func (s *Server) webError(w http.ResponseWriter, r *http.Request, current sessio
 
 func formDraft(r *http.Request) draftJSON {
 	input := draftJSON{
-		Supplier:     supplierJSON{SupplierID: r.Form.Get("supplier_id"), LegalName: r.Form.Get("supplier_name"), TaxID: r.Form.Get("supplier_tax_id"), Branch: r.Form.Get("supplier_branch"), Address: r.Form.Get("supplier_address")},
-		DocumentDate: r.Form.Get("document_date"), SupplierDocumentNumber: r.Form.Get("supplier_document_number"), Project: r.Form.Get("project"),
+		Supplier:        supplierJSON{SupplierID: r.Form.Get("supplier_id"), LegalName: r.Form.Get("supplier_name"), TaxID: r.Form.Get("supplier_tax_id"), Branch: r.Form.Get("supplier_branch"), Address: r.Form.Get("supplier_address")},
+		PurchaseOrderID: r.Form.Get("purchase_order_id"),
+		DocumentDate:    r.Form.Get("document_date"), SupplierDocumentNumber: r.Form.Get("supplier_document_number"), Project: r.Form.Get("project"),
 		Reference: r.Form.Get("reference"), Remarks: r.Form.Get("remarks"), InternalNotes: r.Form.Get("internal_notes"), WithholdingRate: r.Form.Get("withholding_rate"),
 	}
 	indices := map[int]bool{}
@@ -407,7 +409,7 @@ func formDraft(r *http.Request) draftJSON {
 }
 
 func draftFromExpense(record expenseJSON) draftJSON {
-	return draftJSON{Supplier: record.Supplier, DocumentDate: record.DocumentDate, SupplierDocumentNumber: record.SupplierDocumentNumber,
+	return draftJSON{Supplier: record.Supplier, PurchaseOrderID: record.PurchaseOrderID, DocumentDate: record.DocumentDate, SupplierDocumentNumber: record.SupplierDocumentNumber,
 		Project: record.Project, Reference: record.Reference, Remarks: record.Remarks, InternalNotes: record.InternalNotes,
 		WithholdingRate: record.WithholdingRate, Lines: record.Lines}
 }

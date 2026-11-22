@@ -10,6 +10,14 @@ import (
 	"agentaccount/purchase"
 )
 
+type purchaseExpenseView struct {
+	ID                     string
+	SupplierDocumentNumber string
+	DocumentDate           string
+	Status                 string
+	Gross                  string
+}
+
 type purchaseLineView struct {
 	lineJSON
 	Index     int
@@ -167,6 +175,16 @@ func (s *Server) webPurchase(w http.ResponseWriter, r *http.Request, current ses
 		s.webError(w, r, current, err)
 		return
 	}
+	bills, err := s.expenses.ForPurchase(r.Context(), current.actor, id)
+	if err != nil {
+		s.webError(w, r, current, err)
+		return
+	}
+	billViews := make([]purchaseExpenseView, len(bills))
+	for i, bill := range bills {
+		billViews[i] = purchaseExpenseView{ID: bill.ID, SupplierDocumentNumber: bill.SupplierDocumentNumber,
+			DocumentDate: localDate(bill.DocumentDate), Status: string(bill.Status), Gross: bill.Gross.String()}
+	}
 	events, err := s.purchases.Audit(r.Context(), current.actor, id)
 	if err != nil {
 		s.webError(w, r, current, err)
@@ -178,7 +196,8 @@ func (s *Server) webPurchase(w http.ResponseWriter, r *http.Request, current ses
 		return
 	}
 	s.render(w, http.StatusOK, "purchase-detail", pageData{Actor: current.actor, CSRF: current.csrf, Section: "purchases",
-		Purchase: view, PurchaseCanIssue: record.CanIssue(), PurchaseCanReceive: record.CanReceive(), PurchaseLines: lines, PurchaseAudit: fromPurchaseAudit(events)})
+		Purchase: view, PurchaseCanIssue: record.CanIssue(), PurchaseCanReceive: record.CanReceive(), PurchaseLines: lines,
+		PurchaseExpenses: billViews, PurchaseAudit: fromPurchaseAudit(events)})
 }
 
 func purchaseView(record purchase.Order, actor party.Actor) (purchaseOrderJSON, error) {

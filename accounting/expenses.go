@@ -197,6 +197,13 @@ func (s *Expenses) List(ctx context.Context, actor party.Actor, filter ExpenseFi
 	return s.store.ListExpenses(ctx, actor.CompanyID, filter)
 }
 
+func (s *Expenses) ForPurchase(ctx context.Context, actor party.Actor, purchaseOrderID string) ([]PurchaseExpense, error) {
+	if !actor.Authenticated() {
+		return nil, expense.ErrPermission
+	}
+	return s.store.ExpensesForPurchase(ctx, actor.CompanyID, purchaseOrderID)
+}
+
 func (s *Expenses) ApprovedTotal(ctx context.Context, actor party.Actor, filter ExpenseFilter) (ApprovedReport, error) {
 	if !actor.Authenticated() {
 		return ApprovedReport{}, expense.ErrPermission
