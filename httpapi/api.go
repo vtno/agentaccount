@@ -11,11 +11,13 @@ import (
 	"time"
 
 	"agentaccount/accounting"
+	"agentaccount/document"
 	"agentaccount/expense"
 	"agentaccount/money"
 	"agentaccount/party"
 	"agentaccount/payment"
 	"agentaccount/purchase"
+	"agentaccount/sales"
 	"agentaccount/tax"
 )
 
@@ -65,6 +67,10 @@ func (s *Server) handleAPI(w http.ResponseWriter, r *http.Request) {
 		s.apiPurchaseOrders(w, r, actor)
 	case strings.HasPrefix(path, "/purchase-orders/") && s.purchases != nil:
 		s.apiPurchaseOrder(w, r, actor, strings.TrimPrefix(path, "/purchase-orders/"))
+	case path == "/sales" && s.sales != nil:
+		s.apiSales(w, r, actor)
+	case strings.HasPrefix(path, "/sales/") && s.sales != nil:
+		s.apiSale(w, r, actor, strings.TrimPrefix(path, "/sales/"))
 	case path == "/payments" && s.payments != nil:
 		s.apiPayments(w, r, actor)
 	case path == "/payments/withholding-settlements" && s.payments != nil:
@@ -259,15 +265,15 @@ func (s *Server) apiApprovedTotal(w http.ResponseWriter, r *http.Request, actor 
 func (s *Server) writeServiceError(w http.ResponseWriter, r *http.Request, actor party.Actor, id string, err error) {
 	status, code := http.StatusInternalServerError, "internal_error"
 	switch {
-	case errors.Is(err, expense.ErrPermission), errors.Is(err, purchase.ErrPermission), errors.Is(err, party.ErrPermission), errors.Is(err, accounting.ErrPaymentPermission):
+	case errors.Is(err, expense.ErrPermission), errors.Is(err, purchase.ErrPermission), errors.Is(err, sales.ErrPermission), errors.Is(err, party.ErrPermission), errors.Is(err, accounting.ErrPaymentPermission):
 		status, code = http.StatusForbidden, "permission_denied"
-	case errors.Is(err, expense.ErrInvalid), errors.Is(err, payment.ErrInvalid), errors.Is(err, purchase.ErrInvalid), errors.Is(err, party.ErrInvalid):
+	case errors.Is(err, expense.ErrInvalid), errors.Is(err, payment.ErrInvalid), errors.Is(err, purchase.ErrInvalid), errors.Is(err, sales.ErrInvalid), errors.Is(err, party.ErrInvalid):
 		status, code = http.StatusBadRequest, "validation_failed"
-	case errors.Is(err, expense.ErrInvalidTransition), errors.Is(err, purchase.ErrInvalidTransition), errors.Is(err, payment.ErrAlreadyReversed):
+	case errors.Is(err, expense.ErrInvalidTransition), errors.Is(err, purchase.ErrInvalidTransition), errors.Is(err, sales.ErrInvalidTransition), errors.Is(err, payment.ErrAlreadyReversed):
 		status, code = http.StatusConflict, "invalid_transition"
 	case errors.Is(err, expense.ErrSelfApproval):
 		status, code = http.StatusForbidden, "self_approval_denied"
-	case errors.Is(err, expense.ErrStaleVersion), errors.Is(err, purchase.ErrStaleVersion), errors.Is(err, party.ErrConflict), errors.Is(err, accounting.ErrConflict), errors.Is(err, accounting.ErrIdempotencyConflict):
+	case errors.Is(err, expense.ErrStaleVersion), errors.Is(err, purchase.ErrStaleVersion), errors.Is(err, sales.ErrStaleVersion), errors.Is(err, party.ErrConflict), errors.Is(err, accounting.ErrConflict), errors.Is(err, accounting.ErrIdempotencyConflict):
 		status, code = http.StatusConflict, "conflict"
 	case errors.Is(err, accounting.ErrNotFound):
 		status, code = http.StatusNotFound, "not_found"
@@ -298,6 +304,12 @@ func (s *Server) writeServiceError(w http.ResponseWriter, r *http.Request, actor
 				return
 			}
 		}
+		if s.sales != nil {
+			if record, getErr := s.sales.Get(r.Context(), actor, id); getErr == nil {
+				writeJSON(w, status, errorBody{Error: errorDetail{Code: code, Message: message, CurrentStatus: string(record.Status), CurrentVersion: record.Version}})
+				return
+			}
+		}
 	}
 	var contactValidation *party.ValidationError
 	if errors.As(err, &contactValidation) {
@@ -309,6 +321,15 @@ func (s *Server) writeServiceError(w http.ResponseWriter, r *http.Request, actor
 		detail := errorDetail{Code: code, Message: message, Field: purchaseValidation.Field}
 		if purchaseValidation.Line >= 0 {
 			detail.LineIndex = &purchaseValidation.Line
+		}
+		writeJSON(w, status, errorBody{Error: detail})
+		return
+	}
+	var documentValidation *document.ValidationError
+	if errors.As(err, &documentValidation) {
+		detail := errorDetail{Code: code, Message: message, Field: documentValidation.Field}
+		if documentValidation.Line >= 0 {
+			detail.LineIndex = &documentValidation.Line
 		}
 		writeJSON(w, status, errorBody{Error: detail})
 		return

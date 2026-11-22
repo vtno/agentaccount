@@ -1,0 +1,384 @@
+package httpapi
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"time"
+
+	"agentaccount/money"
+	"agentaccount/party"
+	"agentaccount/sales"
+	"agentaccount/tax"
+)
+
+type customerJSON struct {
+	CustomerID string `json:"customer_id"`
+	LegalName  string `json:"legal_name"`
+	TaxID      string `json:"tax_id"`
+	Branch     string `json:"branch"`
+	Address    string `json:"address"`
+	Email      string `json:"email"`
+	Phone      string `json:"phone"`
+}
+
+type salesDraftJSON struct {
+	Type            string       `json:"type"`
+	Customer        customerJSON `json:"customer"`
+	DocumentDate    string       `json:"document_date"`
+	DueDate         string       `json:"due_date"`
+	ProjectID       string       `json:"project_id"`
+	Reference       string       `json:"reference"`
+	Remarks         string       `json:"remarks"`
+	InternalNotes   string       `json:"internal_notes"`
+	WithholdingRate string       `json:"withholding_rate"`
+	Lines           []lineJSON   `json:"lines"`
+}
+
+type salesDraftDecodeJSON struct {
+	Type            json.RawMessage `json:"type"`
+	Customer        json.RawMessage `json:"customer"`
+	DocumentDate    json.RawMessage `json:"document_date"`
+	DueDate         json.RawMessage `json:"due_date"`
+	ProjectID       json.RawMessage `json:"project_id"`
+	Reference       json.RawMessage `json:"reference"`
+	Remarks         json.RawMessage `json:"remarks"`
+	InternalNotes   json.RawMessage `json:"internal_notes"`
+	WithholdingRate json.RawMessage `json:"withholding_rate"`
+	Lines           json.RawMessage `json:"lines"`
+}
+
+type salesUpdateDecodeJSON struct {
+	ExpectedVersion json.RawMessage `json:"expected_version"`
+	salesDraftDecodeJSON
+}
+
+type salesDocumentJSON struct {
+	ID                string       `json:"id"`
+	CompanyID         string       `json:"company_id"`
+	Type              string       `json:"type"`
+	Number            string       `json:"number"`
+	Version           uint64       `json:"version"`
+	Status            string       `json:"status"`
+	Customer          customerJSON `json:"customer"`
+	DocumentDate      string       `json:"document_date"`
+	DueDate           string       `json:"due_date"`
+	ProjectID         string       `json:"project_id"`
+	Reference         string       `json:"reference"`
+	Remarks           string       `json:"remarks"`
+	InternalNotes     string       `json:"internal_notes"`
+	WithholdingRate   string       `json:"withholding_rate"`
+	RoundingPolicy    string       `json:"rounding_policy"`
+	Lines             []lineJSON   `json:"lines"`
+	Totals            totalsJSON   `json:"totals"`
+	SourceQuotationID string       `json:"source_quotation_id"`
+	CreatedBy         string       `json:"created_by"`
+	CreatedAt         string       `json:"created_at"`
+	UpdatedAt         string       `json:"updated_at"`
+	IssuedBy          string       `json:"issued_by,omitempty"`
+	IssuedAt          string       `json:"issued_at,omitempty"`
+	AcceptedBy        string       `json:"accepted_by,omitempty"`
+	AcceptedAt        string       `json:"accepted_at,omitempty"`
+	RejectedBy        string       `json:"rejected_by,omitempty"`
+	RejectedAt        string       `json:"rejected_at,omitempty"`
+	RejectionReason   string       `json:"rejection_reason,omitempty"`
+	VoidedBy          string       `json:"voided_by,omitempty"`
+	VoidedAt          string       `json:"voided_at,omitempty"`
+	VoidReason        string       `json:"void_reason,omitempty"`
+	NextActions       []actionJSON `json:"next_actions"`
+}
+
+func (s *Server) apiSales(w http.ResponseWriter, r *http.Request, actor party.Actor) {
+	switch r.Method {
+	case http.MethodPost:
+		input, err := decodeSalesDraft(r)
+		if err != nil {
+			s.writeSalesDecodeError(w, r, actor, "", err)
+			return
+		}
+		draft, err := toSalesDraft(input)
+		if err == nil {
+			var record sales.Document
+			record, err = s.sales.Create(r.Context(), actor, draft, r.Header.Get("Idempotency-Key"))
+			if err == nil {
+				writeJSON(w, http.StatusCreated, map[string]any{"sales_document": fromSales(record, actor)})
+				return
+			}
+		}
+		s.writeServiceError(w, r, actor, "", err)
+	case http.MethodGet:
+		var documentType *sales.Type
+		if value := r.URL.Query().Get("type"); value != "" {
+			parsed := sales.Type(value)
+			documentType = &parsed
+		}
+		records, err := s.sales.List(r.Context(), actor, documentType)
+		if err != nil {
+			s.writeServiceError(w, r, actor, "", err)
+			return
+		}
+		result := make([]salesDocumentJSON, len(records))
+		for i, record := range records {
+			result[i] = fromSales(record, actor)
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"sales_documents": result, "count": len(result)})
+	default:
+		w.Header().Set("Allow", "GET, POST")
+		writeError(w, r, http.StatusMethodNotAllowed, "method_not_allowed", "Method not allowed.", nil)
+	}
+}
+
+func (s *Server) apiSale(w http.ResponseWriter, r *http.Request, actor party.Actor, remainder string) {
+	parts := strings.Split(strings.Trim(remainder, "/"), "/")
+	if len(parts) != 1 || parts[0] == "" {
+		writeError(w, r, http.StatusNotFound, "not_found", "API endpoint not found.", nil)
+		return
+	}
+	id := parts[0]
+	switch r.Method {
+	case http.MethodGet:
+		record, err := s.sales.Get(r.Context(), actor, id)
+		if err != nil {
+			s.writeServiceError(w, r, actor, id, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"sales_document": fromSales(record, actor)})
+	case http.MethodPatch:
+		input, expectedVersion, err := decodeSalesUpdate(r)
+		if err != nil {
+			s.writeSalesDecodeError(w, r, actor, id, err)
+			return
+		}
+		draft, err := toSalesDraft(input)
+		if err == nil {
+			var record sales.Document
+			record, err = s.sales.Update(r.Context(), actor, id, expectedVersion, draft, r.Header.Get("Idempotency-Key"))
+			if err == nil {
+				writeJSON(w, http.StatusOK, map[string]any{"sales_document": fromSales(record, actor)})
+				return
+			}
+		}
+		s.writeServiceError(w, r, actor, id, err)
+	default:
+		w.Header().Set("Allow", "GET, PATCH")
+		writeError(w, r, http.StatusMethodNotAllowed, "method_not_allowed", "Method not allowed.", nil)
+	}
+}
+
+func decodeSalesDraft(r *http.Request) (salesDraftJSON, error) {
+	var input salesDraftDecodeJSON
+	if err := decodeJSON(r, &input); err != nil {
+		return salesDraftJSON{}, err
+	}
+	return decodeSalesDraftFields(input)
+}
+
+func decodeSalesUpdate(r *http.Request) (salesDraftJSON, uint64, error) {
+	var input salesUpdateDecodeJSON
+	if err := decodeJSON(r, &input); err != nil {
+		return salesDraftJSON{}, 0, err
+	}
+	var expectedVersion uint64
+	if err := decodeSalesValue(input.ExpectedVersion, -1, "expected_version", &expectedVersion); err != nil {
+		return salesDraftJSON{}, 0, err
+	}
+	draft, err := decodeSalesDraftFields(input.salesDraftDecodeJSON)
+	return draft, expectedVersion, err
+}
+
+func decodeSalesDraftFields(input salesDraftDecodeJSON) (salesDraftJSON, error) {
+	var result salesDraftJSON
+	for _, field := range []struct {
+		name   string
+		raw    json.RawMessage
+		target any
+	}{
+		{"type", input.Type, &result.Type},
+		{"document_date", input.DocumentDate, &result.DocumentDate},
+		{"due_date", input.DueDate, &result.DueDate},
+		{"project_id", input.ProjectID, &result.ProjectID},
+		{"reference", input.Reference, &result.Reference},
+		{"remarks", input.Remarks, &result.Remarks},
+		{"internal_notes", input.InternalNotes, &result.InternalNotes},
+		{"withholding_rate", input.WithholdingRate, &result.WithholdingRate},
+	} {
+		if err := decodeSalesValue(field.raw, -1, field.name, field.target); err != nil {
+			return salesDraftJSON{}, err
+		}
+	}
+	if err := decodeSalesValue(input.Customer, -1, "customer", &result.Customer); err != nil {
+		return salesDraftJSON{}, err
+	}
+	var lines []json.RawMessage
+	if err := decodeSalesValue(input.Lines, -1, "lines", &lines); err != nil {
+		return salesDraftJSON{}, err
+	}
+	result.Lines = make([]lineJSON, len(lines))
+	for i := range lines {
+		if err := decodeSalesValue(lines[i], i, "", &result.Lines[i]); err != nil {
+			return salesDraftJSON{}, err
+		}
+	}
+	return result, nil
+}
+
+func decodeSalesValue(raw json.RawMessage, line int, path string, target any) error {
+	if len(raw) == 0 {
+		return nil
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(target); err != nil {
+		err = fmt.Errorf("invalid request JSON: %w", err)
+		var typeError *json.UnmarshalTypeError
+		if errors.As(err, &typeError) {
+			field := typeError.Field
+			if field == "" {
+				field = path
+			} else if path != "" {
+				field = path + "." + field
+			}
+			if field == "" {
+				field = "line"
+			}
+			return sales.NewValidationError(line, field, fmt.Errorf("%w: must be %s", sales.ErrInvalid, purchaseJSONKind(typeError.Type)))
+		}
+		return err
+	}
+	return nil
+}
+
+func (s *Server) writeSalesDecodeError(w http.ResponseWriter, r *http.Request, actor party.Actor, id string, err error) {
+	if errors.Is(err, sales.ErrInvalid) {
+		s.writeServiceError(w, r, actor, id, err)
+		return
+	}
+	writeError(w, r, http.StatusBadRequest, "invalid_json", err.Error(), nil)
+}
+
+func toSalesDraft(input salesDraftJSON) (sales.Draft, error) {
+	documentDate, err := parseSalesDate("document_date", input.DocumentDate)
+	if err != nil {
+		return sales.Draft{}, err
+	}
+	dueDate, err := parseSalesDate("due_date", input.DueDate)
+	if err != nil {
+		return sales.Draft{}, err
+	}
+	withholdingRate := tax.Rate(0)
+	if input.WithholdingRate != "" {
+		withholdingRate, err = tax.ParseRate(input.WithholdingRate)
+		if err != nil {
+			return sales.Draft{}, sales.NewValidationError(-1, "withholding_rate", err)
+		}
+	}
+	result := sales.Draft{
+		Type: sales.Type(input.Type),
+		Customer: sales.Customer{
+			CustomerID: input.Customer.CustomerID, LegalName: input.Customer.LegalName, TaxID: input.Customer.TaxID,
+			Branch: input.Customer.Branch, Address: input.Customer.Address, Email: input.Customer.Email, Phone: input.Customer.Phone,
+		},
+		DocumentDate: documentDate, DueDate: dueDate, ProjectID: input.ProjectID, Reference: input.Reference,
+		Remarks: input.Remarks, InternalNotes: input.InternalNotes, WithholdingRate: withholdingRate,
+		Lines: make([]sales.Line, 0, len(input.Lines)),
+	}
+	for i, inputLine := range input.Lines {
+		quantity := money.Decimal{}
+		if inputLine.Quantity != "" {
+			quantity, err = money.ParseDecimal(inputLine.Quantity)
+			if err != nil {
+				return sales.Draft{}, sales.NewValidationError(i, "quantity", err)
+			}
+		}
+		unitPrice := money.THB(0)
+		unitPriceSet := strings.TrimSpace(inputLine.UnitPrice) != ""
+		if unitPriceSet {
+			unitPrice, err = money.Parse(inputLine.UnitPrice)
+			if err != nil {
+				return sales.Draft{}, sales.NewValidationError(i, "unit_price", err)
+			}
+		}
+		discount := money.THB(0)
+		if inputLine.Discount != "" {
+			discount, err = money.Parse(inputLine.Discount)
+			if err != nil {
+				return sales.Draft{}, sales.NewValidationError(i, "discount", err)
+			}
+		}
+		vatRate := tax.Rate(0)
+		vatRateSet := strings.TrimSpace(inputLine.VATRate) != ""
+		if vatRateSet {
+			vatRate, err = tax.ParseRate(inputLine.VATRate)
+			if err != nil {
+				return sales.Draft{}, sales.NewValidationError(i, "vat_rate", err)
+			}
+		}
+		result.Lines = append(result.Lines, sales.Line{
+			Number: inputLine.Number, Description: inputLine.Description, CategoryCode: inputLine.CategoryCode,
+			CategoryName: inputLine.CategoryName, Quantity: quantity, Unit: inputLine.Unit, UnitPrice: unitPrice,
+			UnitPriceSet: unitPriceSet, Discount: discount, VATTreatment: tax.VATTreatment(inputLine.VATTreatment),
+			VATRate: vatRate, VATRateSet: vatRateSet,
+		})
+	}
+	return result, nil
+}
+
+func parseSalesDate(field, value string) (time.Time, error) {
+	if value == "" {
+		return time.Time{}, nil
+	}
+	date, err := time.Parse("2006-01-02", value)
+	if err != nil {
+		return time.Time{}, sales.NewValidationError(-1, field, fmt.Errorf("%w: must be YYYY-MM-DD", sales.ErrInvalid))
+	}
+	return date, nil
+}
+
+func fromSales(record sales.Document, actor party.Actor) salesDocumentJSON {
+	lineTotals, _ := record.LineTotals()
+	totals, _ := record.Totals()
+	lines := make([]lineJSON, len(record.Lines))
+	for i, line := range record.Lines {
+		unitPrice, vatRate := "", ""
+		if line.UnitPriceSet || line.UnitPrice != 0 {
+			unitPrice = line.UnitPrice.String()
+		}
+		if line.VATRateSet || line.VATRate != 0 {
+			vatRate = line.VATRate.String()
+		}
+		lines[i] = lineJSON{
+			Number: line.Number, Description: line.Description, CategoryCode: line.CategoryCode, CategoryName: line.CategoryName,
+			Quantity: line.Quantity.String(), Unit: line.Unit, UnitPrice: unitPrice, UnitPriceSet: unitPrice != "",
+			Discount: line.Discount.String(), VATTreatment: string(line.VATTreatment), VATRate: vatRate, VATRateSet: vatRate != "",
+			Subtotal: lineTotals[i].Subtotal.String(), TaxableBase: lineTotals[i].Base.String(), VAT: lineTotals[i].VAT.String(), Gross: lineTotals[i].Gross.String(),
+		}
+	}
+	nextActions := []actionJSON{}
+	if record.Status == sales.StatusDraft && actor.CanPrepare() {
+		nextActions = append(nextActions, actionJSON{
+			Action: "update", Method: http.MethodPatch, Href: "/api/v1/sales/" + record.ID, ExpectedVersion: record.Version,
+		})
+	}
+	return salesDocumentJSON{
+		ID: record.ID, CompanyID: record.CompanyID, Type: string(record.Type), Number: record.Number,
+		Version: record.Version, Status: string(record.Status),
+		Customer: customerJSON{
+			CustomerID: record.Customer.CustomerID, LegalName: record.Customer.LegalName, TaxID: record.Customer.TaxID,
+			Branch: record.Customer.Branch, Address: record.Customer.Address, Email: record.Customer.Email, Phone: record.Customer.Phone,
+		},
+		DocumentDate: localDate(record.DocumentDate), DueDate: localDate(record.DueDate), ProjectID: record.ProjectID,
+		Reference: record.Reference, Remarks: record.Remarks, InternalNotes: record.InternalNotes,
+		WithholdingRate: record.WithholdingRate.String(), RoundingPolicy: record.RoundingPolicy,
+		Lines: lines, Totals: totalsJSON{
+			Subtotal: totals.Subtotal.String(), Discount: totals.Discount.String(), TaxableBase: totals.TaxableBase.String(),
+			VAT: totals.VAT.String(), Gross: totals.Gross.String(), Withholding: totals.Withholding.String(), Net: totals.Net.String(), Currency: "THB",
+		}, SourceQuotationID: record.SourceQuotationID,
+		CreatedBy: record.CreatedBy, CreatedAt: timestamp(record.CreatedAt), UpdatedAt: timestamp(record.UpdatedAt),
+		IssuedBy: record.IssuedBy, IssuedAt: timestamp(record.IssuedAt), AcceptedBy: record.AcceptedBy, AcceptedAt: timestamp(record.AcceptedAt),
+		RejectedBy: record.RejectedBy, RejectedAt: timestamp(record.RejectedAt), RejectionReason: record.RejectionReason,
+		VoidedBy: record.VoidedBy, VoidedAt: timestamp(record.VoidedAt), VoidReason: record.VoidReason, NextActions: nextActions,
+	}
+}

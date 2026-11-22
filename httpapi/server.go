@@ -19,6 +19,7 @@ type Server struct {
 	expenses        *accounting.Expenses
 	payments        *accounting.Payments
 	purchases       *accounting.Purchases
+	sales           *accounting.Sales
 	purchasePDFs    *accounting.PurchasePDFs
 	settings        *accounting.CompanySettings
 	contacts        *party.Contacts
@@ -36,6 +37,7 @@ type Services struct {
 	Expenses        *accounting.Expenses
 	Payments        *accounting.Payments
 	Purchases       *accounting.Purchases
+	Sales           *accounting.Sales
 	PurchasePDFs    *accounting.PurchasePDFs
 	Settings        *accounting.CompanySettings
 	Contacts        *party.Contacts
@@ -78,6 +80,7 @@ func NewWithServices(services Services) (*Server, error) {
 	}
 	server.payments = services.Payments
 	server.purchases = services.Purchases
+	server.sales = services.Sales
 	server.purchasePDFs = services.PurchasePDFs
 	server.settings = services.Settings
 	server.contacts = services.Contacts
