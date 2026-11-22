@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -71,6 +72,10 @@ func (c *CLI) purchasePDF(ctx context.Context, id string, args []string) int {
 	}
 	if len(data) > maxPurchasePDFSize {
 		fmt.Fprintln(c.Stderr, "PDF response exceeds 16 MiB")
+		return 1
+	}
+	if !bytes.HasPrefix(data, []byte("%PDF-")) {
+		fmt.Fprintln(c.Stderr, "server returned invalid PDF signature")
 		return 1
 	}
 	_, parameters, err := mime.ParseMediaType(response.Header.Get("Content-Disposition"))

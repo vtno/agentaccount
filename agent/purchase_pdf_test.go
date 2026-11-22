@@ -101,3 +101,21 @@ func TestPurchasePDFCLIBoundsResponseAndRejectsFlags(t *testing.T) {
 		}
 	}
 }
+
+func TestPurchasePDFCLIRejectsMislabeledPlainText(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/pdf")
+		w.Header().Set("Content-Disposition", `inline; filename="purchase-order-PO-1.pdf"`)
+		_, _ = io.WriteString(w, "this is not a PDF")
+	}))
+	defer server.Close()
+	path := filepath.Join(t.TempDir(), "plain-text.pdf")
+	var stdout, stderr strings.Builder
+	cli := CLI{BaseURL: server.URL, Token: "secret", Stdout: &stdout, Stderr: &stderr}
+	if code := cli.Run(context.Background(), []string{"purchase", "pdf", "po-1", "--file", path}); code == 0 || stdout.String() != "" || !strings.Contains(stderr.String(), "invalid PDF signature") {
+		t.Fatalf("exit = %d, stdout = %q, stderr = %q", code, stdout.String(), stderr.String())
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("mislabeled plain text created a destination: %v", err)
+	}
+}
