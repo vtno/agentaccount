@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"agentaccount/accounting"
 	"agentaccount/money"
 	"agentaccount/party"
 	"agentaccount/sales"
@@ -63,39 +64,49 @@ type salesActionDecodeJSON struct {
 	Reason          json.RawMessage `json:"reason"`
 }
 
+type salesIssuerJSON struct {
+	LegalName string `json:"legal_name"`
+	Address   string `json:"address"`
+	TaxID     string `json:"tax_id"`
+	Branch    string `json:"branch"`
+	Language  string `json:"language"`
+}
+
 type salesDocumentJSON struct {
-	ID                string       `json:"id"`
-	CompanyID         string       `json:"company_id"`
-	Type              string       `json:"type"`
-	Number            string       `json:"number"`
-	Version           uint64       `json:"version"`
-	Status            string       `json:"status"`
-	Customer          customerJSON `json:"customer"`
-	DocumentDate      string       `json:"document_date"`
-	DueDate           string       `json:"due_date"`
-	ProjectID         string       `json:"project_id"`
-	Reference         string       `json:"reference"`
-	Remarks           string       `json:"remarks"`
-	InternalNotes     string       `json:"internal_notes"`
-	WithholdingRate   string       `json:"withholding_rate"`
-	RoundingPolicy    string       `json:"rounding_policy"`
-	Lines             []lineJSON   `json:"lines"`
-	Totals            totalsJSON   `json:"totals"`
-	SourceQuotationID string       `json:"source_quotation_id"`
-	CreatedBy         string       `json:"created_by"`
-	CreatedAt         string       `json:"created_at"`
-	UpdatedAt         string       `json:"updated_at"`
-	IssuedBy          string       `json:"issued_by,omitempty"`
-	IssuedAt          string       `json:"issued_at,omitempty"`
-	AcceptedBy        string       `json:"accepted_by,omitempty"`
-	AcceptedAt        string       `json:"accepted_at,omitempty"`
-	RejectedBy        string       `json:"rejected_by,omitempty"`
-	RejectedAt        string       `json:"rejected_at,omitempty"`
-	RejectionReason   string       `json:"rejection_reason,omitempty"`
-	VoidedBy          string       `json:"voided_by,omitempty"`
-	VoidedAt          string       `json:"voided_at,omitempty"`
-	VoidReason        string       `json:"void_reason,omitempty"`
-	NextActions       []actionJSON `json:"next_actions"`
+	ID                string          `json:"id"`
+	WebURL            string          `json:"web_url"`
+	CompanyID         string          `json:"company_id"`
+	Type              string          `json:"type"`
+	Number            string          `json:"number"`
+	Version           uint64          `json:"version"`
+	Status            string          `json:"status"`
+	Issuer            salesIssuerJSON `json:"issuer"`
+	Customer          customerJSON    `json:"customer"`
+	DocumentDate      string          `json:"document_date"`
+	DueDate           string          `json:"due_date"`
+	ProjectID         string          `json:"project_id"`
+	Reference         string          `json:"reference"`
+	Remarks           string          `json:"remarks"`
+	InternalNotes     string          `json:"internal_notes"`
+	WithholdingRate   string          `json:"withholding_rate"`
+	RoundingPolicy    string          `json:"rounding_policy"`
+	Lines             []lineJSON      `json:"lines"`
+	Totals            totalsJSON      `json:"totals"`
+	SourceQuotationID string          `json:"source_quotation_id"`
+	CreatedBy         string          `json:"created_by"`
+	CreatedAt         string          `json:"created_at"`
+	UpdatedAt         string          `json:"updated_at"`
+	IssuedBy          string          `json:"issued_by,omitempty"`
+	IssuedAt          string          `json:"issued_at,omitempty"`
+	AcceptedBy        string          `json:"accepted_by,omitempty"`
+	AcceptedAt        string          `json:"accepted_at,omitempty"`
+	RejectedBy        string          `json:"rejected_by,omitempty"`
+	RejectedAt        string          `json:"rejected_at,omitempty"`
+	RejectionReason   string          `json:"rejection_reason,omitempty"`
+	VoidedBy          string          `json:"voided_by,omitempty"`
+	VoidedAt          string          `json:"voided_at,omitempty"`
+	VoidReason        string          `json:"void_reason,omitempty"`
+	NextActions       []actionJSON    `json:"next_actions"`
 }
 
 func (s *Server) apiSales(w http.ResponseWriter, r *http.Request, actor party.Actor) {
@@ -121,12 +132,17 @@ func (s *Server) apiSales(w http.ResponseWriter, r *http.Request, actor party.Ac
 		}
 		s.writeServiceError(w, r, actor, "", err)
 	case http.MethodGet:
-		var documentType *sales.Type
+		var filter accounting.SalesFilter
 		if value := r.URL.Query().Get("type"); value != "" {
 			parsed := sales.Type(value)
-			documentType = &parsed
+			filter.Type = &parsed
 		}
-		records, err := s.sales.List(r.Context(), actor, documentType)
+		if value := r.URL.Query().Get("status"); value != "" {
+			parsed := sales.Status(value)
+			filter.Status = &parsed
+		}
+		filter.Query = r.URL.Query().Get("q")
+		records, err := s.sales.List(r.Context(), actor, filter)
 		if err != nil {
 			s.writeServiceError(w, r, actor, "", err)
 			return
@@ -501,8 +517,9 @@ func fromSales(record sales.Document, actor party.Actor) salesDocumentJSON {
 		}
 	}
 	return salesDocumentJSON{
-		ID: record.ID, CompanyID: record.CompanyID, Type: string(record.Type), Number: record.Number,
+		ID: record.ID, WebURL: "/sales/" + record.ID, CompanyID: record.CompanyID, Type: string(record.Type), Number: record.Number,
 		Version: record.Version, Status: string(record.Status),
+		Issuer: salesIssuerJSON{LegalName: record.Issuer.LegalName, Address: record.Issuer.Address, TaxID: record.Issuer.TaxID, Branch: record.Issuer.Branch, Language: record.Issuer.Language},
 		Customer: customerJSON{
 			CustomerID: record.Customer.CustomerID, LegalName: record.Customer.LegalName, TaxID: record.Customer.TaxID,
 			Branch: record.Customer.Branch, Address: record.Customer.Address, Email: record.Customer.Email, Phone: record.Customer.Phone,

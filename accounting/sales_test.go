@@ -27,14 +27,18 @@ func (s *fakeSalesStore) Sale(_ context.Context, companyID, id string) (sales.Do
 	return record.Clone(), nil
 }
 
-func (s *fakeSalesStore) ListSales(_ context.Context, companyID string, documentType *sales.Type) ([]sales.Document, error) {
+func (s *fakeSalesStore) ListSales(_ context.Context, companyID string, filter accounting.SalesFilter) ([]sales.Document, error) {
 	var result []sales.Document
 	for _, record := range s.records {
-		if record.CompanyID == companyID && (documentType == nil || record.Type == *documentType) {
+		if record.CompanyID == companyID && (filter.Type == nil || record.Type == *filter.Type) && (filter.Status == nil || record.Status == *filter.Status) {
 			result = append(result, record.Clone())
 		}
 	}
 	return result, nil
+}
+
+func (s *fakeSalesStore) AuditEvents(_ context.Context, _, _ string) ([]accounting.AuditEvent, error) {
+	return nil, nil
 }
 
 func (s *fakeSalesStore) CompanyProfile(_ context.Context, companyID string) (party.CompanyProfile, error) {
@@ -107,7 +111,7 @@ func TestSalesDraftUseCaseAuthorizationAndIdempotency(t *testing.T) {
 		t.Fatalf("idempotent update = %+v, %v", replayed, err)
 	}
 	invoice := sales.TypeInvoice
-	documents, err := service.List(context.Background(), actor, &invoice)
+	documents, err := service.List(context.Background(), actor, accounting.SalesFilter{Type: &invoice})
 	if err != nil || len(documents) != 0 {
 		t.Fatalf("invoice list = %+v, %v", documents, err)
 	}

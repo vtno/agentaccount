@@ -178,6 +178,22 @@ func (s *Server) web(w http.ResponseWriter, r *http.Request) {
 		s.webPaymentCreate(w, r, current)
 	case strings.HasPrefix(path, "/payments/") && s.payments != nil:
 		s.webPayment(w, r, current, strings.TrimPrefix(path, "/payments/"))
+	case path == "/sales" && r.Method == http.MethodGet && s.sales != nil:
+		s.webSales(w, r, current)
+	case path == "/sales/new" && r.Method == http.MethodGet && s.sales != nil:
+		s.webSaleNew(w, r, current)
+	case path == "/sales" && r.Method == http.MethodPost && s.sales != nil:
+		s.webSaleCreate(w, r, current)
+	case path == "/sales/preview" && r.Method == http.MethodPost && s.sales != nil:
+		s.webSalePreview(w, r, current)
+	case path == "/sales/customer/select" && r.Method == http.MethodPost && s.sales != nil:
+		s.webSaleCustomerSelect(w, r, current)
+	case path == "/sales/lines/add" && r.Method == http.MethodPost && s.sales != nil:
+		s.webSaleAddLine(w, r, current)
+	case path == "/sales/lines/remove" && r.Method == http.MethodPost && s.sales != nil:
+		s.webSaleRemoveLine(w, r, current)
+	case strings.HasPrefix(path, "/sales/") && s.sales != nil:
+		s.webSale(w, r, current, strings.TrimPrefix(path, "/sales/"))
 	case path == "/purchases" && r.Method == http.MethodGet && s.purchases != nil:
 		s.webPurchases(w, r, current)
 	case path == "/purchases/new" && r.Method == http.MethodGet && s.purchases != nil:

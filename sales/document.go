@@ -38,6 +38,15 @@ const (
 	StatusVoid     Status = "void"
 )
 
+func (s Status) Valid() bool {
+	switch s {
+	case StatusDraft, StatusSent, StatusIssued, StatusAccepted, StatusRejected, StatusVoid:
+		return true
+	default:
+		return false
+	}
+}
+
 type IssuerSnapshot struct {
 	LegalName        string
 	Address          string

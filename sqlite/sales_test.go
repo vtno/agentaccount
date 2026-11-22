@@ -87,11 +87,11 @@ func TestSalesDraftSQLiteRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	invoice := sales.TypeInvoice
-	invoices, err := service.List(context.Background(), actor, &invoice)
+	invoices, err := service.List(context.Background(), actor, accounting.SalesFilter{Type: &invoice})
 	if err != nil || len(invoices) != 1 || invoices[0].ID != created.ID {
 		t.Fatalf("invoice list = %+v, %v", invoices, err)
 	}
-	all, err := service.List(context.Background(), actor, nil)
+	all, err := service.List(context.Background(), actor, accounting.SalesFilter{})
 	if err != nil || len(all) != 2 || all[0].Type != sales.TypeQuotation {
 		t.Fatalf("all sales = %+v, %v", all, err)
 	}

@@ -216,7 +216,7 @@ func (s *Server) renderPurchaseEditor(w http.ResponseWriter, r *http.Request, st
 	}
 	data := pageData{Actor: current.actor, CSRF: current.csrf, Section: "purchases", PurchaseInput: input, Purchase: record,
 		SupplierContacts: masterData.contacts, ProjectOptions: projectOptions(masterData.projects, input.Project),
-		Version: record.Version, Error: message, Key: key, FieldErrors: purchaseEditorFieldErrors(validation)}
+		Version: record.Version, Error: message, Key: key, FieldErrors: purchaseEditorFieldErrors(validation), EditorLines: input.Lines, EditorLinePath: "/purchases"}
 	if totals != nil {
 		data.Totals = *totals
 	}

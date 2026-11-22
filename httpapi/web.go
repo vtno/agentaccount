@@ -15,6 +15,7 @@ import (
 	"agentaccount/masterdata"
 	"agentaccount/party"
 	"agentaccount/purchase"
+	"agentaccount/sales"
 )
 
 const sessionCookie = "kimi_demo_session"
@@ -67,6 +68,19 @@ type pageData struct {
 	PurchaseTotals         purchaseTotalsJSON
 	PurchasePagination     accounting.PurchasePage
 	PurchaseActiveFilters  []purchaseActiveFilterView
+	Sales                  []salesDocumentJSON
+	Sale                   salesDocumentJSON
+	SalesInput             salesDraftJSON
+	SalesRelations         []salesRelationView
+	SalesAudit             []auditJSON
+	SalesAction            string
+	SalesActionInput       salesActionForm
+	SalesCanAct            bool
+	CustomerContacts       []contactJSON
+	SalesProjectOptions    []selectOption
+	DocumentType           string
+	EditorLines            []lineJSON
+	EditorLinePath         string
 	Company                companyJSON
 	CompanyInput           companyJSON
 	Contacts               []contactJSON
@@ -395,12 +409,15 @@ func (s *Server) webError(w http.ResponseWriter, r *http.Request, current sessio
 	switch {
 	case errors.Is(err, accounting.ErrNotFound):
 		status = http.StatusNotFound
-	case errors.Is(err, expense.ErrPermission), errors.Is(err, purchase.ErrPermission):
+	case errors.Is(err, expense.ErrPermission), errors.Is(err, purchase.ErrPermission), errors.Is(err, sales.ErrPermission):
 		status = http.StatusForbidden
 	}
 	section := ""
 	if strings.HasPrefix(r.URL.Path, "/purchases") {
 		section = "purchases"
+	}
+	if strings.HasPrefix(r.URL.Path, "/sales") {
+		section = "sales"
 	}
 	s.render(w, status, "error", pageData{Actor: current.actor, CSRF: current.csrf, Section: section, Error: err.Error()})
 }

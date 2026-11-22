@@ -60,8 +60,8 @@ func TestHTTPSalesDraftLifecycleReplayAndStableJSON(t *testing.T) {
 		created["project_id"] != "exp-test-002" || created["created_at"] != "2026-11-15T10:30:00Z" {
 		t.Fatalf("sales identity = %+v", created)
 	}
-	if _, exists := created["web_url"]; exists {
-		t.Fatalf("draft exposed a dead web URL: %+v", created)
+	if created["web_url"] != "/sales/exp-test-003" {
+		t.Fatalf("draft web_url = %v", created["web_url"])
 	}
 	customer := created["customer"].(map[string]any)
 	if customer["legal_name"] != "บริษัท ลูกค้าจำลอง จำกัด" || customer["email"] != "customer@example.test" || customer["phone"] != "021234567" {

@@ -77,12 +77,21 @@ func (s *Store) Sale(ctx context.Context, companyID, id string) (sales.Document,
 	return readSale(ctx, s.db, companyID, id)
 }
 
-func (s *Store) ListSales(ctx context.Context, companyID string, documentType *sales.Type) ([]sales.Document, error) {
+func (s *Store) ListSales(ctx context.Context, companyID string, filter accounting.SalesFilter) ([]sales.Document, error) {
 	where := ` FROM sales_documents WHERE company_id = ?`
 	args := []any{companyID}
-	if documentType != nil {
+	if filter.Type != nil {
 		where += ` AND type = ?`
-		args = append(args, string(*documentType))
+		args = append(args, string(*filter.Type))
+	}
+	if filter.Status != nil {
+		where += ` AND status = ?`
+		args = append(args, string(*filter.Status))
+	}
+	if filter.Query != "" {
+		query := strings.ToLower(filter.Query)
+		where += ` AND (instr(lower(id), ?) > 0 OR instr(lower(number), ?) > 0 OR instr(lower(customer_legal_name), ?) > 0 OR instr(lower(reference), ?) > 0 OR instr(lower(project_id), ?) > 0)`
+		args = append(args, query, query, query, query, query)
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT id`+where+` ORDER BY document_date DESC, id ASC`, args...)
 	if err != nil {

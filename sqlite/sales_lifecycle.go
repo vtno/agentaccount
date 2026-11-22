@@ -169,7 +169,7 @@ func insertSaleConversionTx(ctx context.Context, tx *sql.Tx, record sales.Docume
 
 func (s *Store) SalesRelations(ctx context.Context, companyID, sourceDocumentID string) ([]accounting.SalesRelation, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT source_document_id, target_document_id, relation_type FROM sales_document_relations
-		WHERE company_id = ? AND source_document_id = ? ORDER BY target_document_id, relation_type`, companyID, sourceDocumentID)
+		WHERE company_id = ? AND (source_document_id = ? OR target_document_id = ?) ORDER BY target_document_id, relation_type`, companyID, sourceDocumentID, sourceDocumentID)
 	if err != nil {
 		return nil, err
 	}

@@ -18,10 +18,17 @@ type SalesRelation struct {
 	RelationType     sales.RelationType
 }
 
+type SalesFilter struct {
+	Type   *sales.Type
+	Status *sales.Status
+	Query  string
+}
+
 type SalesStore interface {
 	Sale(ctx context.Context, companyID, id string) (sales.Document, error)
-	ListSales(ctx context.Context, companyID string, documentType *sales.Type) ([]sales.Document, error)
+	ListSales(ctx context.Context, companyID string, filter SalesFilter) ([]sales.Document, error)
 	SalesRelations(ctx context.Context, companyID, sourceDocumentID string) ([]SalesRelation, error)
+	AuditEvents(ctx context.Context, companyID, id string) ([]AuditEvent, error)
 	CompanyProfile(ctx context.Context, companyID string) (party.CompanyProfile, error)
 	FindIdempotentSale(ctx context.Context, companyID string, idempotency Idempotency) (sales.Document, bool, error)
 	CreateSale(ctx context.Context, record sales.Document, entry RegistryEntry, event AuditEvent, idempotency Idempotency) (sales.Document, error)
@@ -72,14 +79,28 @@ func (s *Sales) Get(ctx context.Context, actor party.Actor, id string) (sales.Do
 	return s.store.Sale(ctx, actor.CompanyID, id)
 }
 
-func (s *Sales) List(ctx context.Context, actor party.Actor, documentType *sales.Type) ([]sales.Document, error) {
+func (s *Sales) List(ctx context.Context, actor party.Actor, filter SalesFilter) ([]sales.Document, error) {
 	if !actor.Authenticated() {
 		return nil, sales.ErrPermission
 	}
-	if documentType != nil && !documentType.Valid() {
+	if filter.Type != nil && !filter.Type.Valid() {
 		return nil, sales.NewValidationError(-1, "type", fmt.Errorf("%w: type must be quotation or invoice", sales.ErrInvalid))
 	}
-	return s.store.ListSales(ctx, actor.CompanyID, documentType)
+	if filter.Status != nil && !filter.Status.Valid() {
+		return nil, sales.NewValidationError(-1, "status", fmt.Errorf("%w: status is invalid", sales.ErrInvalid))
+	}
+	filter.Query = strings.TrimSpace(filter.Query)
+	return s.store.ListSales(ctx, actor.CompanyID, filter)
+}
+
+func (s *Sales) Audit(ctx context.Context, actor party.Actor, id string) ([]AuditEvent, error) {
+	if !actor.Authenticated() {
+		return nil, sales.ErrPermission
+	}
+	if _, err := s.store.Sale(ctx, actor.CompanyID, id); err != nil {
+		return nil, err
+	}
+	return s.store.AuditEvents(ctx, actor.CompanyID, id)
 }
 
 func (s *Sales) Update(ctx context.Context, actor party.Actor, id string, expectedVersion uint64, input sales.Draft, idempotencyKey string) (sales.Document, error) {

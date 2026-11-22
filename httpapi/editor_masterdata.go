@@ -20,9 +20,11 @@ type selectOption struct {
 }
 
 type editorMasterData struct {
-	contacts   []contactJSON
-	categories []selectOption
-	projects   []selectOption
+	contacts      []contactJSON
+	customers     []contactJSON
+	categories    []selectOption
+	projects      []selectOption
+	salesProjects []selectOption
 }
 
 func (s *Server) editorMasterData(ctx context.Context, actor party.Actor) (editorMasterData, error) {
@@ -35,6 +37,9 @@ func (s *Server) editorMasterData(ctx context.Context, actor party.Actor) (edito
 		for _, contact := range contacts {
 			if contact.Role == party.ContactRoleSupplier || contact.Role == party.ContactRoleBoth {
 				result.contacts = append(result.contacts, fromContact(contact))
+			}
+			if contact.Role == party.ContactRoleCustomer || contact.Role == party.ContactRoleBoth {
+				result.customers = append(result.customers, fromContact(contact))
 			}
 		}
 	}
@@ -57,6 +62,7 @@ func (s *Server) editorMasterData(ctx context.Context, actor party.Actor) (edito
 		for _, project := range projects {
 			if project.Active {
 				result.projects = append(result.projects, selectOption{Value: project.Name, Label: project.Name + " (" + project.Code + ")"})
+				result.salesProjects = append(result.salesProjects, selectOption{Value: project.ID, Label: project.Name + " (" + project.Code + ")"})
 			}
 		}
 	}

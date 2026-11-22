@@ -86,13 +86,13 @@ func TestRealSalesCLIThroughHTTP(t *testing.T) {
 
 	code, body, createdJSON, stderr := run("prep", "", "sales", "create", "--input", input, "--idempotency-key", "cli-sales-create", "--output", "json")
 	created := requireSalesCLISuccess(t, code, body, createdJSON, stderr)
-	for _, field := range []string{"id", "company_id", "type", "number", "version", "status", "customer", "project_id", "lines", "totals", "next_actions"} {
+	for _, field := range []string{"id", "company_id", "type", "number", "version", "status", "customer", "project_id", "lines", "totals", "web_url", "next_actions"} {
 		if _, ok := created[field]; !ok {
 			t.Fatalf("create schema missing %q: %+v", field, created)
 		}
 	}
-	if _, ok := created["web_url"]; ok {
-		t.Fatalf("create returned a dead web_url: %+v", created)
+	if created["web_url"] != "/sales/"+created["id"].(string) {
+		t.Fatalf("create web_url = %v", created["web_url"])
 	}
 	if created["company_id"] != "cli-sales-company" || created["version"] != float64(1) || created["status"] != "draft" ||
 		created["totals"].(map[string]any)["gross"] != "1160.00" || len(created["lines"].([]any)) != 2 {
