@@ -36,7 +36,8 @@ func TestRealCLIContacts(t *testing.T) {
 	args := []string{"contacts", "create", "--input", "-", "--idempotency-key", "cli-contact-create", "--output", "json"}
 	code, created, stdout, stderr := run("preparer", input, args...)
 	contact := created["contact"].(map[string]any)
-	if code != 0 || stdout == "" || stderr != "" || contact["id"] != "exp-cli-001" || contact["role"] != "both" || contact["version"] != float64(1) {
+	if code != 0 || stdout == "" || stderr != "" || contact["id"] != "exp-cli-001" || contact["role"] != "both" || contact["version"] != float64(1) ||
+		contact["web_url"] != "/contacts#contact-exp-cli-001" {
 		t.Fatalf("create code=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
 	code, replayed, stdout, stderr := run("preparer", input, args...)
@@ -44,7 +45,8 @@ func TestRealCLIContacts(t *testing.T) {
 		t.Fatalf("replay code=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
 	code, listed, stdout, stderr := run("approver", "ignored", "contacts", "list")
-	if code != 0 || stdout == "" || stderr != "" || listed["count"] != float64(1) || listed["contacts"].([]any)[0].(map[string]any)["id"] != contact["id"] {
+	if code != 0 || stdout == "" || stderr != "" || listed["count"] != float64(1) || listed["contacts"].([]any)[0].(map[string]any)["id"] != contact["id"] ||
+		listed["contacts"].([]any)[0].(map[string]any)["web_url"] != contact["web_url"] {
 		t.Fatalf("list code=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
 

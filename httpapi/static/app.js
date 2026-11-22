@@ -23,7 +23,8 @@ document.addEventListener("submit", event => {
     "purchase-close-form": "Closing purchase order…",
     "purchase-void-form": "Voiding purchase order…",
     "company-settings-form": "Saving company profile…",
-    "numbering-settings-form": "Saving numbering…"
+    "numbering-settings-form": "Saving numbering…",
+    "contact-create-form": "Creating contact…"
   };
   document.getElementById(form.dataset.pendingStatus).textContent = pendingMessages[form.id];
 }, true);

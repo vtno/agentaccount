@@ -66,6 +66,8 @@ type pageData struct {
 	PurchaseActiveFilters  []purchaseActiveFilterView
 	Company                companyJSON
 	CompanyInput           companyJSON
+	Contacts               []contactJSON
+	ContactInput           contactInputJSON
 	Numbering              numberingJSON
 	NumberingInput         numberingForm
 	Success                string

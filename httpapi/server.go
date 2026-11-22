@@ -138,6 +138,8 @@ func (s *Server) web(w http.ResponseWriter, r *http.Request) {
 	}
 	path := strings.TrimSuffix(r.URL.Path, "/")
 	switch {
+	case path == "/contacts" && s.contacts != nil:
+		s.webContacts(w, r, current)
 	case path == "/settings/company" && s.settings != nil:
 		s.webSettingsCompany(w, r, current)
 	case strings.HasPrefix(path, "/settings/numbering/") && s.settings != nil:

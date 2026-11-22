@@ -22,6 +22,7 @@ type contactJSON struct {
 	CreatedAt           string `json:"created_at"`
 	UpdatedAt           string `json:"updated_at"`
 	Version             uint64 `json:"version"`
+	WebURL              string `json:"web_url"`
 }
 
 type contactInputJSON struct {
@@ -77,6 +78,6 @@ func fromContact(contact party.Contact) contactJSON {
 		DisplayName: contact.DisplayName, TaxID: contact.TaxID, Branch: contact.Branch, Address: contact.Address,
 		Email: contact.Email, Phone: contact.Phone, DefaultPaymentTerms: contact.DefaultPaymentTerms,
 		CreatedAt: contact.CreatedAt.UTC().Format(time.RFC3339Nano), UpdatedAt: contact.UpdatedAt.UTC().Format(time.RFC3339Nano),
-		Version: contact.Version,
+		Version: contact.Version, WebURL: "/contacts#contact-" + contact.ID,
 	}
 }

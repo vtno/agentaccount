@@ -15,12 +15,10 @@ func TestRealHTTPContactsListCreateAndIdempotency(t *testing.T) {
 		t.Fatalf("create = %d %s", response.Code, response.Body.String())
 	}
 	contact := body["contact"].(map[string]any)
-	if len(contact) != 14 || contact["id"] != "exp-test-001" || contact["company_id"] != "company-test" || contact["role"] != "supplier" ||
-		contact["legal_name"] != "Fictional Supplier Co." || contact["default_payment_terms"] != "30 days" || contact["version"] != float64(1) {
+	if len(contact) != 15 || contact["id"] != "exp-test-001" || contact["company_id"] != "company-test" || contact["role"] != "supplier" ||
+		contact["legal_name"] != "Fictional Supplier Co." || contact["default_payment_terms"] != "30 days" || contact["version"] != float64(1) ||
+		contact["web_url"] != "/contacts#contact-exp-test-001" {
 		t.Fatalf("created contact = %+v", contact)
-	}
-	if _, present := contact["web_url"]; present {
-		t.Fatalf("contact exposes an unimplemented web URL: %+v", contact)
 	}
 	for _, field := range []string{"created_at", "updated_at"} {
 		if _, err := time.Parse(time.RFC3339Nano, contact[field].(string)); err != nil {
