@@ -13,7 +13,6 @@ import (
 )
 
 type fakeExpensePurchases struct {
-	accounting.PurchaseStore
 	orders map[string]purchase.Order
 	calls  int
 }

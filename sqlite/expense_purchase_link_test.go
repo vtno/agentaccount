@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"agentaccount/accounting"
 	"agentaccount/expense"
@@ -12,6 +13,10 @@ import (
 )
 
 var expenseLinkPurchaseIDs = &prefixedPurchaseIDs{prefix: "linked-po"}
+
+type expenseLinkClock struct{ now time.Time }
+
+func (c *expenseLinkClock) Now() time.Time { return c.now }
 
 func expenseServiceWithPurchase(store *Store) *accounting.Expenses {
 	return accounting.NewExpensesWithPurchase(store, store, purchaseClock{now: testTime}, &prefixedPurchaseIDs{prefix: "linked-expense"})
@@ -83,6 +88,12 @@ func TestExpensePurchaseLinkLifecycleAndOriginalReplay(t *testing.T) {
 	replayed, err := service.Create(context.Background(), testPreparer, input, "linked-create")
 	if err != nil || replayed.Version != 1 || replayed.PurchaseOrderID != firstPO.ID {
 		t.Fatalf("original create replay = %+v, %v", replayed, err)
+	}
+	if _, err := store.db.Exec(`UPDATE idempotency_keys SET response_json = '' WHERE company_id = ? AND key = ?`, created.CompanyID, "linked-create"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Create(context.Background(), testPreparer, input, "linked-create"); !errors.Is(err, accounting.ErrIdempotencyConflict) {
+		t.Fatalf("legacy replay after relink = %v", err)
 	}
 	changed := input
 	changed.PurchaseOrderID = secondPO.ID
@@ -293,17 +304,67 @@ func TestExpensePurchaseLinkDirectUpdateValidatesAndDeletes(t *testing.T) {
 
 func TestExpensePurchaseLinkCreationMetadata(t *testing.T) {
 	store := openTestStore(t)
-	order := createLinkedPurchase(t, store, testPreparer, purchase.StatusIssued)
-	record := makeExpense(t, "exp-link-metadata", testPreparer)
-	record.PurchaseOrderID = order.ID
-	record.Supplier = order.Supplier
-	createRecord(t, store, record, accounting.Idempotency{})
-	var createdAt string
-	if err := store.db.QueryRow(`SELECT created_at FROM expense_purchase_links WHERE company_id = ? AND expense_id = ?`, record.CompanyID, record.ID).Scan(&createdAt); err != nil || createdAt != timeString(record.CreatedAt) {
-		t.Fatalf("created_at = %q, %v", createdAt, err)
+	firstPO := createLinkedPurchase(t, store, testPreparer, purchase.StatusIssued)
+	secondPO := createLinkedPurchase(t, store, testPreparer, purchase.StatusIssued)
+	clock := &expenseLinkClock{now: testTime}
+	service := accounting.NewExpensesWithPurchase(store, store, clock, &prefixedPurchaseIDs{prefix: "metadata-expense"})
+	input := sqliteDraft()
+	input.Supplier = firstPO.Supplier
+	input.PurchaseOrderID = firstPO.ID
+	created, err := service.Create(context.Background(), testPreparer, input, "")
+	if err != nil {
+		t.Fatal(err)
 	}
-	var count int
-	if err := store.db.QueryRow(`SELECT COUNT(*) FROM expense_purchase_links WHERE company_id = ? AND purchase_order_id = ?`, order.CompanyID, order.ID).Scan(&count); err != nil || count != 1 {
-		t.Fatalf("links by PO = %d, %v", count, err)
+	assertExpenseLinkMetadata(t, store, created.ID, testPreparer.UserID, testTime)
+
+	clock.now = testTime.Add(time.Hour)
+	input.Remarks = "Unrelated edit"
+	created, err = service.Update(context.Background(), testPreparer, created.ID, created.Version, input, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertExpenseLinkMetadata(t, store, created.ID, testPreparer.UserID, testTime)
+
+	clock.now = testTime.Add(2 * time.Hour)
+	created, err = service.Submit(context.Background(), testPreparer, created.ID, created.Version, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock.now = testTime.Add(3 * time.Hour)
+	created, err = service.Reject(context.Background(), testApprover, created.ID, created.Version, "Correct relationship", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertExpenseLinkMetadata(t, store, created.ID, testPreparer.UserID, testTime)
+
+	relinkActor := party.Actor{UserID: "link-editor", CompanyID: testPreparer.CompanyID, Role: party.RolePreparer}
+	clock.now = testTime.Add(4 * time.Hour)
+	input.PurchaseOrderID = secondPO.ID
+	created, err = service.Update(context.Background(), relinkActor, created.ID, created.Version, input, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertExpenseLinkMetadata(t, store, created.ID, relinkActor.UserID, clock.now)
+
+	clock.now = testTime.Add(5 * time.Hour)
+	created, err = service.Submit(context.Background(), relinkActor, created.ID, created.Version, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock.now = testTime.Add(6 * time.Hour)
+	if _, err := service.Approve(context.Background(), testApprover, created.ID, created.Version, ""); err != nil {
+		t.Fatal(err)
+	}
+	assertExpenseLinkMetadata(t, store, created.ID, relinkActor.UserID, testTime.Add(4*time.Hour))
+}
+
+func assertExpenseLinkMetadata(t *testing.T, store *Store, expenseID, wantBy string, wantAt time.Time) {
+	t.Helper()
+	var createdBy, createdAt string
+	if err := store.db.QueryRow(`SELECT created_by, created_at FROM expense_purchase_links WHERE company_id = ? AND expense_id = ?`, testPreparer.CompanyID, expenseID).Scan(&createdBy, &createdAt); err != nil {
+		t.Fatal(err)
+	}
+	if createdBy != wantBy || createdAt != timeString(wantAt) {
+		t.Fatalf("link metadata = %q/%q, want %q/%q", createdBy, createdAt, wantBy, timeString(wantAt))
 	}
 }

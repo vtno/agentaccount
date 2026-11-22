@@ -36,7 +36,7 @@ func NewExpenses(store ExpenseStore, clock Clock, ids IDGenerator) *Expenses {
 	return &Expenses{store: store, clock: clock, ids: ids}
 }
 
-func NewExpensesWithPurchase(store ExpenseStore, purchases PurchaseStore, clock Clock, ids IDGenerator) *Expenses {
+func NewExpensesWithPurchase(store ExpenseStore, purchases ExpensePurchaseStore, clock Clock, ids IDGenerator) *Expenses {
 	return &Expenses{store: store, purchases: purchases, clock: clock, ids: ids}
 }
 

@@ -333,8 +333,8 @@ func (s *Store) AuditEvents(ctx context.Context, companyID, expenseID string) ([
 }
 
 func (s *Store) FindIdempotent(ctx context.Context, companyID string, key accounting.Idempotency) (expense.Expense, bool, error) {
-	var fingerprint, recordID, responseJSON string
-	err := s.db.QueryRowContext(ctx, `SELECT fingerprint, record_id, response_json FROM idempotency_keys WHERE company_id = ? AND key = ?`, companyID, key.Key).Scan(&fingerprint, &recordID, &responseJSON)
+	var fingerprint, responseJSON string
+	err := s.db.QueryRowContext(ctx, `SELECT fingerprint, response_json FROM idempotency_keys WHERE company_id = ? AND key = ?`, companyID, key.Key).Scan(&fingerprint, &responseJSON)
 	if errors.Is(err, sql.ErrNoRows) {
 		return expense.Expense{}, false, nil
 	}
@@ -344,15 +344,14 @@ func (s *Store) FindIdempotent(ctx context.Context, companyID string, key accoun
 	if fingerprint != key.Fingerprint {
 		return expense.Expense{}, false, accounting.ErrIdempotencyConflict
 	}
-	if responseJSON != "" {
-		var record expense.Expense
-		if err := json.Unmarshal([]byte(responseJSON), &record); err != nil {
-			return expense.Expense{}, false, fmt.Errorf("decode idempotent expense result: %w", err)
-		}
-		return record.Clone(), true, nil
+	if responseJSON == "" {
+		return expense.Expense{}, false, accounting.ErrIdempotencyConflict
 	}
-	record, err := s.Expense(ctx, companyID, recordID)
-	return record, err == nil, err
+	var record expense.Expense
+	if err := json.Unmarshal([]byte(responseJSON), &record); err != nil {
+		return expense.Expense{}, false, fmt.Errorf("decode idempotent expense result: %w", err)
+	}
+	return record.Clone(), true, nil
 }
 
 func (s *Store) CreateExpense(ctx context.Context, record expense.Expense, entry accounting.RegistryEntry, event accounting.AuditEvent, key accounting.Idempotency) (expense.Expense, error) {
@@ -472,7 +471,10 @@ func saveExpensePurchaseLinkTx(ctx context.Context, tx *sql.Tx, record expense.E
 	_, err = tx.ExecContext(ctx, `INSERT INTO expense_purchase_links
 		(company_id, expense_id, purchase_order_id, relation_type, created_by, created_at) VALUES (?, ?, ?, 'fulfills', ?, ?)
 		ON CONFLICT(company_id, expense_id) DO UPDATE SET purchase_order_id = excluded.purchase_order_id,
-		created_by = excluded.created_by, created_at = excluded.created_at`,
+		created_by = CASE WHEN expense_purchase_links.purchase_order_id = excluded.purchase_order_id
+			THEN expense_purchase_links.created_by ELSE excluded.created_by END,
+		created_at = CASE WHEN expense_purchase_links.purchase_order_id = excluded.purchase_order_id
+			THEN expense_purchase_links.created_at ELSE excluded.created_at END`,
 		record.CompanyID, record.ID, record.PurchaseOrderID, createdBy, timeString(createdAt))
 	return err
 }
@@ -595,8 +597,8 @@ func replayTx(ctx context.Context, tx *sql.Tx, companyID string, key accounting.
 	if key.Key == "" {
 		return expense.Expense{}, false, nil
 	}
-	var fingerprint, recordID, responseJSON string
-	err := tx.QueryRowContext(ctx, `SELECT fingerprint, record_id, response_json FROM idempotency_keys WHERE company_id = ? AND key = ?`, companyID, key.Key).Scan(&fingerprint, &recordID, &responseJSON)
+	var fingerprint, responseJSON string
+	err := tx.QueryRowContext(ctx, `SELECT fingerprint, response_json FROM idempotency_keys WHERE company_id = ? AND key = ?`, companyID, key.Key).Scan(&fingerprint, &responseJSON)
 	if errors.Is(err, sql.ErrNoRows) {
 		return expense.Expense{}, false, nil
 	}
@@ -606,15 +608,14 @@ func replayTx(ctx context.Context, tx *sql.Tx, companyID string, key accounting.
 	if fingerprint != key.Fingerprint {
 		return expense.Expense{}, false, accounting.ErrIdempotencyConflict
 	}
-	if responseJSON != "" {
-		var record expense.Expense
-		if err := json.Unmarshal([]byte(responseJSON), &record); err != nil {
-			return expense.Expense{}, false, fmt.Errorf("decode idempotent expense result: %w", err)
-		}
-		return record.Clone(), true, nil
+	if responseJSON == "" {
+		return expense.Expense{}, false, accounting.ErrIdempotencyConflict
 	}
-	record, err := readExpense(ctx, tx, companyID, recordID)
-	return record, err == nil, err
+	var record expense.Expense
+	if err := json.Unmarshal([]byte(responseJSON), &record); err != nil {
+		return expense.Expense{}, false, fmt.Errorf("decode idempotent expense result: %w", err)
+	}
+	return record.Clone(), true, nil
 }
 
 func dateString(value time.Time) string {
