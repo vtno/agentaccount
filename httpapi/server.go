@@ -16,36 +16,38 @@ import (
 var assets embed.FS
 
 type Server struct {
-	expenses        *accounting.Expenses
-	payments        *accounting.Payments
-	purchases       *accounting.Purchases
-	sales           *accounting.Sales
-	purchasePDFs    *accounting.PurchasePDFs
-	settings        *accounting.CompanySettings
-	contacts        *party.Contacts
-	items           *masterdata.Items
-	projects        *masterdata.Projects
-	categories      *masterdata.Categories
-	paymentAccounts *masterdata.PaymentAccounts
-	auth            Authenticator
-	templates       *template.Template
-	sessions        sessionStore
-	now             func() time.Time
+	expenses         *accounting.Expenses
+	payments         *accounting.Payments
+	incomingPayments *accounting.IncomingPayments
+	purchases        *accounting.Purchases
+	sales            *accounting.Sales
+	purchasePDFs     *accounting.PurchasePDFs
+	settings         *accounting.CompanySettings
+	contacts         *party.Contacts
+	items            *masterdata.Items
+	projects         *masterdata.Projects
+	categories       *masterdata.Categories
+	paymentAccounts  *masterdata.PaymentAccounts
+	auth             Authenticator
+	templates        *template.Template
+	sessions         sessionStore
+	now              func() time.Time
 }
 
 type Services struct {
-	Expenses        *accounting.Expenses
-	Payments        *accounting.Payments
-	Purchases       *accounting.Purchases
-	Sales           *accounting.Sales
-	PurchasePDFs    *accounting.PurchasePDFs
-	Settings        *accounting.CompanySettings
-	Contacts        *party.Contacts
-	Items           *masterdata.Items
-	Projects        *masterdata.Projects
-	Categories      *masterdata.Categories
-	PaymentAccounts *masterdata.PaymentAccounts
-	Auth            Authenticator
+	Expenses         *accounting.Expenses
+	Payments         *accounting.Payments
+	IncomingPayments *accounting.IncomingPayments
+	Purchases        *accounting.Purchases
+	Sales            *accounting.Sales
+	PurchasePDFs     *accounting.PurchasePDFs
+	Settings         *accounting.CompanySettings
+	Contacts         *party.Contacts
+	Items            *masterdata.Items
+	Projects         *masterdata.Projects
+	Categories       *masterdata.Categories
+	PaymentAccounts  *masterdata.PaymentAccounts
+	Auth             Authenticator
 }
 
 func New(expenses *accounting.Expenses, auth Authenticator) (*Server, error) {
@@ -79,6 +81,7 @@ func NewWithServices(services Services) (*Server, error) {
 		return nil, err
 	}
 	server.payments = services.Payments
+	server.incomingPayments = services.IncomingPayments
 	server.purchases = services.Purchases
 	server.sales = services.Sales
 	server.purchasePDFs = services.PurchasePDFs

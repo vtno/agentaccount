@@ -71,6 +71,14 @@ func (s *Server) handleAPI(w http.ResponseWriter, r *http.Request) {
 		s.apiSales(w, r, actor)
 	case strings.HasPrefix(path, "/sales/") && s.sales != nil:
 		s.apiSale(w, r, actor, strings.TrimPrefix(path, "/sales/"))
+	case path == "/payments/incoming" && s.incomingPayments != nil:
+		s.apiIncomingPayments(w, r, actor)
+	case path == "/payments/incoming/preview" && s.incomingPayments != nil:
+		s.apiIncomingPaymentPreview(w, r, actor)
+	case strings.HasPrefix(path, "/payments/incoming/") && s.incomingPayments != nil:
+		s.apiIncomingPayment(w, r, actor, strings.TrimPrefix(path, "/payments/incoming/"))
+	case strings.HasPrefix(path, "/invoices/") && s.incomingPayments != nil:
+		s.apiInvoiceIncomingPayments(w, r, actor, strings.TrimPrefix(path, "/invoices/"))
 	case path == "/payments" && s.payments != nil:
 		s.apiPayments(w, r, actor)
 	case path == "/payments/withholding-settlements" && s.payments != nil:
@@ -307,6 +315,16 @@ func (s *Server) writeServiceError(w http.ResponseWriter, r *http.Request, actor
 		if s.sales != nil {
 			if record, getErr := s.sales.Get(r.Context(), actor, id); getErr == nil {
 				writeJSON(w, status, errorBody{Error: errorDetail{Code: code, Message: message, CurrentStatus: string(record.Status), CurrentVersion: record.Version}})
+				return
+			}
+		}
+		if s.incomingPayments != nil {
+			if record, getErr := s.incomingPayments.Get(r.Context(), actor, id); getErr == nil {
+				detail := errorDetail{Code: code, Message: message, CurrentStatus: "recorded", CurrentVersion: 1}
+				if record.Reversal != nil {
+					detail.CurrentStatus, detail.CurrentVersion = "reversed", 2
+				}
+				writeJSON(w, status, errorBody{Error: detail})
 				return
 			}
 		}

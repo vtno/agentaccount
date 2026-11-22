@@ -64,6 +64,7 @@ func testServerWithPurchases(t *testing.T) (http.Handler, *accounting.Purchases)
 	ids := &testIDs{}
 	expenses := accounting.NewExpensesWithPurchase(store, store, testClock{}, ids)
 	payments := accounting.NewPayments(store, testClock{}, ids)
+	incomingPayments := accounting.NewIncomingPayments(store, testClock{}, ids)
 	purchases := accounting.NewPurchases(store, testClock{}, ids)
 	sales := accounting.NewSales(store, testClock{}, ids)
 	purchasePDFs := accounting.NewPurchasePDFs(store, pdf.NewRenderer())
@@ -74,7 +75,7 @@ func testServerWithPurchases(t *testing.T) (http.Handler, *accounting.Purchases)
 	categories := masterdata.NewCategories(store, testClock{}, ids)
 	paymentAccounts := masterdata.NewPaymentAccounts(store, testClock{}, ids)
 	server, err := httpapi.NewWithServices(httpapi.Services{
-		Expenses: expenses, Payments: payments, Purchases: purchases, Sales: sales, PurchasePDFs: purchasePDFs, Settings: settings, Contacts: contacts,
+		Expenses: expenses, Payments: payments, IncomingPayments: incomingPayments, Purchases: purchases, Sales: sales, PurchasePDFs: purchasePDFs, Settings: settings, Contacts: contacts,
 		Items: items, Projects: projects, Categories: categories, PaymentAccounts: paymentAccounts, Auth: auth,
 	})
 	if err != nil {

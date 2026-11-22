@@ -65,6 +65,7 @@ func run(args []string) int {
 func newHandler(store *sqlite.Store, auth httpapi.Authenticator, clock accounting.Clock, ids accounting.IDGenerator) (http.Handler, error) {
 	expenses := accounting.NewExpensesWithPurchase(store, store, clock, ids)
 	payments := accounting.NewPayments(store, clock, ids)
+	incomingPayments := accounting.NewIncomingPayments(store, clock, ids)
 	purchases := accounting.NewPurchases(store, clock, ids)
 	sales := accounting.NewSales(store, clock, ids)
 	purchasePDFs := accounting.NewPurchasePDFs(store, pdf.NewRenderer())
@@ -75,7 +76,7 @@ func newHandler(store *sqlite.Store, auth httpapi.Authenticator, clock accountin
 	categories := masterdata.NewCategories(store, clock, ids)
 	paymentAccounts := masterdata.NewPaymentAccounts(store, clock, ids)
 	handler, err := httpapi.NewWithServices(httpapi.Services{
-		Expenses: expenses, Payments: payments, Purchases: purchases, Sales: sales, PurchasePDFs: purchasePDFs, Settings: settings, Contacts: contacts,
+		Expenses: expenses, Payments: payments, IncomingPayments: incomingPayments, Purchases: purchases, Sales: sales, PurchasePDFs: purchasePDFs, Settings: settings, Contacts: contacts,
 		Items: items, Projects: projects, Categories: categories, PaymentAccounts: paymentAccounts, Auth: auth,
 	})
 	if err != nil {

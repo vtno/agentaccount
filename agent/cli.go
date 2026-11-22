@@ -29,7 +29,7 @@ func (c *CLI) Run(ctx context.Context, args []string) int {
 	if len(args) < 2 {
 		return c.usage()
 	}
-	if args[0] != "expense" && args[0] != "payment" && args[0] != "payable" && args[0] != "purchase" && args[0] != "sales" && args[0] != "settings" && args[0] != "contacts" &&
+	if args[0] != "expense" && args[0] != "payment" && args[0] != "payments" && args[0] != "payable" && args[0] != "purchase" && args[0] != "sales" && args[0] != "settings" && args[0] != "contacts" &&
 		args[0] != "items" && args[0] != "projects" && args[0] != "categories" && args[0] != "payment-accounts" {
 		return c.usage()
 	}
@@ -39,6 +39,9 @@ func (c *CLI) Run(ctx context.Context, args []string) int {
 	}
 	if args[0] == "payment" {
 		return c.payment(ctx, args[1:])
+	}
+	if args[0] == "payments" {
+		return c.payments(ctx, args[1:])
 	}
 	if args[0] == "payable" {
 		return c.payable(ctx, args[1:])
@@ -83,6 +86,7 @@ func (c *CLI) Run(ctx context.Context, args []string) int {
 func (c *CLI) usage() int {
 	fmt.Fprintln(c.Stderr, "usage: agentaccount expense create|list|get|update|link|unlink|submit|approve|reject|approved-total [flags]")
 	fmt.Fprintln(c.Stderr, "       agentaccount payment create|settle-withholding|reverse|get|history [flags]")
+	fmt.Fprintln(c.Stderr, "       agentaccount payments incoming preview|record|get|history|reverse [flags]")
 	fmt.Fprintln(c.Stderr, "       agentaccount payable list [flags]")
 	fmt.Fprintln(c.Stderr, "       agentaccount purchase create|list|get|update|issue|close|void|receive|pdf [flags]")
 	fmt.Fprintln(c.Stderr, "       agentaccount sales create|list|get|update|issue|accept|reject|convert|void [flags]")
