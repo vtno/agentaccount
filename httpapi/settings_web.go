@@ -36,6 +36,10 @@ func (s *Server) webSettingsCompany(w http.ResponseWriter, r *http.Request, curr
 		s.renderCompanySettings(w, r, http.StatusOK, current, fromCompany(profile), input, nil)
 		return
 	}
+	if err = s.settings.AuthorizeUpdate(current.actor); err != nil {
+		s.renderCompanySettings(w, r, settingsWebStatus(err), current, fromCompany(profile), input, err)
+		return
+	}
 	input = companyForm(r)
 	if strings.TrimSpace(r.Form.Get("idempotency_key")) == "" {
 		err = party.NewValidationError("idempotency_key", fmt.Errorf("%w: an idempotency key is required", party.ErrInvalid))
@@ -113,6 +117,10 @@ func (s *Server) webSettingsNumbering(w http.ResponseWriter, r *http.Request, cu
 	input := numberingFormFromJSON(fromNumbering(policy))
 	if r.Method == http.MethodGet {
 		s.renderNumberingSettings(w, r, http.StatusOK, current, fromNumbering(policy), input, nil)
+		return
+	}
+	if err = s.settings.AuthorizeUpdate(current.actor); err != nil {
+		s.renderNumberingSettings(w, r, settingsWebStatus(err), current, fromNumbering(policy), input, err)
 		return
 	}
 	input = numberingForm{

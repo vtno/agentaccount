@@ -42,9 +42,16 @@ func (s *CompanySettings) NumberingPolicy(ctx context.Context, actor party.Actor
 	return s.store.NumberingPolicy(ctx, actor.CompanyID, documentType)
 }
 
-func (s *CompanySettings) UpdateProfile(ctx context.Context, actor party.Actor, expectedVersion uint64, input party.CompanyProfile, idempotencyKey string) (party.CompanyProfile, error) {
+func (s *CompanySettings) AuthorizeUpdate(actor party.Actor) error {
 	if !actor.Authenticated() || actor.Role != party.RoleOwner {
-		return party.CompanyProfile{}, party.ErrPermission
+		return party.ErrPermission
+	}
+	return nil
+}
+
+func (s *CompanySettings) UpdateProfile(ctx context.Context, actor party.Actor, expectedVersion uint64, input party.CompanyProfile, idempotencyKey string) (party.CompanyProfile, error) {
+	if err := s.AuthorizeUpdate(actor); err != nil {
+		return party.CompanyProfile{}, err
 	}
 	input = input.Normalize()
 	input.CompanyID = actor.CompanyID
@@ -68,8 +75,8 @@ func (s *CompanySettings) UpdateProfile(ctx context.Context, actor party.Actor, 
 }
 
 func (s *CompanySettings) UpdateNumberingPolicy(ctx context.Context, actor party.Actor, expectedVersion uint64, input document.NumberingPolicy, idempotencyKey string) (document.NumberingPolicy, error) {
-	if !actor.Authenticated() || actor.Role != party.RoleOwner {
-		return document.NumberingPolicy{}, party.ErrPermission
+	if err := s.AuthorizeUpdate(actor); err != nil {
+		return document.NumberingPolicy{}, err
 	}
 	input.CompanyID = actor.CompanyID
 	input.DocumentType = document.Type(strings.TrimSpace(string(input.DocumentType)))

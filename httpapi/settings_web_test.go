@@ -246,9 +246,20 @@ func TestRealHTTPSettingsEditorRoleCSRFAndVersionValidation(t *testing.T) {
 			if page.Code != http.StatusOK || strings.Contains(page.Body.String(), "data-pending-form") || !strings.Contains(page.Body.String(), "Only an owner can edit") {
 				t.Fatalf("%s %s read-only page = %d %s", identity, path, page.Code, page.Body.String())
 			}
-			response := webRequest(t, handler, http.MethodPost, path, cookie, url.Values{"csrf": {extractCSRF(t, page.Body.String())}, "version": {"1"}, "idempotency_key": {"role-check"}, "next_value": {"1"}, "format_version": {"1"}})
+			response := webRequest(t, handler, http.MethodPost, path, cookie, url.Values{"csrf": {extractCSRF(t, page.Body.String())}, "version": {"invalid"}})
 			if response.Code != http.StatusForbidden {
-				t.Fatalf("%s %s POST = %d", identity, path, response.Code)
+				t.Fatalf("%s %s malformed POST = %d %s", identity, path, response.Code, response.Body.String())
+			}
+			if path == "/settings/company" {
+				_, body := apiRequest(t, handler, http.MethodGet, "/api/v1/settings/company", "owner-token", "", "")
+				if body["company"].(map[string]any)["version"] != float64(1) || body["company"].(map[string]any)["legal_name"] != "Fictional Buyer Co." {
+					t.Fatalf("%s unauthorized company POST mutated settings: %+v", identity, body)
+				}
+			} else {
+				_, body := apiRequest(t, handler, http.MethodGet, "/api/v1/settings/numbering/purchase_order", "owner-token", "", "")
+				if body["numbering"].(map[string]any)["version"] != float64(1) || body["numbering"].(map[string]any)["prefix"] != "PO" {
+					t.Fatalf("%s unauthorized numbering POST mutated settings: %+v", identity, body)
+				}
 			}
 		}
 		response = webRequest(t, handler, http.MethodPost, path, owner, url.Values{"version": {"1"}})
