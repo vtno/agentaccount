@@ -26,10 +26,6 @@ func (s *Server) webSettingsCompany(w http.ResponseWriter, r *http.Request, curr
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	if r.Method == http.MethodPost && current.actor.Role != party.RoleOwner {
-		http.Error(w, "An owner role is required to edit company settings.", http.StatusForbidden)
-		return
-	}
 	profile, err := s.settings.Profile(r.Context(), current.actor)
 	if err != nil {
 		s.webError(w, r, current, err)
@@ -41,8 +37,11 @@ func (s *Server) webSettingsCompany(w http.ResponseWriter, r *http.Request, curr
 		return
 	}
 	input = companyForm(r)
-	version, err := expectedVersion(r.Form.Get("version"))
-	if err != nil {
+	if strings.TrimSpace(r.Form.Get("idempotency_key")) == "" {
+		err = party.NewValidationError("idempotency_key", fmt.Errorf("%w: an idempotency key is required", party.ErrInvalid))
+	}
+	version, versionErr := expectedVersion(r.Form.Get("version"))
+	if err == nil && versionErr != nil {
 		err = party.NewValidationError("version", fmt.Errorf("%w: version must be a positive whole number", party.ErrInvalid))
 	}
 	if err == nil {
@@ -76,7 +75,7 @@ func (s *Server) renderCompanySettings(w http.ResponseWriter, r *http.Request, s
 		success = "Company profile saved."
 	}
 	key := r.Form.Get("idempotency_key")
-	if key == "" {
+	if strings.TrimSpace(key) == "" {
 		key = mustToken()
 	}
 	s.render(w, status, "company-settings", pageData{
@@ -101,10 +100,6 @@ func (s *Server) webSettingsNumbering(w http.ResponseWriter, r *http.Request, cu
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	if r.Method == http.MethodPost && current.actor.Role != party.RoleOwner {
-		http.Error(w, "An owner role is required to edit numbering settings.", http.StatusForbidden)
-		return
-	}
 	documentType := document.Type(strings.TrimSpace(rawType))
 	if documentType != document.TypeExpense && documentType != document.TypePurchaseOrder {
 		http.Error(w, "Unknown numbering document type.", http.StatusBadRequest)
@@ -124,8 +119,11 @@ func (s *Server) webSettingsNumbering(w http.ResponseWriter, r *http.Request, cu
 		Prefix: r.Form.Get("prefix"), PeriodRule: r.Form.Get("period_rule"), NextValue: r.Form.Get("next_value"),
 		Format: r.Form.Get("format"), FormatVersion: r.Form.Get("format_version"),
 	}
-	version, err := expectedVersion(r.Form.Get("version"))
-	if err != nil {
+	if strings.TrimSpace(r.Form.Get("idempotency_key")) == "" {
+		err = document.NewValidationError(-1, "idempotency_key", fmt.Errorf("%w: an idempotency key is required", document.ErrInvalid))
+	}
+	version, versionErr := expectedVersion(r.Form.Get("version"))
+	if err == nil && versionErr != nil {
 		err = document.NewValidationError(-1, "version", fmt.Errorf("%w: version must be a positive whole number", document.ErrInvalid))
 	}
 	nextValue, nextErr := strconv.ParseUint(input.NextValue, 10, 64)
@@ -165,7 +163,7 @@ func (s *Server) renderNumberingSettings(w http.ResponseWriter, r *http.Request,
 		success = "Numbering settings saved."
 	}
 	key := r.Form.Get("idempotency_key")
-	if key == "" {
+	if strings.TrimSpace(key) == "" {
 		key = mustToken()
 	}
 	s.render(w, status, "numbering-settings", pageData{

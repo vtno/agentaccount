@@ -227,18 +227,31 @@ func TestRealHTTPSettingsEditorRoleCSRFAndVersionValidation(t *testing.T) {
 		t.Fatalf("invalid company version = %d %s", response.Code, response.Body.String())
 	}
 	for _, path := range []string{"/settings/company", "/settings/numbering/purchase_order"} {
+		for _, key := range []string{"", "   "} {
+			form := url.Values{"csrf": {csrf}, "version": {"1"}, "idempotency_key": {key}, "legal_name": {"Preserved Missing Key Name"}}
+			response := webRequest(t, handler, http.MethodPost, path, owner, form)
+			if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), `role="alert"`) ||
+				!strings.Contains(response.Body.String(), "an idempotency key is required") ||
+				strings.Contains(response.Body.String(), `name="idempotency_key" value=""`) {
+				t.Fatalf("%s empty idempotency key %q = %d %s", path, key, response.Code, response.Body.String())
+			}
+		}
+		response, body := apiRequest(t, handler, http.MethodGet, "/api/v1/settings/company", "owner-token", "", "")
+		if response.Code != http.StatusOK || body["company"].(map[string]any)["version"] != float64(1) || body["company"].(map[string]any)["legal_name"] != "Fictional Buyer Co." {
+			t.Fatalf("%s missing key changed company settings: %+v", path, body)
+		}
 		for _, identity := range []string{"demo-preparer", "demo-approver"} {
 			cookie := loginWeb(t, handler, identity)
 			page := webRequest(t, handler, http.MethodGet, path, cookie, nil)
 			if page.Code != http.StatusOK || strings.Contains(page.Body.String(), "data-pending-form") || !strings.Contains(page.Body.String(), "Only an owner can edit") {
 				t.Fatalf("%s %s read-only page = %d %s", identity, path, page.Code, page.Body.String())
 			}
-			response := webRequest(t, handler, http.MethodPost, path, cookie, url.Values{"csrf": {extractCSRF(t, page.Body.String())}, "version": {"invalid"}})
+			response := webRequest(t, handler, http.MethodPost, path, cookie, url.Values{"csrf": {extractCSRF(t, page.Body.String())}, "version": {"1"}, "idempotency_key": {"role-check"}, "next_value": {"1"}, "format_version": {"1"}})
 			if response.Code != http.StatusForbidden {
 				t.Fatalf("%s %s POST = %d", identity, path, response.Code)
 			}
 		}
-		response := webRequest(t, handler, http.MethodPost, path, owner, url.Values{"version": {"1"}})
+		response = webRequest(t, handler, http.MethodPost, path, owner, url.Values{"version": {"1"}})
 		if response.Code != http.StatusForbidden {
 			t.Fatalf("%s without CSRF = %d", path, response.Code)
 		}
