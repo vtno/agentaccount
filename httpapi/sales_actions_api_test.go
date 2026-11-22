@@ -1,10 +1,16 @@
 package httpapi_test
 
 import (
+	"context"
 	"net/http"
 	"reflect"
 	"strings"
 	"testing"
+
+	"agentaccount/accounting"
+	"agentaccount/httpapi"
+	"agentaccount/party"
+	"agentaccount/sqlite"
 )
 
 func createSalesActionFixture(t *testing.T, handler http.Handler, key, documentType string) map[string]any {
@@ -174,5 +180,39 @@ func TestHTTPSalesRejectVoidAuthorizationValidationAndInvalidStates(t *testing.T
 				t.Fatalf("%s with key %q = %d %s", action, key, response.Code, response.Body.String())
 			}
 		}
+	}
+}
+
+func TestHTTPSalesDraftsWithoutCompanyProfile(t *testing.T) {
+	ctx := context.Background()
+	store, err := sqlite.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	auth := httpapi.NewDemoAuth(map[string]party.Actor{
+		"preparer-token": {UserID: "preparer", CompanyID: "company-without-profile", Role: party.RolePreparer},
+	})
+	server, err := httpapi.NewWithServices(httpapi.Services{Sales: accounting.NewSales(store, testClock{}, &testIDs{}), Auth: auth})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := server.Handler()
+	response, body := apiRequest(t, handler, http.MethodPost, "/api/v1/sales", "preparer-token", "without-profile-create", `{"type":"quotation"}`)
+	if response.Code != http.StatusCreated {
+		t.Fatalf("create without profile = %d %s", response.Code, response.Body.String())
+	}
+	created := salesFrom(t, body)
+	if actions := created["next_actions"].([]any); len(actions) != 1 || actions[0].(map[string]any)["action"] != "update" {
+		t.Fatalf("create actions without profile = %+v", actions)
+	}
+	id := created["id"].(string)
+	response, body = apiRequest(t, handler, http.MethodGet, "/api/v1/sales/"+id, "preparer-token", "", "")
+	if response.Code != http.StatusOK || salesFrom(t, body)["id"] != id {
+		t.Fatalf("get without profile = %d %s", response.Code, response.Body.String())
+	}
+	response, body = apiRequest(t, handler, http.MethodGet, "/api/v1/sales", "preparer-token", "", "")
+	if response.Code != http.StatusOK || body["count"] != float64(1) {
+		t.Fatalf("list without profile = %d %s", response.Code, response.Body.String())
 	}
 }

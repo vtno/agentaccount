@@ -2,6 +2,7 @@ package accounting
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -148,6 +149,9 @@ func (s *Sales) CanIssue(ctx context.Context, actor party.Actor, record sales.Do
 		return false, nil
 	}
 	profile, err := s.store.CompanyProfile(ctx, actor.CompanyID)
+	if errors.Is(err, ErrNotFound) {
+		return false, nil
+	}
 	if err != nil {
 		return false, err
 	}
