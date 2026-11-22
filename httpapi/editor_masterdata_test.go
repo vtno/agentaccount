@@ -8,13 +8,14 @@ import (
 	"testing"
 )
 
-func createEditorCategory(t *testing.T, handler http.Handler, name, code string, active bool) {
+func createEditorCategory(t *testing.T, handler http.Handler, name, code string, active bool) string {
 	t.Helper()
-	response, _ := apiRequest(t, handler, http.MethodPost, "/api/v1/categories", "preparer-token", "editor-category-"+code,
+	response, body := apiRequest(t, handler, http.MethodPost, "/api/v1/categories", "preparer-token", "editor-category-"+code,
 		fmt.Sprintf(`{"name":%q,"code":%q,"active":%t}`, name, code, active))
 	if response.Code != http.StatusCreated {
 		t.Fatalf("create editor category = %d %s", response.Code, response.Body.String())
 	}
+	return body["category"].(map[string]any)["id"].(string)
 }
 
 func createEditorProject(t *testing.T, handler http.Handler, name, code string, active bool) {
@@ -39,7 +40,7 @@ func createEditorSupplier(t *testing.T, handler http.Handler) string {
 
 func TestEditorMasterDataSelectionsPersistAndManualSupplierRemains(t *testing.T) {
 	handler := testServer(t)
-	createEditorCategory(t, handler, "Travel", "TRAVEL", true)
+	categoryID := createEditorCategory(t, handler, "Travel", "TRAVEL", true)
 	createEditorCategory(t, handler, "Archived", "ARCHIVED", false)
 	createEditorProject(t, handler, "Launch", "LAUNCH", true)
 	createEditorProject(t, handler, "Old Project", "OLD", false)
@@ -48,12 +49,12 @@ func TestEditorMasterDataSelectionsPersistAndManualSupplierRemains(t *testing.T)
 
 	page := webRequest(t, handler, http.MethodGet, "/expenses/new", cookie, nil)
 	body := page.Body.String()
-	for _, expected := range []string{`value="TRAVEL|Travel"`, `value="Launch"`, `value="` + contactID + `"`, `id="select-supplier"`} {
+	for _, expected := range []string{`value="` + categoryID + `"`, `value="Launch"`, `value="` + contactID + `"`, `id="select-supplier"`} {
 		if !strings.Contains(body, expected) {
 			t.Fatalf("expense editor missing %q: %s", expected, body)
 		}
 	}
-	for _, unwanted := range []string{"ARCHIVED|Archived", `value="Old Project"`, "SOFTWARE|Software"} {
+	for _, unwanted := range []string{"ARCHIVED|Archived", `value="Old Project"`, `value="SOFTWARE|Software"`} {
 		if strings.Contains(body, unwanted) {
 			t.Fatalf("expense editor rendered inactive or hardcoded option %q: %s", unwanted, body)
 		}
@@ -61,7 +62,7 @@ func TestEditorMasterDataSelectionsPersistAndManualSupplierRemains(t *testing.T)
 	form := url.Values{
 		"csrf": {extractCSRF(t, body)}, "idempotency_key": {"editor-master-expense"}, "contact_id": {contactID},
 		"document_date": {"2026-11-14"}, "supplier_document_number": {"MASTER-001"}, "project": {"Launch"}, "reference": {"KEEP-MANUAL"},
-		"line_0_present": {"1"}, "line_0_number": {"1"}, "line_0_description": {"Train ticket"}, "line_0_category": {"TRAVEL|Travel"},
+		"line_0_present": {"1"}, "line_0_number": {"1"}, "line_0_description": {"Train ticket"}, "line_0_category": {categoryID},
 		"line_0_quantity": {"1"}, "line_0_unit": {"trip"}, "line_0_unit_price": {"100.00"}, "line_0_discount": {"0"},
 		"line_0_vat_treatment": {"none"}, "line_0_vat_rate": {"0"}, "withholding_rate": {"0"},
 	}
@@ -88,13 +89,15 @@ func TestEditorMasterDataSelectionsPersistAndManualSupplierRemains(t *testing.T)
 
 func TestPurchaseEditorMasterDataAndIssuedSnapshotIsolation(t *testing.T) {
 	handler := testServer(t)
-	createEditorCategory(t, handler, "Services", "SERVICES", true)
-	createEditorCategory(t, handler, "Supplies", "SUPPLIES", true)
+	servicesID := createEditorCategory(t, handler, "Services", "SERVICES", true)
+	suppliesID := createEditorCategory(t, handler, "Supplies", "SUPPLIES", true)
 	createEditorProject(t, handler, "Office", "OFFICE", true)
 	contactID := createEditorSupplier(t, handler)
 	cookie := loginWeb(t, handler, "demo-preparer")
 	page := webRequest(t, handler, http.MethodGet, "/purchases/new", cookie, nil)
 	form := validPurchaseEditorForm(extractCSRF(t, page.Body.String()))
+	form.Set("line_0_category", servicesID)
+	form.Set("line_1_category", suppliesID)
 	form.Set("contact_id", contactID)
 	selected := webRequest(t, handler, http.MethodPost, "/purchases/supplier/select", cookie, form)
 	assertBodyContains(t, selected, `name="supplier_name" value="Persisted Supplier Co."`, `name="reference" value="PO-REF-042"`,
@@ -130,5 +133,50 @@ func TestEditorsRetainSavedLegacyMasterDataValues(t *testing.T) {
 	}
 	cookie := loginWeb(t, handler, "demo-preparer")
 	editor := webRequest(t, handler, http.MethodGet, "/expenses/exp-test-001/edit", cookie, nil)
-	assertBodyContains(t, editor, `value="SOFTWARE|Software" selected>Software (SOFTWARE) (saved)</option>`, `value="Office" selected>Office (saved)</option>`)
+	assertBodyContains(t, editor, `value="legacy:U09GVFdBUkU:U29mdHdhcmU" selected>Software (SOFTWARE) (saved)</option>`, `value="Office" selected>Office (saved)</option>`)
+}
+
+func TestEditorCategoryIDsPreservePipesInCodesAndNames(t *testing.T) {
+	handler := testServer(t)
+	categoryID := createEditorCategory(t, handler, "Travel | International", "TRAVEL|AIR", true)
+	cookie := loginWeb(t, handler, "demo-preparer")
+
+	expensePage := webRequest(t, handler, http.MethodGet, "/expenses/new", cookie, nil)
+	expenseForm := url.Values{
+		"csrf": {extractCSRF(t, expensePage.Body.String())}, "idempotency_key": {"pipe-category-expense"},
+		"line_0_present": {"1"}, "line_0_number": {"1"}, "line_0_description": {"Flight"}, "line_0_category": {categoryID},
+		"line_0_quantity": {"1"}, "line_0_unit": {"trip"}, "line_0_unit_price": {"100"}, "line_0_discount": {"0"},
+		"line_0_vat_treatment": {"none"}, "line_0_vat_rate": {"0"},
+	}
+	createdExpense := webRequest(t, handler, http.MethodPost, "/expenses", cookie, expenseForm)
+	if createdExpense.Code != http.StatusSeeOther {
+		t.Fatalf("pipe category expense create = %d %s", createdExpense.Code, createdExpense.Body.String())
+	}
+	expenseID := strings.TrimPrefix(createdExpense.Header().Get("Location"), "/expenses/")
+	_, body := apiRequest(t, handler, http.MethodGet, "/api/v1/expenses/"+expenseID, "preparer-token", "", "")
+	line := expenseFrom(t, body)["lines"].([]any)[0].(map[string]any)
+	if line["category_code"] != "TRAVEL|AIR" || line["category_name"] != "Travel | International" {
+		t.Fatalf("expense pipe category = %+v", line)
+	}
+	expenseEditor := webRequest(t, handler, http.MethodGet, "/expenses/"+expenseID+"/edit", cookie, nil)
+	assertBodyContains(t, expenseEditor, `value="`+categoryID+`" selected>Travel | International (TRAVEL|AIR)</option>`)
+
+	purchasePage := webRequest(t, handler, http.MethodGet, "/purchases/new", cookie, nil)
+	purchaseForm := validPurchaseEditorForm(extractCSRF(t, purchasePage.Body.String()))
+	purchaseForm.Set("line_0_category", categoryID)
+	purchaseForm.Set("line_1_category", categoryID)
+	createdPurchase := webRequest(t, handler, http.MethodPost, "/purchases", cookie, purchaseForm)
+	if createdPurchase.Code != http.StatusSeeOther {
+		t.Fatalf("pipe category purchase create = %d %s", createdPurchase.Code, createdPurchase.Body.String())
+	}
+	purchaseID := strings.TrimPrefix(createdPurchase.Header().Get("Location"), "/purchases/")
+	_, body = apiRequest(t, handler, http.MethodGet, "/api/v1/purchase-orders/"+purchaseID, "preparer-token", "", "")
+	for _, value := range purchaseFrom(t, body)["lines"].([]any) {
+		line = value.(map[string]any)
+		if line["category_code"] != "TRAVEL|AIR" || line["category_name"] != "Travel | International" {
+			t.Fatalf("purchase pipe category = %+v", line)
+		}
+	}
+	purchaseEditor := webRequest(t, handler, http.MethodGet, "/purchases/"+purchaseID+"/edit", cookie, nil)
+	assertBodyContains(t, purchaseEditor, `value="`+categoryID+`" selected>Travel | International (TRAVEL|AIR)</option>`)
 }

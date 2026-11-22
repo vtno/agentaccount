@@ -9,7 +9,9 @@ import (
 	"strings"
 
 	"agentaccount/accounting"
+	"agentaccount/masterdata"
 	"agentaccount/money"
+	"agentaccount/party"
 	"agentaccount/purchase"
 )
 
@@ -27,8 +29,11 @@ func (s *Server) webPurchaseCreate(w http.ResponseWriter, r *http.Request, curre
 		http.Error(w, "A preparer role is required to create purchase orders.", http.StatusForbidden)
 		return
 	}
-	input := formPurchaseDraft(r)
-	draft, err := toWebPurchaseDraft(input)
+	input, err := s.formPurchaseDraft(r, current.actor)
+	var draft purchase.Draft
+	if err == nil {
+		draft, err = toWebPurchaseDraft(input)
+	}
 	if err == nil {
 		var record purchase.Order
 		record, err = s.purchases.Create(r.Context(), current.actor, draft, r.Form.Get("idempotency_key"))
@@ -68,8 +73,11 @@ func (s *Server) webPurchaseUpdate(w http.ResponseWriter, r *http.Request, curre
 		http.Error(w, "A preparer role is required to edit purchase orders.", http.StatusForbidden)
 		return
 	}
-	input := formPurchaseDraft(r)
-	draft, err := toWebPurchaseDraft(input)
+	input, err := s.formPurchaseDraft(r, current.actor)
+	var draft purchase.Draft
+	if err == nil {
+		draft, err = toWebPurchaseDraft(input)
+	}
 	version, versionErr := expectedVersion(r.Form.Get("version"))
 	if err == nil && versionErr != nil {
 		err = purchase.NewValidationError(-1, "version", fmt.Errorf("%w: %v", purchase.ErrInvalid, versionErr))
@@ -134,8 +142,11 @@ func (s *Server) webPurchasePreview(w http.ResponseWriter, r *http.Request, curr
 		s.webError(w, r, current, err)
 		return
 	}
-	input := formPurchaseDraft(r)
-	draft, err := toWebPurchaseDraft(input)
+	input, err := s.formPurchaseDraft(r, current.actor)
+	var draft purchase.Draft
+	if err == nil {
+		draft, err = toWebPurchaseDraft(input)
+	}
 	var totals *totalsJSON
 	if err == nil {
 		totals, err = calculatePurchasePreview(draft)
@@ -144,13 +155,21 @@ func (s *Server) webPurchasePreview(w http.ResponseWriter, r *http.Request, curr
 }
 
 func (s *Server) webPurchaseAddLine(w http.ResponseWriter, r *http.Request, current session) {
-	input := formPurchaseDraft(r)
+	input, err := s.formPurchaseDraft(r, current.actor)
+	if err != nil {
+		s.webError(w, r, current, err)
+		return
+	}
 	input.Lines = append(input.Lines, lineJSON{Number: nextPurchaseLineNumber(input.Lines)})
 	s.renderPurchaseLineChange(w, r, current, input)
 }
 
 func (s *Server) webPurchaseRemoveLine(w http.ResponseWriter, r *http.Request, current session) {
-	input := formPurchaseDraft(r)
+	input, err := s.formPurchaseDraft(r, current.actor)
+	if err != nil {
+		s.webError(w, r, current, err)
+		return
+	}
 	index, err := strconv.Atoi(r.URL.Query().Get("index"))
 	if err == nil && index >= 0 && index < len(input.Lines) {
 		input.Lines = append(input.Lines[:index], input.Lines[index+1:]...)
@@ -221,16 +240,26 @@ func nextPurchaseLineNumber(lines []lineJSON) int {
 	return next
 }
 
-func formPurchaseDraft(r *http.Request) purchaseDraftJSON {
-	shared := formDraft(r)
+func (s *Server) formPurchaseDraft(r *http.Request, actor party.Actor) (purchaseDraftJSON, error) {
+	shared, err := s.formDraft(r, actor)
+	if err != nil {
+		return purchaseDraftJSON{}, err
+	}
+	var categories []masterdata.Category
+	if s.categories != nil {
+		categories, err = s.categories.List(r.Context(), actor)
+		if err != nil {
+			return purchaseDraftJSON{}, err
+		}
+	}
 	return purchaseDraftJSON{
 		Supplier: shared.Supplier, Buyer: r.Form.Get("buyer"), DocumentDate: r.Form.Get("document_date"), DueDate: r.Form.Get("due_date"),
 		CreditDaysText: r.Form.Get("credit_days"), Project: r.Form.Get("project"), Reference: r.Form.Get("reference"), Remarks: r.Form.Get("remarks"),
-		InternalNotes: r.Form.Get("internal_notes"), Warehouse: r.Form.Get("warehouse"), WithholdingRate: r.Form.Get("withholding_rate"), Lines: formPurchaseLines(r),
-	}
+		InternalNotes: r.Form.Get("internal_notes"), Warehouse: r.Form.Get("warehouse"), WithholdingRate: r.Form.Get("withholding_rate"), Lines: formPurchaseLines(r, categories),
+	}, nil
 }
 
-func formPurchaseLines(r *http.Request) []lineJSON {
+func formPurchaseLines(r *http.Request, categories []masterdata.Category) []lineJSON {
 	indices := map[int]bool{}
 	for name := range r.Form {
 		if !strings.HasPrefix(name, "line_") {
@@ -261,7 +290,7 @@ func formPurchaseLines(r *http.Request) []lineJSON {
 		if err != nil {
 			number = 0
 		}
-		categoryCode, categoryName, _ := strings.Cut(category, "|")
+		categoryCode, categoryName := parseCategoryValue(category, categories)
 		lines = append(lines, lineJSON{Number: number, Description: description, CategoryCode: categoryCode, CategoryName: categoryName,
 			Quantity: quantity, Unit: unit, UnitPrice: unitPrice, Discount: r.Form.Get(prefix + "discount"),
 			VATTreatment: r.Form.Get(prefix + "vat_treatment"), VATRate: r.Form.Get(prefix + "vat_rate")})

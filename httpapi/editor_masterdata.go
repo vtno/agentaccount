@@ -2,15 +2,20 @@ package httpapi
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"net/http"
+	"strings"
 
+	"agentaccount/masterdata"
 	"agentaccount/party"
 )
 
 type selectOption struct {
 	Value    string
 	Label    string
+	Code     string
+	Name     string
 	Selected bool
 }
 
@@ -40,7 +45,7 @@ func (s *Server) editorMasterData(ctx context.Context, actor party.Actor) (edito
 		}
 		for _, category := range categories {
 			if category.Active {
-				result.categories = append(result.categories, selectOption{Value: category.Code + "|" + category.Name, Label: category.Name + " (" + category.Code + ")"})
+				result.categories = append(result.categories, selectOption{Value: category.ID, Label: category.Name + " (" + category.Code + ")", Code: category.Code, Name: category.Name})
 			}
 		}
 	}
@@ -62,7 +67,7 @@ func categoryOptions(options []selectOption, line *lineJSON) {
 	line.CategoryOptions = append([]selectOption(nil), options...)
 	selected := false
 	for i := range line.CategoryOptions {
-		line.CategoryOptions[i].Selected = line.CategoryOptions[i].Value == line.CategoryCode+"|"+line.CategoryName
+		line.CategoryOptions[i].Selected = line.CategoryOptions[i].Code == line.CategoryCode && line.CategoryOptions[i].Name == line.CategoryName
 		selected = selected || line.CategoryOptions[i].Selected
 	}
 	if !selected && (line.CategoryCode != "" || line.CategoryName != "") {
@@ -72,8 +77,34 @@ func categoryOptions(options []selectOption, line *lineJSON) {
 		} else if label == "" {
 			label = line.CategoryCode
 		}
-		line.CategoryOptions = append([]selectOption{{Value: line.CategoryCode + "|" + line.CategoryName, Label: label + " (saved)", Selected: true}}, line.CategoryOptions...)
+		line.CategoryOptions = append([]selectOption{{Value: legacyCategoryValue(line.CategoryCode, line.CategoryName), Label: label + " (saved)", Selected: true}}, line.CategoryOptions...)
 	}
+}
+
+const legacyCategoryPrefix = "legacy:"
+
+func legacyCategoryValue(code, name string) string {
+	encode := base64.RawURLEncoding.EncodeToString
+	return legacyCategoryPrefix + encode([]byte(code)) + ":" + encode([]byte(name))
+}
+
+func parseCategoryValue(value string, categories []masterdata.Category) (string, string) {
+	if encoded, ok := strings.CutPrefix(value, legacyCategoryPrefix); ok {
+		code, name, _ := strings.Cut(encoded, ":")
+		decodedCode, codeErr := base64.RawURLEncoding.DecodeString(code)
+		decodedName, nameErr := base64.RawURLEncoding.DecodeString(name)
+		if codeErr == nil && nameErr == nil {
+			return string(decodedCode), string(decodedName)
+		}
+		return "", ""
+	}
+	for _, category := range categories {
+		if category.Active && category.ID == value {
+			return category.Code, category.Name
+		}
+	}
+	code, name, _ := strings.Cut(value, "|")
+	return code, name
 }
 
 func projectOptions(options []selectOption, current string) []selectOption {
@@ -118,7 +149,11 @@ func (s *Server) webExpenseSupplierSelect(w http.ResponseWriter, r *http.Request
 		http.Error(w, "A preparer role is required to edit expenses.", http.StatusForbidden)
 		return
 	}
-	input := formDraft(r)
+	input, err := s.formDraft(r, current.actor)
+	if err != nil {
+		s.webError(w, r, current, err)
+		return
+	}
 	contact, err := s.supplierContact(r, current)
 	if err == nil {
 		input.Supplier = supplierSnapshot(contact)
@@ -136,7 +171,11 @@ func (s *Server) webPurchaseSupplierSelect(w http.ResponseWriter, r *http.Reques
 		s.webError(w, r, current, err)
 		return
 	}
-	input := formPurchaseDraft(r)
+	input, err := s.formPurchaseDraft(r, current.actor)
+	if err != nil {
+		s.webError(w, r, current, err)
+		return
+	}
 	contact, err := s.supplierContact(r, current)
 	if err == nil {
 		input.Supplier = supplierSnapshot(contact)

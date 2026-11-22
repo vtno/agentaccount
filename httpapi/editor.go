@@ -35,13 +35,21 @@ func editorFieldErrors(err error) map[string]string {
 }
 
 func (s *Server) webAddLine(w http.ResponseWriter, r *http.Request, current session) {
-	input := formDraft(r)
+	input, err := s.formDraft(r, current.actor)
+	if err != nil {
+		s.webError(w, r, current, err)
+		return
+	}
 	input.Lines = append(input.Lines, lineJSON{Number: len(input.Lines) + 1, Discount: "0.00", VATTreatment: "none", VATRate: "0.00"})
 	s.renderLineChange(w, r, current, input)
 }
 
 func (s *Server) webRemoveLine(w http.ResponseWriter, r *http.Request, current session) {
-	input := formDraft(r)
+	input, err := s.formDraft(r, current.actor)
+	if err != nil {
+		s.webError(w, r, current, err)
+		return
+	}
 	index, err := strconv.Atoi(r.URL.Query().Get("index"))
 	if err == nil && index >= 0 && index < len(input.Lines) {
 		input.Lines = append(input.Lines[:index], input.Lines[index+1:]...)

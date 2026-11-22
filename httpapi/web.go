@@ -12,6 +12,7 @@ import (
 
 	"agentaccount/accounting"
 	"agentaccount/expense"
+	"agentaccount/masterdata"
 	"agentaccount/party"
 	"agentaccount/purchase"
 )
@@ -187,8 +188,11 @@ func (s *Server) webNew(w http.ResponseWriter, r *http.Request, current session)
 }
 
 func (s *Server) webCreate(w http.ResponseWriter, r *http.Request, current session) {
-	input := formDraft(r)
-	draft, err := toDraft(input)
+	input, err := s.formDraft(r, current.actor)
+	var draft expense.Draft
+	if err == nil {
+		draft, err = toDraft(input)
+	}
 	if err == nil {
 		var record expense.Expense
 		record, err = s.expenses.Create(r.Context(), current.actor, draft, r.Form.Get("idempotency_key"))
@@ -201,8 +205,11 @@ func (s *Server) webCreate(w http.ResponseWriter, r *http.Request, current sessi
 }
 
 func (s *Server) webPreview(w http.ResponseWriter, r *http.Request, current session) {
-	input := formDraft(r)
-	draft, err := toDraft(input)
+	input, err := s.formDraft(r, current.actor)
+	var draft expense.Draft
+	if err == nil {
+		draft, err = toDraft(input)
+	}
 	var totals *totalsJSON
 	if err == nil {
 		var record expense.Expense
@@ -281,8 +288,11 @@ func (s *Server) webExpense(w http.ResponseWriter, r *http.Request, current sess
 }
 
 func (s *Server) webUpdate(w http.ResponseWriter, r *http.Request, current session, id string) {
-	input := formDraft(r)
-	draft, err := toDraft(input)
+	input, err := s.formDraft(r, current.actor)
+	var draft expense.Draft
+	if err == nil {
+		draft, err = toDraft(input)
+	}
 	version, versionErr := expectedVersion(r.Form.Get("version"))
 	if err == nil {
 		err = versionErr
@@ -395,7 +405,15 @@ func (s *Server) webError(w http.ResponseWriter, r *http.Request, current sessio
 	s.render(w, status, "error", pageData{Actor: current.actor, CSRF: current.csrf, Section: section, Error: err.Error()})
 }
 
-func formDraft(r *http.Request) draftJSON {
+func (s *Server) formDraft(r *http.Request, actor party.Actor) (draftJSON, error) {
+	var categories []masterdata.Category
+	if s.categories != nil {
+		var err error
+		categories, err = s.categories.List(r.Context(), actor)
+		if err != nil {
+			return draftJSON{}, err
+		}
+	}
 	input := draftJSON{
 		Supplier:        supplierJSON{SupplierID: r.Form.Get("supplier_id"), LegalName: r.Form.Get("supplier_name"), TaxID: r.Form.Get("supplier_tax_id"), Branch: r.Form.Get("supplier_branch"), Address: r.Form.Get("supplier_address")},
 		PurchaseOrderID: r.Form.Get("purchase_order_id"),
@@ -427,12 +445,12 @@ func formDraft(r *http.Request) draftJSON {
 		if r.Form.Get(prefix+"present") == "" && description == "" && category == "" && quantity == "" && unit == "" && unitPrice == "" {
 			continue
 		}
-		categoryCode, categoryName, _ := strings.Cut(category, "|")
+		categoryCode, categoryName := parseCategoryValue(category, categories)
 		input.Lines = append(input.Lines, lineJSON{Number: len(input.Lines) + 1, Description: description, CategoryCode: categoryCode, CategoryName: categoryName,
 			Quantity: quantity, Unit: unit, UnitPrice: unitPrice, Discount: r.Form.Get(prefix + "discount"),
 			VATTreatment: r.Form.Get(prefix + "vat_treatment"), VATRate: r.Form.Get(prefix + "vat_rate")})
 	}
-	return input
+	return input, nil
 }
 
 func draftFromExpense(record expenseJSON) draftJSON {

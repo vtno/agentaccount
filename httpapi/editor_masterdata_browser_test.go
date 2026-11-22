@@ -12,7 +12,7 @@ import (
 
 func TestRealBrowserEditorMasterDataSelectionAndManualFallback(t *testing.T) {
 	handler := testServer(t)
-	createEditorCategory(t, handler, "Browser Travel", "BROWSER-TRAVEL", true)
+	categoryID := createEditorCategory(t, handler, "Browser Travel", "BROWSER-TRAVEL", true)
 	createEditorProject(t, handler, "Browser Launch", "BROWSER-LAUNCH", true)
 	contactID := createEditorSupplier(t, handler)
 	server := httptest.NewServer(handler)
@@ -32,7 +32,7 @@ func TestRealBrowserEditorMasterDataSelectionAndManualFallback(t *testing.T) {
 		[2]string{"#supplier_document_number", "BROWSER-MASTER-001"},
 		[2]string{"#project", "Browser Launch"},
 		[2]string{"#line_0_description", "Browser train ticket"},
-		[2]string{"#line_0_category", "BROWSER-TRAVEL|Browser Travel"},
+		[2]string{"#line_0_category", categoryID},
 		[2]string{"#line_0_quantity", "1"},
 		[2]string{"#line_0_unit", "trip"},
 		[2]string{"#line_0_unit_price", "125.00"},
@@ -62,7 +62,7 @@ func TestRealBrowserEditorMasterDataSelectionAndManualFallback(t *testing.T) {
 		[2]string{"#project", "Browser Launch"},
 		[2]string{"#reference", "BROWSER-MASTER-PO"},
 		[2]string{"#line_0_description", "Browser service"},
-		[2]string{"#line_0_category", "BROWSER-TRAVEL|Browser Travel"},
+		[2]string{"#line_0_category", categoryID},
 		[2]string{"#line_0_quantity", "1"},
 		[2]string{"#line_0_unit", "trip"},
 		[2]string{"#line_0_unit_price", "125.00"},

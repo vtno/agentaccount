@@ -36,7 +36,7 @@ func TestRealBrowserPurchaseDraftEditorWorkflow(t *testing.T) {
 		[2]string{"#remarks", "Draft supplier remarks"},
 		[2]string{"#internal_notes", "Unsaved internal note"},
 		[2]string{"#line_0_description", "เวิร์กช็อปวางแผน"},
-		[2]string{"#line_0_category", "SERVICES|Services"},
+		[2]string{"#line_0_category", "exp-test-001"},
 		[2]string{"#line_0_quantity", "2"},
 		[2]string{"#line_0_unit", "day"},
 		[2]string{"#line_0_unit_price", "500.00"},
@@ -45,7 +45,7 @@ func TestRealBrowserPurchaseDraftEditorWorkflow(t *testing.T) {
 		[2]string{"#line_0_vat_rate", "7"},
 	)
 	run(chromedp.Click("#add-purchase-line"), chromedp.WaitVisible("#line_1_description"))
-	setPurchaseDraftBrowserValues(run, [2]string{"#line_1_description", "คู่มือพิมพ์"}, [2]string{"#line_1_category", "SUPPLIES|Supplies"},
+	setPurchaseDraftBrowserValues(run, [2]string{"#line_1_description", "คู่มือพิมพ์"}, [2]string{"#line_1_category", "exp-test-002"},
 		[2]string{"#line_1_quantity", "1"}, [2]string{"#line_1_unit", "book"}, [2]string{"#line_1_unit_price", "100.00"},
 		[2]string{"#line_1_discount", "10.00"}, [2]string{"#line_1_vat_treatment", "none"}, [2]string{"#line_1_vat_rate", "0"})
 	run(chromedp.Click("#preview-purchase-totals"))
@@ -70,7 +70,7 @@ func TestRealBrowserPurchaseDraftEditorWorkflow(t *testing.T) {
 	assertPurchaseDraftBrowserValue(t, run, "#line_0_quantity", "2")
 	assertPurchaseDraftBrowserValue(t, run, "#line_0_description", "คู่มือพิมพ์")
 	setPurchaseDraftBrowserValues(run, [2]string{"#line_0_quantity", "1"}, [2]string{"#line_1_description", "เวิร์กช็อปวางแผน"},
-		[2]string{"#line_1_category", "SERVICES|Services"}, [2]string{"#line_1_quantity", "2"}, [2]string{"#line_1_unit", "day"},
+		[2]string{"#line_1_category", "exp-test-001"}, [2]string{"#line_1_quantity", "2"}, [2]string{"#line_1_unit", "day"},
 		[2]string{"#line_1_unit_price", "500.00"}, [2]string{"#line_1_discount", "0.00"}, [2]string{"#line_1_vat_treatment", "excluded"},
 		[2]string{"#line_1_vat_rate", "7"})
 	run(chromedp.Click("#save-purchase"), chromedp.WaitVisible("#purchase-detail"))
@@ -143,7 +143,7 @@ func TestRealBrowserPurchaseDraftEditorWithoutJavaScript(t *testing.T) {
 		[2]string{"#internal_notes", "Native unsaved note"},
 		[2]string{"#withholding_rate", "3"},
 		[2]string{"#line_0_description", "Native workshop"},
-		[2]string{"#line_0_category", "SERVICES|Services"},
+		[2]string{"#line_0_category", "exp-test-001"},
 		[2]string{"#line_0_quantity", "2"},
 		[2]string{"#line_0_unit", "day"},
 		[2]string{"#line_0_unit_price", "500.00"},
@@ -160,7 +160,7 @@ func TestRealBrowserPurchaseDraftEditorWithoutJavaScript(t *testing.T) {
 	assertPurchaseDraftBrowserValue(t, run, "#reference", "NATIVE-DRAFT")
 	assertPurchaseDraftBrowserValue(t, run, "#line_0_description", "Native workshop")
 	assertPurchaseDraftBrowserValue(t, run, `input[name="idempotency_key"]`, key)
-	setPurchaseDraftBrowserValues(run, [2]string{"#line_1_description", "Native handbook"}, [2]string{"#line_1_category", "SUPPLIES|Supplies"},
+	setPurchaseDraftBrowserValues(run, [2]string{"#line_1_description", "Native handbook"}, [2]string{"#line_1_category", "exp-test-002"},
 		[2]string{"#line_1_quantity", "1"}, [2]string{"#line_1_unit", "book"}, [2]string{"#line_1_unit_price", "100.00"},
 		[2]string{"#line_1_discount", "10.00"}, [2]string{"#line_1_vat_treatment", "none"}, [2]string{"#line_1_vat_rate", "0"})
 	run(chromedp.Click("#preview-purchase-totals"))

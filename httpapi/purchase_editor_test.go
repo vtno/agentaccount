@@ -94,7 +94,7 @@ func TestWebPurchaseEditorCreatePreviewLineChangesUpdateAndReplay(t *testing.T) 
 	assertBodyContains(t, editor, `name="version" value="1"`, `name="reference" value="PO-REF-042"`,
 		`name="warehouse" value="Bangkok"`, `name="credit_days" inputmode="numeric" value="6"`, `name="withholding_rate" inputmode="decimal" value="3.00"`,
 		`name="line_0_quantity" inputmode="decimal" value="2"`, `name="line_1_discount" inputmode="decimal" value="10.00"`,
-		`value="SERVICES|Services" selected`, `value="SUPPLIES|Supplies" selected`, `name="line_1_vat_rate" inputmode="decimal" value="0.00"`)
+		`value="legacy:U0VSVklDRVM:U2VydmljZXM" selected`, `value="legacy:U1VQUExJRVM:U3VwcGxpZXM" selected`, `name="line_1_vat_rate" inputmode="decimal" value="0.00"`)
 
 	form.Set("version", "1")
 	form.Set("idempotency_key", "web-purchase-update")

@@ -67,7 +67,7 @@ func TestRealBrowserPurchaseLinkRelationshipsAndReporting(t *testing.T) {
 		document.querySelector('#document_date').value = '2026-11-14';
 		document.querySelector('#supplier_document_number').value = 'BROWSER-LINK-001';
 		document.querySelector('#line_0_description').value = 'Browser linked service';
-		document.querySelector('#line_0_category').value = 'SOFTWARE|Software';
+		document.querySelector('#line_0_category').value = 'exp-test-001';
 		document.querySelector('#line_0_quantity').value = '1';
 		document.querySelector('#line_0_unit_price').value = '100.00';
 		document.querySelector('#withholding_rate').value = '0';

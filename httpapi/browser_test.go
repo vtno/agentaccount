@@ -89,7 +89,7 @@ func TestRealBrowserHTMXMultiLineWorkflowAndUIStandards(t *testing.T) {
 		document.querySelector('#withholding_rate').value = '3';
 		for (let i = 0; i < 6; i++) {
 			document.querySelector('#line_' + i + '_description').value = 'Browser line ' + (i + 1);
-			document.querySelector('#line_' + i + '_category').value = 'SOFTWARE|Software';
+			document.querySelector('#line_' + i + '_category').value = 'exp-test-001';
 			document.querySelector('#line_' + i + '_quantity').value = '1';
 			document.querySelector('#line_' + i + '_unit').value = 'item';
 			document.querySelector('#line_' + i + '_unit_price').value = '100.00';
