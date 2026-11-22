@@ -1,0 +1,97 @@
+package accounting_test
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"agentaccount/accounting"
+	"agentaccount/party"
+	"agentaccount/sales"
+)
+
+type fakeSalesStore struct {
+	records map[string]sales.Document
+	replays map[string]sales.Document
+}
+
+func (s *fakeSalesStore) Sale(_ context.Context, companyID, id string) (sales.Document, error) {
+	record, ok := s.records[companyID+"/"+id]
+	if !ok {
+		return sales.Document{}, accounting.ErrNotFound
+	}
+	return record.Clone(), nil
+}
+
+func (s *fakeSalesStore) ListSales(_ context.Context, companyID string, documentType *sales.Type) ([]sales.Document, error) {
+	var result []sales.Document
+	for _, record := range s.records {
+		if record.CompanyID == companyID && (documentType == nil || record.Type == *documentType) {
+			result = append(result, record.Clone())
+		}
+	}
+	return result, nil
+}
+
+func (s *fakeSalesStore) FindIdempotentSale(_ context.Context, companyID string, key accounting.Idempotency) (sales.Document, bool, error) {
+	record, ok := s.replays[companyID+"/"+key.Key]
+	return record.Clone(), ok, nil
+}
+
+func (s *fakeSalesStore) CreateSale(_ context.Context, record sales.Document, _ accounting.RegistryEntry, _ accounting.AuditEvent, key accounting.Idempotency) (sales.Document, error) {
+	s.records[record.CompanyID+"/"+record.ID] = record.Clone()
+	if key.Key != "" {
+		s.replays[record.CompanyID+"/"+key.Key] = record.Clone()
+	}
+	return record.Clone(), nil
+}
+
+func (s *fakeSalesStore) UpdateSale(_ context.Context, record sales.Document, expectedVersion uint64, _ accounting.RegistryEntry, _ accounting.AuditEvent, key accounting.Idempotency) (sales.Document, error) {
+	identity := record.CompanyID + "/" + record.ID
+	if s.records[identity].Version != expectedVersion {
+		return sales.Document{}, accounting.ErrConflict
+	}
+	s.records[identity] = record.Clone()
+	if key.Key != "" {
+		s.replays[record.CompanyID+"/"+key.Key] = record.Clone()
+	}
+	return record.Clone(), nil
+}
+
+func TestSalesDraftUseCaseAuthorizationAndIdempotency(t *testing.T) {
+	store := &fakeSalesStore{records: map[string]sales.Document{}, replays: map[string]sales.Document{}}
+	service := accounting.NewSales(store, fixedClock{time.Date(2026, 11, 22, 10, 0, 0, 0, time.UTC)}, &sequenceIDs{})
+	actor := party.Actor{UserID: "preparer", CompanyID: "company-1", Role: party.RolePreparer}
+	input := sales.Draft{Type: sales.TypeQuotation, Customer: sales.Customer{CustomerID: "customer-1"}}
+	created, err := service.Create(context.Background(), actor, input, "create-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	replayed, err := service.Create(context.Background(), actor, input, "create-key")
+	if err != nil || replayed.ID != created.ID {
+		t.Fatalf("idempotent create = %+v, %v", replayed, err)
+	}
+	if _, err := service.Create(context.Background(), party.Actor{UserID: "reader", CompanyID: "company-1", Role: party.RoleApprover}, input, ""); !errors.Is(err, sales.ErrPermission) {
+		t.Fatalf("approver create = %v", err)
+	}
+	if _, err := service.Get(context.Background(), party.Actor{}, created.ID); !errors.Is(err, sales.ErrPermission) {
+		t.Fatalf("anonymous get = %v", err)
+	}
+	if _, err := service.Get(context.Background(), party.Actor{UserID: "reader", CompanyID: "company-2"}, created.ID); !errors.Is(err, accounting.ErrNotFound) {
+		t.Fatalf("cross-company get = %v", err)
+	}
+	updated, err := service.Update(context.Background(), actor, created.ID, 1, sales.Draft{Reference: "updated"}, "update-key")
+	if err != nil || updated.Version != 2 || updated.Type != sales.TypeQuotation {
+		t.Fatalf("update = %+v, %v", updated, err)
+	}
+	replayed, err = service.Update(context.Background(), actor, created.ID, 1, sales.Draft{Reference: "updated"}, "update-key")
+	if err != nil || replayed.Version != 2 {
+		t.Fatalf("idempotent update = %+v, %v", replayed, err)
+	}
+	invoice := sales.TypeInvoice
+	documents, err := service.List(context.Background(), actor, &invoice)
+	if err != nil || len(documents) != 0 {
+		t.Fatalf("invoice list = %+v, %v", documents, err)
+	}
+}

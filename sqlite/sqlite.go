@@ -575,6 +575,8 @@ func validateSourceTx(ctx context.Context, tx *sql.Tx, companyID, recordType, re
 		query = `SELECT 1 FROM payments WHERE company_id = ? AND id = ?`
 	case "purchase_order":
 		query = `SELECT 1 FROM purchase_orders WHERE company_id = ? AND id = ?`
+	case "sales_document":
+		query = `SELECT 1 FROM sales_documents WHERE company_id = ? AND id = ?`
 	case "goods_receipt":
 		query = `SELECT 1 FROM goods_receipts WHERE company_id = ? AND id = ?`
 	case "company_profile":
