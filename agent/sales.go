@@ -2,10 +2,12 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"net/http"
 	"net/url"
+	"strings"
 )
 
 func (c *CLI) sales(ctx context.Context, args []string) int {
@@ -28,6 +30,11 @@ func (c *CLI) sales(ctx context.Context, args []string) int {
 			return c.usage()
 		}
 		return c.salesEdit(ctx, command, args[1], args[2:])
+	case "issue", "accept", "reject", "convert", "void":
+		if len(args) < 2 {
+			return c.usage()
+		}
+		return c.salesAction(ctx, command, args[1], args[2:])
 	default:
 		return c.usage()
 	}
@@ -88,6 +95,33 @@ func (c *CLI) salesList(ctx context.Context, args []string) int {
 		path += "?" + values.Encode()
 	}
 	return c.request(ctx, http.MethodGet, path, nil, "")
+}
+
+func (c *CLI) salesAction(ctx context.Context, command, id string, args []string) int {
+	flags := flag.NewFlagSet(command, flag.ContinueOnError)
+	flags.SetOutput(c.Stderr)
+	version := flags.Uint64("version", 0, "expected sales document version")
+	number := flags.String("number", "", "sales document number (issue only; quotation issue means sent)")
+	reason := flags.String("reason", "", "action reason (required for reject and void)")
+	key := flags.String("idempotency-key", "", "company-scoped idempotency key")
+	output := flags.String("output", "json", "output format (json)")
+	if err := flags.Parse(args); err != nil {
+		return 2
+	}
+	if *version == 0 || strings.TrimSpace(*key) == "" || *output != "json" || flags.NArg() != 0 ||
+		((command == "reject" || command == "void") && strings.TrimSpace(*reason) == "") {
+		return c.usage()
+	}
+	input := map[string]any{"expected_version": *version}
+	if *number != "" {
+		input["number"] = *number
+	}
+	if *reason != "" {
+		input["reason"] = *reason
+	}
+	body, _ := json.Marshal(input)
+	path := "/api/v1/sales/" + url.PathEscape(id) + "/" + command
+	return c.request(ctx, http.MethodPost, path, body, *key)
 }
 
 func (c *CLI) salesGet(ctx context.Context, id string, args []string) int {

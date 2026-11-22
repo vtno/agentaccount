@@ -56,6 +56,12 @@ type salesUpdateDecodeJSON struct {
 	salesDraftDecodeJSON
 }
 
+type salesActionDecodeJSON struct {
+	ExpectedVersion json.RawMessage `json:"expected_version"`
+	Number          json.RawMessage `json:"number"`
+	Reason          json.RawMessage `json:"reason"`
+}
+
 type salesDocumentJSON struct {
 	ID                string       `json:"id"`
 	CompanyID         string       `json:"company_id"`
@@ -133,39 +139,108 @@ func (s *Server) apiSales(w http.ResponseWriter, r *http.Request, actor party.Ac
 
 func (s *Server) apiSale(w http.ResponseWriter, r *http.Request, actor party.Actor, remainder string) {
 	parts := strings.Split(strings.Trim(remainder, "/"), "/")
-	if len(parts) != 1 || parts[0] == "" {
+	if len(parts) == 0 || parts[0] == "" {
 		writeError(w, r, http.StatusNotFound, "not_found", "API endpoint not found.", nil)
 		return
 	}
 	id := parts[0]
-	switch r.Method {
-	case http.MethodGet:
-		record, err := s.sales.Get(r.Context(), actor, id)
-		if err != nil {
-			s.writeServiceError(w, r, actor, id, err)
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"sales_document": fromSales(record, actor)})
-	case http.MethodPatch:
-		input, expectedVersion, err := decodeSalesUpdate(r)
-		if err != nil {
-			s.writeSalesDecodeError(w, r, actor, id, err)
-			return
-		}
-		draft, err := toSalesDraft(input)
-		if err == nil {
-			var record sales.Document
-			record, err = s.sales.Update(r.Context(), actor, id, expectedVersion, draft, r.Header.Get("Idempotency-Key"))
-			if err == nil {
-				writeJSON(w, http.StatusOK, map[string]any{"sales_document": fromSales(record, actor)})
+	if len(parts) == 1 {
+		switch r.Method {
+		case http.MethodGet:
+			record, err := s.sales.Get(r.Context(), actor, id)
+			if err != nil {
+				s.writeServiceError(w, r, actor, id, err)
 				return
 			}
+			writeJSON(w, http.StatusOK, map[string]any{"sales_document": fromSales(record, actor)})
+		case http.MethodPatch:
+			s.apiUpdateSale(w, r, actor, id)
+		default:
+			w.Header().Set("Allow", "GET, PATCH")
+			writeError(w, r, http.StatusMethodNotAllowed, "method_not_allowed", "Method not allowed.", nil)
 		}
-		s.writeServiceError(w, r, actor, id, err)
-	default:
-		w.Header().Set("Allow", "GET, PATCH")
-		writeError(w, r, http.StatusMethodNotAllowed, "method_not_allowed", "Method not allowed.", nil)
+		return
 	}
+	if len(parts) == 2 && r.Method == http.MethodPost {
+		switch parts[1] {
+		case "issue", "accept", "reject", "convert", "void":
+			s.apiSalesAction(w, r, actor, id, parts[1])
+		default:
+			writeError(w, r, http.StatusNotFound, "not_found", "API endpoint not found.", nil)
+		}
+		return
+	}
+	writeError(w, r, http.StatusNotFound, "not_found", "API endpoint not found.", nil)
+}
+
+func (s *Server) apiUpdateSale(w http.ResponseWriter, r *http.Request, actor party.Actor, id string) {
+	input, expectedVersion, err := decodeSalesUpdate(r)
+	if err != nil {
+		s.writeSalesDecodeError(w, r, actor, id, err)
+		return
+	}
+	draft, err := toSalesDraft(input)
+	if err == nil {
+		var record sales.Document
+		record, err = s.sales.Update(r.Context(), actor, id, expectedVersion, draft, r.Header.Get("Idempotency-Key"))
+		if err == nil {
+			writeJSON(w, http.StatusOK, map[string]any{"sales_document": fromSales(record, actor)})
+			return
+		}
+	}
+	s.writeServiceError(w, r, actor, id, err)
+}
+
+func (s *Server) apiSalesAction(w http.ResponseWriter, r *http.Request, actor party.Actor, id, action string) {
+	expectedVersion, number, reason, err := decodeSalesAction(r)
+	if err != nil {
+		s.writeSalesDecodeError(w, r, actor, id, err)
+		return
+	}
+	var record sales.Document
+	status := http.StatusOK
+	key := r.Header.Get("Idempotency-Key")
+	switch action {
+	case "issue":
+		record, err = s.sales.Issue(r.Context(), actor, id, expectedVersion, number, reason, key)
+	case "accept":
+		record, err = s.sales.Accept(r.Context(), actor, id, expectedVersion, key)
+	case "reject":
+		record, err = s.sales.Reject(r.Context(), actor, id, expectedVersion, reason, key)
+	case "convert":
+		record, err = s.sales.Convert(r.Context(), actor, id, expectedVersion, key)
+		status = http.StatusCreated
+	case "void":
+		record, err = s.sales.Void(r.Context(), actor, id, expectedVersion, reason, key)
+	}
+	if err != nil {
+		s.writeServiceError(w, r, actor, id, err)
+		return
+	}
+	writeJSON(w, status, map[string]any{"sales_document": fromSales(record, actor)})
+}
+
+func decodeSalesAction(r *http.Request) (uint64, string, string, error) {
+	var input salesActionDecodeJSON
+	if err := decodeJSON(r, &input); err != nil {
+		return 0, "", "", err
+	}
+	var expectedVersion uint64
+	var number, reason string
+	for _, field := range []struct {
+		name   string
+		raw    json.RawMessage
+		target any
+	}{
+		{"expected_version", input.ExpectedVersion, &expectedVersion},
+		{"number", input.Number, &number},
+		{"reason", input.Reason, &reason},
+	} {
+		if err := decodeSalesValue(field.raw, -1, field.name, field.target); err != nil {
+			return 0, "", "", err
+		}
+	}
+	return expectedVersion, number, reason, nil
 }
 
 func decodeSalesDraft(r *http.Request) (salesDraftJSON, error) {
@@ -357,10 +432,33 @@ func fromSales(record sales.Document, actor party.Actor) salesDocumentJSON {
 		}
 	}
 	nextActions := []actionJSON{}
-	if record.Status == sales.StatusDraft && actor.CanPrepare() {
+	addAction := func(action, method, suffix string) {
 		nextActions = append(nextActions, actionJSON{
-			Action: "update", Method: http.MethodPatch, Href: "/api/v1/sales/" + record.ID, ExpectedVersion: record.Version,
+			Action: action, Method: method, Href: "/api/v1/sales/" + record.ID + suffix, ExpectedVersion: record.Version,
 		})
+	}
+	switch record.Status {
+	case sales.StatusDraft:
+		if actor.CanPrepare() {
+			addAction("update", http.MethodPatch, "")
+			if record.CanIssue() {
+				addAction("issue", http.MethodPost, "/issue")
+			}
+		}
+	case sales.StatusSent:
+		if actor.CanApprove() {
+			addAction("accept", http.MethodPost, "/accept")
+			addAction("reject", http.MethodPost, "/reject")
+			addAction("void", http.MethodPost, "/void")
+		}
+	case sales.StatusAccepted:
+		if actor.CanPrepare() {
+			addAction("convert", http.MethodPost, "/convert")
+		}
+	case sales.StatusIssued:
+		if actor.CanApprove() {
+			addAction("void", http.MethodPost, "/void")
+		}
 	}
 	return salesDocumentJSON{
 		ID: record.ID, CompanyID: record.CompanyID, Type: string(record.Type), Number: record.Number,

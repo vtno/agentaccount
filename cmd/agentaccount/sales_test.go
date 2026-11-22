@@ -48,6 +48,12 @@ func TestRealSalesCLIThroughHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Close()
+	if err := store.CreateCompanyProfile(context.Background(), party.CompanyProfile{
+		CompanyID: "cli-sales-company", LegalName: "CLI Fictional Seller Co.", Address: "123 Fictional Road", TaxID: "0105556666666",
+		Branch: "00000", OutputLanguage: "th",
+	}); err != nil {
+		t.Fatal(err)
+	}
 	auth := httpapi.NewDemoAuth(map[string]party.Actor{
 		"prep":  {UserID: "cli-sales-preparer", CompanyID: "cli-sales-company", Role: party.RolePreparer},
 		"appr":  {UserID: "cli-sales-approver", CompanyID: "cli-sales-company", Role: party.RoleApprover},
@@ -118,6 +124,53 @@ func TestRealSalesCLIThroughHTTP(t *testing.T) {
 	if fetched["version"] != float64(2) || fetched["reference"] != "QT-CLI-UPDATED" {
 		t.Fatalf("get = %+v", fetched)
 	}
+
+	code, body, issuedJSON, stderr := run("prep", "", "sales", "issue", id, "--version", "2", "--number", "QT-CLI-001", "--reason", "Ready", "--idempotency-key", "cli-sales-issue")
+	issued := requireSalesCLISuccess(t, code, body, issuedJSON, stderr)
+	if issued["status"] != "sent" || issued["version"] != float64(3) || issued["number"] != "QT-CLI-001" {
+		t.Fatalf("CLI issue = %+v", issued)
+	}
+	code, _, replayJSON, stderr = run("prep", "", "sales", "issue", id, "--version", "2", "--number", "QT-CLI-001", "--reason", "Ready", "--idempotency-key", "cli-sales-issue")
+	if code != 0 || stderr != "" || replayJSON != issuedJSON {
+		t.Fatalf("CLI issue replay = %d %s %s", code, replayJSON, stderr)
+	}
+	code, body, acceptedJSON, stderr := run("appr", "", "sales", "accept", id, "--version", "3", "--idempotency-key", "cli-sales-accept")
+	accepted := requireSalesCLISuccess(t, code, body, acceptedJSON, stderr)
+	if accepted["status"] != "accepted" || accepted["version"] != float64(4) {
+		t.Fatalf("CLI accept = %+v", accepted)
+	}
+	code, body, convertedJSON, stderr := run("prep", "", "sales", "convert", id, "--version", "4", "--idempotency-key", "cli-sales-convert")
+	converted := requireSalesCLISuccess(t, code, body, convertedJSON, stderr)
+	if converted["type"] != "invoice" || converted["source_quotation_id"] != id || converted["status"] != "draft" {
+		t.Fatalf("CLI convert = %+v", converted)
+	}
+
+	code, body, _, stderr = run("prep", "", "sales", "create", "--input", input, "--idempotency-key", "cli-sales-reject-create")
+	rejectDraft := requireSalesCLISuccess(t, code, body, createdJSON, stderr)
+	rejectID := rejectDraft["id"].(string)
+	code, body, _, stderr = run("prep", "", "sales", "issue", rejectID, "--version", "1", "--idempotency-key", "cli-sales-reject-issue")
+	requireSalesCLISuccess(t, code, body, createdJSON, stderr)
+	code, body, rejectedJSON, stderr := run("appr", "", "sales", "reject", rejectID, "--version", "2", "--reason", "Customer declined", "--idempotency-key", "cli-sales-reject")
+	rejected := requireSalesCLISuccess(t, code, body, rejectedJSON, stderr)
+	if rejected["status"] != "rejected" || rejected["rejection_reason"] != "Customer declined" {
+		t.Fatalf("CLI reject = %+v", rejected)
+	}
+
+	invoiceInput := writeCLIInput(t, "sales-invoice.json", strings.Replace(inputJSON, `"type":"quotation"`, `"type":"invoice"`, 1))
+	code, body, _, stderr = run("prep", "", "sales", "create", "--input", invoiceInput, "--idempotency-key", "cli-sales-void-create")
+	voidDraft := requireSalesCLISuccess(t, code, body, createdJSON, stderr)
+	voidID := voidDraft["id"].(string)
+	code, body, _, stderr = run("prep", "", "sales", "issue", voidID, "--version", "1", "--idempotency-key", "cli-sales-void-issue")
+	requireSalesCLISuccess(t, code, body, createdJSON, stderr)
+	code, body, voidedJSON, stderr := run("appr", "", "sales", "void", voidID, "--version", "2", "--reason", "Cancelled", "--idempotency-key", "cli-sales-void")
+	voided := requireSalesCLISuccess(t, code, body, voidedJSON, stderr)
+	if voided["status"] != "void" || voided["void_reason"] != "Cancelled" {
+		t.Fatalf("CLI void = %+v", voided)
+	}
+	code, _, stdout, stderr = run("prep", "", "sales", "accept", id, "--version", "4", "--idempotency-key", "cli-sales-denied-accept")
+	requirePurchaseCLIError(t, code, 3, stdout, stderr, "permission_denied")
+	code, _, stdout, stderr = run("prep", "", "sales", "issue", id, "--version", "2", "--idempotency-key", "cli-sales-stale-issue")
+	requirePurchaseCLIError(t, code, 5, stdout, stderr, "conflict")
 
 	code, _, stdout, stderr = run("prep", updateInput, "sales", "update", id, "--version", "1", "--input", "-", "--idempotency-key", "cli-sales-stale")
 	requirePurchaseCLIError(t, code, 5, stdout, stderr, "conflict")

@@ -78,7 +78,8 @@ func TestHTTPSalesDraftLifecycleReplayAndStableJSON(t *testing.T) {
 		t.Fatalf("sales totals = %+v", totals)
 	}
 	actions := created["next_actions"].([]any)
-	if len(actions) != 1 || actions[0].(map[string]any)["action"] != "update" || actions[0].(map[string]any)["href"] != "/api/v1/sales/exp-test-003" {
+	if len(actions) != 2 || actions[0].(map[string]any)["action"] != "update" || actions[0].(map[string]any)["href"] != "/api/v1/sales/exp-test-003" ||
+		actions[1].(map[string]any)["action"] != "issue" {
 		t.Fatalf("draft actions = %+v", actions)
 	}
 
@@ -153,8 +154,6 @@ func TestHTTPSalesListAuthorizationValidationAndRouting(t *testing.T) {
 		{http.MethodGet, "/api/v1/sales/" + id, "other-token", "", http.StatusNotFound, "not_found"},
 		{http.MethodGet, "/api/v1/sales/missing", "preparer-token", "", http.StatusNotFound, "not_found"},
 		{http.MethodPut, "/api/v1/sales", "preparer-token", "", http.StatusMethodNotAllowed, "method_not_allowed"},
-		{http.MethodPost, "/api/v1/sales/" + id + "/issue", "preparer-token", `{}`, http.StatusNotFound, "not_found"},
-		{http.MethodPost, "/api/v1/sales/" + id + "/accept", "preparer-token", `{}`, http.StatusNotFound, "not_found"},
 	} {
 		response, body = apiRequest(t, handler, test.method, test.path, test.token, "", test.body)
 		if response.Code != test.status || errorFrom(t, body)["code"] != test.code {

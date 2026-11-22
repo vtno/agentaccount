@@ -268,10 +268,14 @@ func (d *Document) Reject(actor party.Actor, expectedVersion uint64, reason stri
 	if d.Type != TypeQuotation || d.Status != StatusSent {
 		return ErrInvalidTransition
 	}
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		return validationError(-1, "reason", "rejection reason is required")
+	}
 	d.Status = StatusRejected
 	d.RejectedBy = actor.UserID
 	d.RejectedAt = now.UTC()
-	d.RejectionReason = strings.TrimSpace(reason)
+	d.RejectionReason = reason
 	d.Version++
 	d.UpdatedAt = now.UTC()
 	return nil
@@ -318,6 +322,12 @@ func NewInvoiceFromQuotation(id string, actor party.Actor, quotation Document, n
 	}
 	invoice.SourceQuotationID = quotation.ID
 	return invoice, nil
+}
+
+func (d Document) CanIssue() bool {
+	candidate := d.Clone()
+	candidate.Issuer = IssuerSnapshot{LegalName: "issuer", Address: "address", TaxID: "tax", Branch: "branch", Language: "language"}
+	return candidate.validateForIssue() == nil
 }
 
 func (d Document) validateForIssue() error {

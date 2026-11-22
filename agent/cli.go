@@ -85,7 +85,7 @@ func (c *CLI) usage() int {
 	fmt.Fprintln(c.Stderr, "       agentaccount payment create|settle-withholding|reverse|get|history [flags]")
 	fmt.Fprintln(c.Stderr, "       agentaccount payable list [flags]")
 	fmt.Fprintln(c.Stderr, "       agentaccount purchase create|list|get|update|issue|close|void|receive|pdf [flags]")
-	fmt.Fprintln(c.Stderr, "       agentaccount sales create|list|get|update [flags]")
+	fmt.Fprintln(c.Stderr, "       agentaccount sales create|list|get|update|issue|accept|reject|convert|void [flags]")
 	fmt.Fprintln(c.Stderr, "       agentaccount settings get|update company|numbering [TYPE] [flags]")
 	fmt.Fprintln(c.Stderr, "       agentaccount contacts list|create [flags]")
 	fmt.Fprintln(c.Stderr, "       agentaccount items|projects|categories|payment-accounts list|create [flags]")
