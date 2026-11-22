@@ -21,7 +21,9 @@ document.addEventListener("submit", event => {
     "purchase-issue-form": "Issuing purchase order…",
     "purchase-receiving-form": "Recording goods receipt…",
     "purchase-close-form": "Closing purchase order…",
-    "purchase-void-form": "Voiding purchase order…"
+    "purchase-void-form": "Voiding purchase order…",
+    "company-settings-form": "Saving company profile…",
+    "numbering-settings-form": "Saving numbering…"
   };
   document.getElementById(form.dataset.pendingStatus).textContent = pendingMessages[form.id];
 }, true);

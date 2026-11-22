@@ -65,7 +65,10 @@ type pageData struct {
 	PurchasePagination     accounting.PurchasePage
 	PurchaseActiveFilters  []purchaseActiveFilterView
 	Company                companyJSON
+	CompanyInput           companyJSON
 	Numbering              numberingJSON
+	NumberingInput         numberingForm
+	Success                string
 	Reason                 string
 	PrevURL                string
 	NextURL                string

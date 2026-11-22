@@ -1,43 +1,55 @@
 {{define "company-settings"}}{{template "header" (dict "Title" "Company settings")}}{{template "navigation" .}}
-<div class="page-header"><div><h1>Company settings</h1><p class="muted">Current company profile for {{.Company.CompanyID}}.</p></div></div>
-<section class="card" aria-labelledby="company-profile-heading">
+<div class="page-header"><div><h1>Company settings</h1><p class="muted">Company profile for {{.Company.CompanyID}} · version {{.Company.Version}}.</p></div></div>
+{{if .Success}}<div class="draft-notice" role="status" id="company-settings-success">{{.Success}}</div>{{end}}
+{{if .Error}}<div class="alert" role="alert" id="company-settings-error"><strong>Company settings need attention.</strong><br>{{.Error}}</div>{{end}}
+{{if eq .Actor.Role "owner"}}
+<form id="company-settings-form" class="card settings-form" method="post" action="/settings/company" hx-boost="false" data-pending-form data-pending-status="company-settings-pending" aria-labelledby="company-profile-heading">
+  <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="version" value="{{.Company.Version}}"><input type="hidden" name="idempotency_key" value="{{.Key}}">
   <h2 id="company-profile-heading">Company profile</h2>
-  <dl>
-    <dt>Company ID</dt><dd>{{.Company.CompanyID}}</dd>
-    <dt>Legal name</dt><dd>{{.Company.LegalName}}</dd>
-    <dt>Address</dt><dd>{{.Company.Address}}</dd>
-    <dt>Tax ID</dt><dd>{{.Company.TaxID}}</dd>
-    <dt>Branch</dt><dd>{{.Company.Branch}}</dd>
-    <dt>Output language</dt><dd>{{.Company.OutputLanguage}}</dd>
-    <dt>Currency</dt><dd>{{.Company.Currency}}</dd>
-    <dt>Time zone</dt><dd>{{.Company.TimeZone}}</dd>
-    <dt>Contact email</dt><dd>{{if .Company.ContactEmail}}{{.Company.ContactEmail}}{{else}}—{{end}}</dd>
-    <dt>Website</dt><dd>{{if .Company.Website}}{{.Company.Website}}{{else}}—{{end}}</dd>
-    <dt>Include signature</dt><dd>{{.Company.IncludeSignature}}</dd>
-    <dt>Include stamp</dt><dd>{{.Company.IncludeStamp}}</dd>
-    <dt>Created at</dt><dd>{{.Company.CreatedAt}}</dd>
-    <dt>Updated at</dt><dd>{{.Company.UpdatedAt}}</dd>
-    <dt>Version</dt><dd>{{.Company.Version}}</dd>
-  </dl>
-</section>
+  <div class="form-grid">
+    <div class="field wide"><label for="legal_name">Legal name</label><input id="legal_name" name="legal_name" value="{{.CompanyInput.LegalName}}" aria-invalid="{{if .ErrorFor "legal_name"}}true{{else}}false{{end}}" aria-describedby="error-legal_name">{{if .ErrorFor "legal_name"}}<p class="field-error" id="error-legal_name">{{.ErrorFor "legal_name"}}</p>{{end}}</div>
+    <div class="field"><label for="tax_id">Tax ID</label><input id="tax_id" name="tax_id" value="{{.CompanyInput.TaxID}}" aria-invalid="{{if .ErrorFor "tax_id"}}true{{else}}false{{end}}" aria-describedby="error-tax_id">{{if .ErrorFor "tax_id"}}<p class="field-error" id="error-tax_id">{{.ErrorFor "tax_id"}}</p>{{end}}</div>
+    <div class="field wide"><label for="address">Address</label><textarea id="address" name="address" aria-invalid="{{if .ErrorFor "address"}}true{{else}}false{{end}}" aria-describedby="error-address">{{.CompanyInput.Address}}</textarea>{{if .ErrorFor "address"}}<p class="field-error" id="error-address">{{.ErrorFor "address"}}</p>{{end}}</div>
+    <div class="field"><label for="branch">Head office / branch</label><input id="branch" name="branch" value="{{.CompanyInput.Branch}}" aria-invalid="{{if .ErrorFor "branch"}}true{{else}}false{{end}}" aria-describedby="error-branch">{{if .ErrorFor "branch"}}<p class="field-error" id="error-branch">{{.ErrorFor "branch"}}</p>{{end}}</div>
+    <div class="field"><label for="output_language">Output language</label><select id="output_language" name="output_language" aria-invalid="{{if .ErrorFor "output_language"}}true{{else}}false{{end}}" aria-describedby="error-output_language"><option value="th" {{if eq .CompanyInput.OutputLanguage "th"}}selected{{end}}>Thai</option><option value="en" {{if eq .CompanyInput.OutputLanguage "en"}}selected{{end}}>English</option></select>{{if .ErrorFor "output_language"}}<p class="field-error" id="error-output_language">{{.ErrorFor "output_language"}}</p>{{end}}</div>
+    <div class="field"><label for="currency">Currency</label><input id="currency" name="currency" value="{{.CompanyInput.Currency}}" readonly aria-describedby="currency-help"><p class="small muted" id="currency-help">THB only in this MVP.</p></div>
+    <div class="field"><label for="time_zone">Time zone</label><input id="time_zone" name="time_zone" value="{{.CompanyInput.TimeZone}}" readonly></div>
+    <div class="field"><label for="contact_email">Contact email</label><input id="contact_email" name="contact_email" type="email" value="{{.CompanyInput.ContactEmail}}" aria-invalid="{{if .ErrorFor "contact_email"}}true{{else}}false{{end}}" aria-describedby="error-contact_email">{{if .ErrorFor "contact_email"}}<p class="field-error" id="error-contact_email">{{.ErrorFor "contact_email"}}</p>{{end}}</div>
+    <div class="field wide"><label for="website">Website</label><input id="website" name="website" type="url" value="{{.CompanyInput.Website}}" aria-invalid="{{if .ErrorFor "website"}}true{{else}}false{{end}}" aria-describedby="error-website">{{if .ErrorFor "website"}}<p class="field-error" id="error-website">{{.ErrorFor "website"}}</p>{{end}}</div>
+  </div>
+  <div class="button-row settings-checkboxes"><div class="checkbox-field"><label for="include_signature"><input id="include_signature" name="include_signature" type="checkbox" {{if .CompanyInput.IncludeSignature}}checked{{end}}>Include signature</label></div><div class="checkbox-field"><label for="include_stamp"><input id="include_stamp" name="include_stamp" type="checkbox" {{if .CompanyInput.IncludeStamp}}checked{{end}}>Include stamp</label></div></div>
+  <div class="button-row"><button class="button button-primary" id="save-company-settings" type="submit" data-pending-submit>Save company profile</button><span class="muted" id="company-settings-pending" role="status" aria-live="polite"></span></div>
+</form>
+<p class="small muted">Created {{.Company.CreatedAt}} · updated {{.Company.UpdatedAt}}</p>
+{{else}}
+<section class="card" aria-labelledby="company-profile-heading"><h2 id="company-profile-heading">Company profile</h2><p class="muted">Only an owner can edit these settings.</p><dl>
+  <dt>Company ID</dt><dd>{{.Company.CompanyID}}</dd><dt>Legal name</dt><dd>{{.Company.LegalName}}</dd><dt>Address</dt><dd>{{.Company.Address}}</dd><dt>Tax ID</dt><dd>{{.Company.TaxID}}</dd><dt>Branch</dt><dd>{{.Company.Branch}}</dd><dt>Output language</dt><dd>{{.Company.OutputLanguage}}</dd><dt>Currency</dt><dd>{{.Company.Currency}}</dd><dt>Time zone</dt><dd>{{.Company.TimeZone}}</dd><dt>Contact email</dt><dd>{{if .Company.ContactEmail}}{{.Company.ContactEmail}}{{else}}—{{end}}</dd><dt>Website</dt><dd>{{if .Company.Website}}{{.Company.Website}}{{else}}—{{end}}</dd><dt>Include signature</dt><dd>{{.Company.IncludeSignature}}</dd><dt>Include stamp</dt><dd>{{.Company.IncludeStamp}}</dd><dt>Created at</dt><dd>{{.Company.CreatedAt}}</dd><dt>Updated at</dt><dd>{{.Company.UpdatedAt}}</dd><dt>Version</dt><dd>{{.Company.Version}}</dd>
+</dl></section>
+{{end}}
 {{template "footer" .}}{{end}}
 
 {{define "numbering-settings"}}{{template "header" (dict "Title" "Numbering settings")}}{{template "navigation" .}}
-<div class="page-header"><div><h1>Numbering settings</h1><p class="muted">Current numbering sequence for {{.Numbering.DocumentType}}.</p></div></div>
-<section class="card" aria-labelledby="numbering-record-heading">
-  <h2 id="numbering-record-heading">Numbering record</h2>
-  <dl>
-    <dt>ID</dt><dd>{{.Numbering.ID}}</dd>
-    <dt>Company ID</dt><dd>{{.Numbering.CompanyID}}</dd>
-    <dt>Document type</dt><dd>{{.Numbering.DocumentType}}</dd>
-    <dt>Prefix</dt><dd>{{.Numbering.Prefix}}</dd>
-    <dt>Period rule</dt><dd>{{.Numbering.PeriodRule}}</dd>
-    <dt>Next value</dt><dd>{{.Numbering.NextValue}}</dd>
-    <dt>Format</dt><dd>{{.Numbering.Format}}</dd>
-    <dt>Format version</dt><dd>{{.Numbering.FormatVersion}}</dd>
-    <dt>Version</dt><dd>{{.Numbering.Version}}</dd>
-    <dt>Created at</dt><dd>{{.Numbering.CreatedAt}}</dd>
-    <dt>Updated at</dt><dd>{{.Numbering.UpdatedAt}}</dd>
-  </dl>
-</section>
+<div class="page-header"><div><h1>Numbering settings</h1><p class="muted">Numbering sequence for {{.Numbering.DocumentType}} · version {{.Numbering.Version}}.</p></div></div>
+{{if .Success}}<div class="draft-notice" role="status" id="numbering-settings-success">{{.Success}}</div>{{end}}
+{{if .Error}}<div class="alert" role="alert" id="numbering-settings-error"><strong>Numbering settings need attention.</strong><br>{{.Error}}</div>{{end}}
+{{if eq .Actor.Role "owner"}}
+<form id="numbering-settings-form" class="card settings-form" method="post" action="/settings/numbering/{{.Numbering.DocumentType}}" hx-boost="false" data-pending-form data-pending-status="numbering-settings-pending" aria-labelledby="numbering-record-heading">
+  <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="version" value="{{.Numbering.Version}}"><input type="hidden" name="idempotency_key" value="{{.Key}}">
+  <h2 id="numbering-record-heading">{{.Numbering.DocumentType}} numbering</h2>
+  <div class="form-grid">
+    <div class="field"><label for="prefix">Prefix</label><input id="prefix" name="prefix" value="{{.NumberingInput.Prefix}}" aria-invalid="{{if .ErrorFor "prefix"}}true{{else}}false{{end}}" aria-describedby="error-prefix">{{if .ErrorFor "prefix"}}<p class="field-error" id="error-prefix">{{.ErrorFor "prefix"}}</p>{{end}}</div>
+    <div class="field"><label for="period_rule">Period rule</label><select id="period_rule" name="period_rule" aria-invalid="{{if .ErrorFor "period_rule"}}true{{else}}false{{end}}" aria-describedby="error-period_rule"><option value="monthly" {{if eq .NumberingInput.PeriodRule "monthly"}}selected{{end}}>Monthly</option><option value="yearly" {{if eq .NumberingInput.PeriodRule "yearly"}}selected{{end}}>Yearly</option></select>{{if .ErrorFor "period_rule"}}<p class="field-error" id="error-period_rule">{{.ErrorFor "period_rule"}}</p>{{end}}</div>
+    <div class="field"><label for="next_value">Next value</label><input id="next_value" name="next_value" inputmode="numeric" value="{{.NumberingInput.NextValue}}" aria-invalid="{{if .ErrorFor "next_value"}}true{{else}}false{{end}}" aria-describedby="error-next_value">{{if .ErrorFor "next_value"}}<p class="field-error" id="error-next_value">{{.ErrorFor "next_value"}}</p>{{end}}</div>
+    <div class="field wide"><label for="format">Format</label><input id="format" name="format" value="{{.NumberingInput.Format}}" readonly></div>
+    <div class="field"><label for="format_version">Format version</label><input id="format_version" name="format_version" value="{{.NumberingInput.FormatVersion}}" readonly></div>
+  </div>
+  <p class="small muted">Numbers use prefix, period, and a four-digit sequence. Next value must be positive.</p>
+  <div class="button-row"><button class="button button-primary" id="save-numbering-settings" type="submit" data-pending-submit>Save numbering</button><span class="muted" id="numbering-settings-pending" role="status" aria-live="polite"></span></div>
+</form>
+<p class="small muted">Record {{.Numbering.ID}} · company {{.Numbering.CompanyID}} · created {{.Numbering.CreatedAt}} · updated {{.Numbering.UpdatedAt}}</p>
+{{else}}
+<section class="card" aria-labelledby="numbering-record-heading"><h2 id="numbering-record-heading">Numbering record</h2><p class="muted">Only an owner can edit these settings.</p><dl>
+  <dt>ID</dt><dd>{{.Numbering.ID}}</dd><dt>Company ID</dt><dd>{{.Numbering.CompanyID}}</dd><dt>Document type</dt><dd>{{.Numbering.DocumentType}}</dd><dt>Prefix</dt><dd>{{.Numbering.Prefix}}</dd><dt>Period rule</dt><dd>{{.Numbering.PeriodRule}}</dd><dt>Next value</dt><dd>{{.Numbering.NextValue}}</dd><dt>Format</dt><dd>{{.Numbering.Format}}</dd><dt>Format version</dt><dd>{{.Numbering.FormatVersion}}</dd><dt>Version</dt><dd>{{.Numbering.Version}}</dd><dt>Created at</dt><dd>{{.Numbering.CreatedAt}}</dd><dt>Updated at</dt><dd>{{.Numbering.UpdatedAt}}</dd>
+</dl></section>
+{{end}}
 {{template "footer" .}}{{end}}
