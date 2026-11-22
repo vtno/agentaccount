@@ -28,32 +28,63 @@ type RegistryEntry struct {
 }
 
 type MaterialState struct {
-	Status          expense.Status    `json:"status"`
-	Version         uint64            `json:"version"`
-	DocumentNumber  string            `json:"document_number"`
-	DocumentDate    string            `json:"document_date"`
-	Buyer           string            `json:"buyer"`
-	DueDate         string            `json:"due_date"`
-	CreditDays      int               `json:"credit_days"`
-	Warehouse       string            `json:"warehouse"`
-	Supplier        MaterialSupplier  `json:"supplier"`
-	PurchaseOrderID string            `json:"purchase_order_id"`
-	Issuer          *MaterialIssuer   `json:"issuer,omitempty"`
-	IssuedAt        string            `json:"issued_at,omitempty"`
-	Project         string            `json:"project"`
-	Reference       string            `json:"reference"`
-	Remarks         string            `json:"remarks"`
-	InternalNotes   string            `json:"internal_notes"`
-	WithholdingRate string            `json:"withholding_rate"`
-	RoundingPolicy  string            `json:"rounding_policy"`
-	Lines           []MaterialLine    `json:"lines"`
-	Totals          MaterialTotals    `json:"totals"`
-	CreatedBy       string            `json:"created_by"`
-	SubmittedBy     string            `json:"submitted_by"`
-	ApprovedBy      string            `json:"approved_by"`
-	RejectedBy      string            `json:"rejected_by"`
-	RejectionReason string            `json:"rejection_reason"`
-	Receipts        []MaterialReceipt `json:"receipts,omitempty"`
+	CompanyProfile  *MaterialCompanyProfile  `json:"company_profile,omitempty"`
+	NumberingPolicy *MaterialNumberingPolicy `json:"numbering_policy,omitempty"`
+	Status          expense.Status           `json:"status"`
+	Version         uint64                   `json:"version"`
+	DocumentNumber  string                   `json:"document_number"`
+	DocumentDate    string                   `json:"document_date"`
+	Buyer           string                   `json:"buyer"`
+	DueDate         string                   `json:"due_date"`
+	CreditDays      int                      `json:"credit_days"`
+	Warehouse       string                   `json:"warehouse"`
+	Supplier        MaterialSupplier         `json:"supplier"`
+	PurchaseOrderID string                   `json:"purchase_order_id"`
+	Issuer          *MaterialIssuer          `json:"issuer,omitempty"`
+	IssuedAt        string                   `json:"issued_at,omitempty"`
+	Project         string                   `json:"project"`
+	Reference       string                   `json:"reference"`
+	Remarks         string                   `json:"remarks"`
+	InternalNotes   string                   `json:"internal_notes"`
+	WithholdingRate string                   `json:"withholding_rate"`
+	RoundingPolicy  string                   `json:"rounding_policy"`
+	Lines           []MaterialLine           `json:"lines"`
+	Totals          MaterialTotals           `json:"totals"`
+	CreatedBy       string                   `json:"created_by"`
+	SubmittedBy     string                   `json:"submitted_by"`
+	ApprovedBy      string                   `json:"approved_by"`
+	RejectedBy      string                   `json:"rejected_by"`
+	RejectionReason string                   `json:"rejection_reason"`
+	Receipts        []MaterialReceipt        `json:"receipts,omitempty"`
+}
+
+type MaterialCompanyProfile struct {
+	CompanyID        string `json:"company_id"`
+	LegalName        string `json:"legal_name"`
+	Address          string `json:"address"`
+	TaxID            string `json:"tax_id"`
+	Branch           string `json:"branch"`
+	OutputLanguage   string `json:"output_language"`
+	Currency         string `json:"currency"`
+	TimeZone         string `json:"time_zone"`
+	ContactEmail     string `json:"contact_email"`
+	Website          string `json:"website"`
+	IncludeSignature bool   `json:"include_signature"`
+	IncludeStamp     bool   `json:"include_stamp"`
+	Version          uint64 `json:"version"`
+	CreatedAt        string `json:"created_at"`
+	UpdatedAt        string `json:"updated_at"`
+}
+
+type MaterialNumberingPolicy struct {
+	CompanyID     string `json:"company_id"`
+	DocumentType  string `json:"document_type"`
+	Prefix        string `json:"prefix"`
+	PeriodRule    string `json:"period_rule"`
+	NextValue     uint64 `json:"next_value"`
+	Format        string `json:"format"`
+	FormatVersion uint64 `json:"format_version"`
+	Version       uint64 `json:"version"`
 }
 
 type MaterialReceipt struct {

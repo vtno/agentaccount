@@ -28,8 +28,9 @@ type Store struct {
 }
 
 var (
-	_ accounting.ExpenseStore = (*Store)(nil)
-	_ accounting.PaymentStore = (*Store)(nil)
+	_ accounting.ExpenseStore         = (*Store)(nil)
+	_ accounting.PaymentStore         = (*Store)(nil)
+	_ accounting.CompanySettingsStore = (*Store)(nil)
 )
 
 func Open(ctx context.Context, path string) (*Store, error) {
@@ -566,21 +567,25 @@ func registerTx(ctx context.Context, tx *sql.Tx, entry accounting.RegistryEntry)
 }
 
 func validateSourceTx(ctx context.Context, tx *sql.Tx, companyID, recordType, recordID string) error {
-	var sourceTable string
+	var query string
 	switch recordType {
 	case "expense":
-		sourceTable = "expenses"
+		query = `SELECT 1 FROM expenses WHERE company_id = ? AND id = ?`
 	case "payment":
-		sourceTable = "payments"
+		query = `SELECT 1 FROM payments WHERE company_id = ? AND id = ?`
 	case "purchase_order":
-		sourceTable = "purchase_orders"
+		query = `SELECT 1 FROM purchase_orders WHERE company_id = ? AND id = ?`
 	case "goods_receipt":
-		sourceTable = "goods_receipts"
+		query = `SELECT 1 FROM goods_receipts WHERE company_id = ? AND id = ?`
+	case "company_profile":
+		query = `SELECT 1 FROM company_profiles WHERE company_id = ? AND company_id = ?`
+	case "numbering_policy":
+		query = `SELECT 1 FROM numbering_policies WHERE company_id = ? AND document_type = ?`
 	default:
 		return fmt.Errorf("unsupported registered record type %q", recordType)
 	}
 	var exists int
-	if err := tx.QueryRowContext(ctx, `SELECT 1 FROM `+sourceTable+` WHERE company_id = ? AND id = ?`, companyID, recordID).Scan(&exists); err != nil {
+	if err := tx.QueryRowContext(ctx, query, companyID, recordID).Scan(&exists); err != nil {
 		return fmt.Errorf("registered source does not match company: %w", err)
 	}
 	return nil

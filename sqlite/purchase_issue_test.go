@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"sync"
 	"testing"
+	"time"
 
 	"agentaccount/accounting"
 	"agentaccount/document"
@@ -129,7 +130,9 @@ func TestCompanyProfileSeedAndMissingProfileIssue(t *testing.T) {
 	}
 	wantProfile := party.CompanyProfile{
 		CompanyID: "company-demo-th", LegalName: "Demo Company Co., Ltd.", Address: "123 Fictional Road, Bangkok",
-		TaxID: "0105550000000", Branch: "00000", OutputLanguage: "en", IncludeSignature: true, IncludeStamp: true,
+		TaxID: "0105550000000", Branch: "00000", OutputLanguage: "en", Currency: party.CompanyCurrencyTHB,
+		TimeZone: party.CompanyTimeZoneBangkok, IncludeSignature: true, IncludeStamp: true, Version: 1,
+		CreatedAt: time.Unix(0, 0).UTC(), UpdatedAt: time.Unix(0, 0).UTC(),
 	}
 	if profile != wantProfile {
 		t.Fatalf("demo profile = %+v, want %+v", profile, wantProfile)

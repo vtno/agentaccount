@@ -19,19 +19,20 @@ const (
 )
 
 type NumberingPolicy struct {
-	CompanyID    string
-	DocumentType Type
-	Prefix       string
-	PeriodRule   NumberingPeriodRule
-	NextValue    uint64
-	Format       string
-	Version      uint64
+	CompanyID     string
+	DocumentType  Type
+	Prefix        string
+	PeriodRule    NumberingPeriodRule
+	NextValue     uint64
+	Format        string
+	FormatVersion uint64
+	Version       uint64
 }
 
 func DefaultNumberingPolicy(companyID string, documentType Type) NumberingPolicy {
 	return NumberingPolicy{
 		CompanyID: companyID, DocumentType: documentType, Prefix: "PO", PeriodRule: NumberingPeriodMonthly,
-		NextValue: 1, Format: NumberingFormatPrefixPeriodSequence, Version: NumberingFormatVersion1,
+		NextValue: 1, Format: NumberingFormatPrefixPeriodSequence, FormatVersion: NumberingFormatVersion1, Version: 1,
 	}
 }
 
@@ -45,8 +46,15 @@ func (p NumberingPolicy) Validate() error {
 	if p.NextValue == 0 {
 		return fmt.Errorf("%w: numbering next value must be positive", ErrInvalid)
 	}
-	if p.Format != NumberingFormatPrefixPeriodSequence || p.Version != NumberingFormatVersion1 {
-		return fmt.Errorf("%w: unsupported numbering format %q version %d", ErrInvalid, p.Format, p.Version)
+	formatVersion := p.FormatVersion
+	if formatVersion == 0 && p.Version == NumberingFormatVersion1 {
+		formatVersion = NumberingFormatVersion1
+	}
+	if p.Format != NumberingFormatPrefixPeriodSequence || formatVersion != NumberingFormatVersion1 {
+		return fmt.Errorf("%w: unsupported numbering format %q version %d", ErrInvalid, p.Format, formatVersion)
+	}
+	if p.Version == 0 {
+		return fmt.Errorf("%w: numbering policy version must be positive", ErrInvalid)
 	}
 	if p.PeriodRule != NumberingPeriodMonthly && p.PeriodRule != NumberingPeriodYearly {
 		return fmt.Errorf("%w: unsupported numbering period %q", ErrInvalid, p.PeriodRule)
