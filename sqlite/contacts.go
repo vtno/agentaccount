@@ -2,6 +2,9 @@ package sqlite
 
 import (
 	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -33,12 +36,34 @@ func (s *Store) ListContacts(ctx context.Context, companyID string) ([]party.Con
 	return contacts, nil
 }
 
-func (s *Store) CreateContact(ctx context.Context, contact party.Contact) (party.Contact, error) {
+func (s *Store) CreateContact(ctx context.Context, contact party.Contact, key party.ContactIdempotency) (party.Contact, error) {
 	contact = contact.Normalize()
 	if err := contact.Validate(); err != nil {
 		return party.Contact{}, err
 	}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO contacts (id, company_id, role, legal_name, display_name, tax_id, branch,
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return party.Contact{}, err
+	}
+	defer tx.Rollback()
+	if key.Key != "" {
+		var fingerprint, responseJSON string
+		err := tx.QueryRowContext(ctx, `SELECT fingerprint, response_json FROM idempotency_keys WHERE company_id = ? AND key = ?`, contact.CompanyID, key.Key).Scan(&fingerprint, &responseJSON)
+		if err == nil {
+			if fingerprint != key.Fingerprint || responseJSON == "" {
+				return party.Contact{}, party.ErrConflict
+			}
+			var replay party.Contact
+			if err := json.Unmarshal([]byte(responseJSON), &replay); err != nil {
+				return party.Contact{}, fmt.Errorf("decode idempotent contact result: %w", err)
+			}
+			return replay, nil
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return party.Contact{}, err
+		}
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO contacts (id, company_id, role, legal_name, display_name, tax_id, branch,
 		address, email, phone, default_payment_terms, version, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		contact.ID, contact.CompanyID, contact.Role, contact.LegalName, contact.DisplayName, contact.TaxID, contact.Branch,
 		contact.Address, contact.Email, contact.Phone, contact.DefaultPaymentTerms, contact.Version,
@@ -48,6 +73,22 @@ func (s *Store) CreateContact(ctx context.Context, contact party.Contact) (party
 			return party.Contact{}, party.ErrConflict
 		}
 		return party.Contact{}, fmt.Errorf("create contact: %w", err)
+	}
+	if key.Key != "" {
+		responseJSON, err := json.Marshal(contact)
+		if err != nil {
+			return party.Contact{}, err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO idempotency_keys (company_id, key, fingerprint, record_id, created_at, response_json)
+			VALUES (?, ?, ?, ?, ?, ?)`, contact.CompanyID, key.Key, key.Fingerprint, contact.ID, timeString(contact.CreatedAt), responseJSON); err != nil {
+			if strings.Contains(err.Error(), "UNIQUE constraint failed") {
+				return party.Contact{}, party.ErrConflict
+			}
+			return party.Contact{}, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return party.Contact{}, err
 	}
 	return contact, nil
 }

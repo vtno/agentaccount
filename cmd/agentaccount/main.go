@@ -41,7 +41,7 @@ func main() {
 
 func run(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: agentaccount serve [-addr 127.0.0.1:8080] [-db FILE] | expense|payment|payable|purchase|settings COMMAND [flags]")
+		fmt.Fprintln(os.Stderr, "usage: agentaccount serve [-addr 127.0.0.1:8080] [-db FILE] | expense|payment|payable|purchase|settings|contacts COMMAND [flags]")
 		return 2
 	}
 	if args[0] == "serve" {
@@ -67,8 +67,9 @@ func newHandler(store *sqlite.Store, auth httpapi.Authenticator, clock accountin
 	purchases := accounting.NewPurchases(store, clock, ids)
 	purchasePDFs := accounting.NewPurchasePDFs(store, pdf.NewRenderer())
 	settings := accounting.NewCompanySettings(store, clock, ids)
+	contacts := party.NewContacts(store, clock, ids)
 	handler, err := httpapi.NewWithServices(httpapi.Services{
-		Expenses: expenses, Payments: payments, Purchases: purchases, PurchasePDFs: purchasePDFs, Settings: settings, Auth: auth,
+		Expenses: expenses, Payments: payments, Purchases: purchases, PurchasePDFs: purchasePDFs, Settings: settings, Contacts: contacts, Auth: auth,
 	})
 	if err != nil {
 		return nil, err

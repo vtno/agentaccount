@@ -2,6 +2,7 @@ package party
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"strings"
 	"time"
@@ -92,9 +93,14 @@ func NewContact(id string, actor Actor, input Contact, now time.Time) (Contact, 
 	return contact, nil
 }
 
+type ContactIdempotency struct {
+	Key         string
+	Fingerprint string
+}
+
 type ContactStore interface {
 	ListContacts(ctx context.Context, companyID string) ([]Contact, error)
-	CreateContact(ctx context.Context, contact Contact) (Contact, error)
+	CreateContact(ctx context.Context, contact Contact, key ContactIdempotency) (Contact, error)
 }
 
 type ContactClock interface {
@@ -122,9 +128,14 @@ func (s *Contacts) List(ctx context.Context, actor Actor) ([]Contact, error) {
 	return s.store.ListContacts(ctx, actor.CompanyID)
 }
 
-func (s *Contacts) Create(ctx context.Context, actor Actor, input Contact) (Contact, error) {
+func (s *Contacts) Create(ctx context.Context, actor Actor, input Contact, idempotencyKey string) (Contact, error) {
 	if !actor.CanPrepare() {
 		return Contact{}, ErrPermission
+	}
+	key := ContactIdempotency{Key: strings.TrimSpace(idempotencyKey)}
+	if key.Key != "" {
+		digest := sha256.Sum256(fmt.Appendf(nil, "%s|contact.create|%#v", actor.CompanyID, input.Normalize()))
+		key.Fingerprint = fmt.Sprintf("%x", digest)
 	}
 	id, err := s.ids.NewID()
 	if err != nil {
@@ -134,5 +145,5 @@ func (s *Contacts) Create(ctx context.Context, actor Actor, input Contact) (Cont
 	if err != nil {
 		return Contact{}, err
 	}
-	return s.store.CreateContact(ctx, contact)
+	return s.store.CreateContact(ctx, contact, key)
 }

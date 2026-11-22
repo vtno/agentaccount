@@ -33,11 +33,11 @@ func TestContactLifecycleOrderingAndCompanyIsolation(t *testing.T) {
 		Role: party.ContactRoleSupplier, LegalName: "บริษัท สมมุติ จำกัด", DisplayName: "Zulu Supplier",
 		TaxID: "0105551111111", Branch: "00000", Address: "1 Fictional Road", Email: "supplier@example.test",
 		Phone: "02-000-0000", DefaultPaymentTerms: "30 days",
-	})
+	}, "contact-first")
 	if err != nil {
 		t.Fatal(err)
 	}
-	first, err := service.Create(ctx, preparer, party.Contact{Role: party.ContactRoleCustomer, LegalName: "Alpha Customer Co.", DisplayName: "Alpha Customer"})
+	first, err := service.Create(ctx, preparer, party.Contact{Role: party.ContactRoleCustomer, LegalName: "Alpha Customer Co.", DisplayName: "Alpha Customer"}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,16 +67,16 @@ func TestContactPersistenceRejectsDuplicateAndInvalidRecords(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.CreateContact(ctx, contact); err != nil {
+	if _, err := store.CreateContact(ctx, contact, party.ContactIdempotency{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.CreateContact(ctx, contact); !errors.Is(err, party.ErrConflict) {
+	if _, err := store.CreateContact(ctx, contact, party.ContactIdempotency{}); !errors.Is(err, party.ErrConflict) {
 		t.Fatalf("duplicate contact = %v", err)
 	}
 	invalid := contact
 	invalid.ID = "contact-invalid"
 	invalid.Role = "vendor"
-	if _, err := store.CreateContact(ctx, invalid); !errors.Is(err, party.ErrInvalid) {
+	if _, err := store.CreateContact(ctx, invalid, party.ContactIdempotency{}); !errors.Is(err, party.ErrInvalid) {
 		t.Fatalf("invalid contact = %v", err)
 	}
 	contacts, err := store.ListContacts(ctx, contact.CompanyID)

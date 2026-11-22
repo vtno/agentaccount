@@ -47,6 +47,8 @@ func (s *Server) handleAPI(w http.ResponseWriter, r *http.Request) {
 		s.apiList(w, r, actor)
 	case path == "/reports/approved-expenses" && r.Method == http.MethodGet:
 		s.apiApprovedTotal(w, r, actor)
+	case path == "/contacts" && s.contacts != nil:
+		s.apiContacts(w, r, actor)
 	case path == "/settings/company" && s.settings != nil:
 		s.apiSettingsCompany(w, r, actor)
 	case strings.HasPrefix(path, "/settings/numbering/") && s.settings != nil:
@@ -249,15 +251,15 @@ func (s *Server) apiApprovedTotal(w http.ResponseWriter, r *http.Request, actor 
 func (s *Server) writeServiceError(w http.ResponseWriter, r *http.Request, actor party.Actor, id string, err error) {
 	status, code := http.StatusInternalServerError, "internal_error"
 	switch {
-	case errors.Is(err, expense.ErrPermission), errors.Is(err, purchase.ErrPermission), errors.Is(err, accounting.ErrPaymentPermission):
+	case errors.Is(err, expense.ErrPermission), errors.Is(err, purchase.ErrPermission), errors.Is(err, party.ErrPermission), errors.Is(err, accounting.ErrPaymentPermission):
 		status, code = http.StatusForbidden, "permission_denied"
-	case errors.Is(err, expense.ErrInvalid), errors.Is(err, payment.ErrInvalid), errors.Is(err, purchase.ErrInvalid):
+	case errors.Is(err, expense.ErrInvalid), errors.Is(err, payment.ErrInvalid), errors.Is(err, purchase.ErrInvalid), errors.Is(err, party.ErrInvalid):
 		status, code = http.StatusBadRequest, "validation_failed"
 	case errors.Is(err, expense.ErrInvalidTransition), errors.Is(err, purchase.ErrInvalidTransition), errors.Is(err, payment.ErrAlreadyReversed):
 		status, code = http.StatusConflict, "invalid_transition"
 	case errors.Is(err, expense.ErrSelfApproval):
 		status, code = http.StatusForbidden, "self_approval_denied"
-	case errors.Is(err, expense.ErrStaleVersion), errors.Is(err, purchase.ErrStaleVersion), errors.Is(err, accounting.ErrConflict), errors.Is(err, accounting.ErrIdempotencyConflict):
+	case errors.Is(err, expense.ErrStaleVersion), errors.Is(err, purchase.ErrStaleVersion), errors.Is(err, party.ErrConflict), errors.Is(err, accounting.ErrConflict), errors.Is(err, accounting.ErrIdempotencyConflict):
 		status, code = http.StatusConflict, "conflict"
 	case errors.Is(err, accounting.ErrNotFound):
 		status, code = http.StatusNotFound, "not_found"
@@ -288,6 +290,11 @@ func (s *Server) writeServiceError(w http.ResponseWriter, r *http.Request, actor
 				return
 			}
 		}
+	}
+	var contactValidation *party.ValidationError
+	if errors.As(err, &contactValidation) {
+		writeJSON(w, status, errorBody{Error: errorDetail{Code: code, Message: message, Field: contactValidation.Field}})
+		return
 	}
 	var purchaseValidation *purchase.ValidationError
 	if errors.As(err, &purchaseValidation) {

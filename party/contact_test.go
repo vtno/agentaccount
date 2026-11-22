@@ -33,7 +33,7 @@ func (f *contactStoreFake) ListContacts(_ context.Context, companyID string) ([]
 	return result, nil
 }
 
-func (f *contactStoreFake) CreateContact(_ context.Context, contact Contact) (Contact, error) {
+func (f *contactStoreFake) CreateContact(_ context.Context, contact Contact, _ ContactIdempotency) (Contact, error) {
 	f.created = contact
 	f.contacts = append(f.contacts, contact)
 	return contact, nil
@@ -92,7 +92,7 @@ func TestContactsListAndCreateAuthorization(t *testing.T) {
 	input := validContact()
 	input.ID, input.CompanyID = "untrusted-id", "company-b"
 	input.Version, input.CreatedAt, input.UpdatedAt = 99, testContactTime.Add(-time.Hour), testContactTime.Add(-time.Hour)
-	created, err := service.Create(ctx, preparer, input)
+	created, err := service.Create(ctx, preparer, input, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +106,7 @@ func TestContactsListAndCreateAuthorization(t *testing.T) {
 	if _, err := service.List(ctx, Actor{}); !errors.Is(err, ErrPermission) {
 		t.Fatalf("unauthenticated list = %v", err)
 	}
-	if _, err := service.Create(ctx, Actor{UserID: "approver", CompanyID: "company-a", Role: RoleApprover}, validContact()); !errors.Is(err, ErrPermission) {
+	if _, err := service.Create(ctx, Actor{UserID: "approver", CompanyID: "company-a", Role: RoleApprover}, validContact(), ""); !errors.Is(err, ErrPermission) {
 		t.Fatalf("approver create = %v", err)
 	}
 	if store.created.CompanyID != "company-a" {
@@ -117,7 +117,7 @@ func TestContactsListAndCreateAuthorization(t *testing.T) {
 func TestContactsCreateRejectsInvalidInputBeforePersistence(t *testing.T) {
 	store := &contactStoreFake{}
 	service := NewContacts(store, contactClock{now: testContactTime}, contactIDs{id: "generated-contact"})
-	_, err := service.Create(context.Background(), Actor{UserID: "owner", CompanyID: "company-a", Role: RoleOwner}, Contact{Role: ContactRoleCustomer})
+	_, err := service.Create(context.Background(), Actor{UserID: "owner", CompanyID: "company-a", Role: RoleOwner}, Contact{Role: ContactRoleCustomer}, "")
 	if !errors.Is(err, ErrInvalid) || store.created.ID != "" {
 		t.Fatalf("invalid create = %v, stored = %+v", err, store.created)
 	}

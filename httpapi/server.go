@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"agentaccount/accounting"
+	"agentaccount/party"
 )
 
 //go:embed templates/*.html static/*
@@ -19,6 +20,7 @@ type Server struct {
 	purchases    *accounting.Purchases
 	purchasePDFs *accounting.PurchasePDFs
 	settings     *accounting.CompanySettings
+	contacts     *party.Contacts
 	auth         Authenticator
 	templates    *template.Template
 	sessions     sessionStore
@@ -31,6 +33,7 @@ type Services struct {
 	Purchases    *accounting.Purchases
 	PurchasePDFs *accounting.PurchasePDFs
 	Settings     *accounting.CompanySettings
+	Contacts     *party.Contacts
 	Auth         Authenticator
 }
 
@@ -68,6 +71,7 @@ func NewWithServices(services Services) (*Server, error) {
 	server.purchases = services.Purchases
 	server.purchasePDFs = services.PurchasePDFs
 	server.settings = services.Settings
+	server.contacts = services.Contacts
 	return server, nil
 }
 
