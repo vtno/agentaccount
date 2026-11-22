@@ -42,7 +42,9 @@ func TestPackageImportBoundaries(t *testing.T) {
 			name = strings.Split(name, "/")[0]
 		}
 		for _, imported := range pkg.Imports {
-			if !standardLibrary(imported) && !strings.HasPrefix(imported, "agentaccount/") && !(pkg.ImportPath == "agentaccount/sqlite" && imported == "modernc.org/sqlite") {
+			if !standardLibrary(imported) && !strings.HasPrefix(imported, "agentaccount/") &&
+				!(pkg.ImportPath == "agentaccount/sqlite" && imported == "modernc.org/sqlite") &&
+				!(pkg.ImportPath == "agentaccount/pdf" && imported == "github.com/go-pdf/fpdf") {
 				t.Errorf("%s uses non-allowlisted external dependency %s", pkg.ImportPath, imported)
 			}
 		}
