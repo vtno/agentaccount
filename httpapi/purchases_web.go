@@ -131,7 +131,7 @@ func purchaseSortLabel(value string) string {
 
 func (s *Server) webPurchase(w http.ResponseWriter, r *http.Request, current session, remainder string) {
 	parts := strings.Split(strings.Trim(remainder, "/"), "/")
-	if len(parts) == 2 && parts[0] != "" && (parts[1] == "edit" || parts[1] == "issue" || parts[1] == "receive") {
+	if len(parts) == 2 && parts[0] != "" && (parts[1] == "edit" || parts[1] == "issue" || parts[1] == "receive" || parts[1] == "close" || parts[1] == "void") {
 		switch {
 		case parts[1] == "edit" && r.Method == http.MethodGet:
 			s.webPurchaseEdit(w, r, current, parts[0])
@@ -141,6 +141,8 @@ func (s *Server) webPurchase(w http.ResponseWriter, r *http.Request, current ses
 			s.webPurchaseIssue(w, r, current, parts[0])
 		case parts[1] == "receive" && (r.Method == http.MethodGet || r.Method == http.MethodPost):
 			s.webPurchaseReceive(w, r, current, parts[0])
+		case (parts[1] == "close" || parts[1] == "void") && (r.Method == http.MethodGet || r.Method == http.MethodPost):
+			s.webPurchaseTransition(w, r, current, parts[0], parts[1])
 		default:
 			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		}

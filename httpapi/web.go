@@ -54,6 +54,8 @@ type pageData struct {
 	PurchaseInput          purchaseDraftJSON
 	PurchaseIssueInput     purchaseIssueForm
 	PurchaseReceivingInput purchaseReceivingForm
+	PurchaseTransition     string
+	TransitionInput        purchaseTransitionForm
 	PurchaseCanIssue       bool
 	PurchaseCanReceive     bool
 	PurchaseLines          []purchaseLineView

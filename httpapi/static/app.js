@@ -17,6 +17,11 @@ document.addEventListener("submit", event => {
   form.dataset.pending = "true";
   form.setAttribute("aria-busy", "true");
   form.querySelector("[data-pending-submit]").disabled = true;
-  document.getElementById(form.dataset.pendingStatus).textContent =
-    form.id === "purchase-receiving-form" ? "Recording goods receipt…" : "Issuing purchase order…";
+  const pendingMessages = {
+    "purchase-issue-form": "Issuing purchase order…",
+    "purchase-receiving-form": "Recording goods receipt…",
+    "purchase-close-form": "Closing purchase order…",
+    "purchase-void-form": "Voiding purchase order…"
+  };
+  document.getElementById(form.dataset.pendingStatus).textContent = pendingMessages[form.id];
 }, true);
