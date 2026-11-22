@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -110,8 +111,12 @@ func (s *Server) apiSales(w http.ResponseWriter, r *http.Request, actor party.Ac
 			var record sales.Document
 			record, err = s.sales.Create(r.Context(), actor, draft, r.Header.Get("Idempotency-Key"))
 			if err == nil {
-				writeJSON(w, http.StatusCreated, map[string]any{"sales_document": fromSales(record, actor)})
-				return
+				var result salesDocumentJSON
+				result, err = s.fromSales(r.Context(), record, actor)
+				if err == nil {
+					writeJSON(w, http.StatusCreated, map[string]any{"sales_document": result})
+					return
+				}
 			}
 		}
 		s.writeServiceError(w, r, actor, "", err)
@@ -128,7 +133,11 @@ func (s *Server) apiSales(w http.ResponseWriter, r *http.Request, actor party.Ac
 		}
 		result := make([]salesDocumentJSON, len(records))
 		for i, record := range records {
-			result[i] = fromSales(record, actor)
+			result[i], err = s.fromSales(r.Context(), record, actor)
+			if err != nil {
+				s.writeServiceError(w, r, actor, record.ID, err)
+				return
+			}
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"sales_documents": result, "count": len(result)})
 	default:
@@ -152,7 +161,12 @@ func (s *Server) apiSale(w http.ResponseWriter, r *http.Request, actor party.Act
 				s.writeServiceError(w, r, actor, id, err)
 				return
 			}
-			writeJSON(w, http.StatusOK, map[string]any{"sales_document": fromSales(record, actor)})
+			result, err := s.fromSales(r.Context(), record, actor)
+			if err != nil {
+				s.writeServiceError(w, r, actor, id, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"sales_document": result})
 		case http.MethodPatch:
 			s.apiUpdateSale(w, r, actor, id)
 		default:
@@ -184,14 +198,22 @@ func (s *Server) apiUpdateSale(w http.ResponseWriter, r *http.Request, actor par
 		var record sales.Document
 		record, err = s.sales.Update(r.Context(), actor, id, expectedVersion, draft, r.Header.Get("Idempotency-Key"))
 		if err == nil {
-			writeJSON(w, http.StatusOK, map[string]any{"sales_document": fromSales(record, actor)})
-			return
+			var result salesDocumentJSON
+			result, err = s.fromSales(r.Context(), record, actor)
+			if err == nil {
+				writeJSON(w, http.StatusOK, map[string]any{"sales_document": result})
+				return
+			}
 		}
 	}
 	s.writeServiceError(w, r, actor, id, err)
 }
 
 func (s *Server) apiSalesAction(w http.ResponseWriter, r *http.Request, actor party.Actor, id, action string) {
+	if strings.TrimSpace(r.Header.Get("Idempotency-Key")) == "" {
+		s.writeServiceError(w, r, actor, id, sales.NewValidationError(-1, "idempotency_key", fmt.Errorf("%w: idempotency key is required", sales.ErrInvalid)))
+		return
+	}
 	expectedVersion, number, reason, err := decodeSalesAction(r)
 	if err != nil {
 		s.writeSalesDecodeError(w, r, actor, id, err)
@@ -217,7 +239,12 @@ func (s *Server) apiSalesAction(w http.ResponseWriter, r *http.Request, actor pa
 		s.writeServiceError(w, r, actor, id, err)
 		return
 	}
-	writeJSON(w, status, map[string]any{"sales_document": fromSales(record, actor)})
+	result, err := s.fromSales(r.Context(), record, actor)
+	if err != nil {
+		s.writeServiceError(w, r, actor, id, err)
+		return
+	}
+	writeJSON(w, status, map[string]any{"sales_document": result})
 }
 
 func decodeSalesAction(r *http.Request) (uint64, string, string, error) {
@@ -412,6 +439,22 @@ func parseSalesDate(field, value string) (time.Time, error) {
 	return date, nil
 }
 
+func (s *Server) fromSales(ctx context.Context, record sales.Document, actor party.Actor) (salesDocumentJSON, error) {
+	result := fromSales(record, actor)
+	if record.Status == sales.StatusDraft && actor.CanPrepare() {
+		ready, err := s.sales.CanIssue(ctx, actor, record)
+		if err != nil {
+			return salesDocumentJSON{}, err
+		}
+		if ready {
+			result.NextActions = append(result.NextActions, actionJSON{
+				Action: "issue", Method: http.MethodPost, Href: "/api/v1/sales/" + record.ID + "/issue", ExpectedVersion: record.Version,
+			})
+		}
+	}
+	return result, nil
+}
+
 func fromSales(record sales.Document, actor party.Actor) salesDocumentJSON {
 	lineTotals, _ := record.LineTotals()
 	totals, _ := record.Totals()
@@ -441,9 +484,6 @@ func fromSales(record sales.Document, actor party.Actor) salesDocumentJSON {
 	case sales.StatusDraft:
 		if actor.CanPrepare() {
 			addAction("update", http.MethodPatch, "")
-			if record.CanIssue() {
-				addAction("issue", http.MethodPost, "/issue")
-			}
 		}
 	case sales.StatusSent:
 		if actor.CanApprove() {

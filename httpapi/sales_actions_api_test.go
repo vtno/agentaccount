@@ -166,4 +166,13 @@ func TestHTTPSalesRejectVoidAuthorizationValidationAndInvalidStates(t *testing.T
 	if response.Code != http.StatusBadRequest || errorFrom(t, body)["field"] != "expected_version" {
 		t.Fatalf("typed action input = %d %s", response.Code, response.Body.String())
 	}
+	for _, action := range []string{"issue", "accept", "reject", "convert", "void"} {
+		for _, key := range []string{"", "   "} {
+			response, body = apiRequest(t, handler, http.MethodPost, "/api/v1/sales/"+id+"/"+action, "owner-token", key, `{"expected_version":3,"reason":"Reason"}`)
+			detail := errorFrom(t, body)
+			if response.Code != http.StatusBadRequest || detail["code"] != "validation_failed" || detail["field"] != "idempotency_key" {
+				t.Fatalf("%s with key %q = %d %s", action, key, response.Code, response.Body.String())
+			}
+		}
+	}
 }

@@ -133,11 +133,7 @@ func (s *Sales) Issue(ctx context.Context, actor party.Actor, id string, expecte
 	if err != nil {
 		return sales.Document{}, err
 	}
-	issuer := sales.IssuerSnapshot{
-		LegalName: profile.LegalName, Address: profile.Address, TaxID: profile.TaxID, Branch: profile.Branch,
-		Language: profile.OutputLanguage, ContactEmail: profile.ContactEmail, Website: profile.Website,
-		IncludeSignature: profile.IncludeSignature, IncludeStamp: profile.IncludeStamp,
-	}
+	issuer := salesIssuer(profile)
 	now := s.clock.Now()
 	event, err := s.salesAudit(actor, sales.Document{ID: id, UpdatedAt: now}, "sales.issue", MaterialState{}, MaterialState{}, idempotency.Key)
 	if err != nil {
@@ -145,6 +141,25 @@ func (s *Sales) Issue(ctx context.Context, actor party.Actor, id string, expecte
 	}
 	event.Reason = reason
 	return s.store.IssueSale(ctx, actor, id, expectedVersion, number, issuer, now, event, idempotency)
+}
+
+func (s *Sales) CanIssue(ctx context.Context, actor party.Actor, record sales.Document) (bool, error) {
+	if !actor.CanPrepare() || actor.CompanyID != record.CompanyID || record.Status != sales.StatusDraft {
+		return false, nil
+	}
+	profile, err := s.store.CompanyProfile(ctx, actor.CompanyID)
+	if err != nil {
+		return false, err
+	}
+	return record.CanIssue(salesIssuer(profile)), nil
+}
+
+func salesIssuer(profile party.CompanyProfile) sales.IssuerSnapshot {
+	return sales.IssuerSnapshot{
+		LegalName: profile.LegalName, Address: profile.Address, TaxID: profile.TaxID, Branch: profile.Branch,
+		Language: profile.OutputLanguage, ContactEmail: profile.ContactEmail, Website: profile.Website,
+		IncludeSignature: profile.IncludeSignature, IncludeStamp: profile.IncludeStamp,
+	}
 }
 
 func (s *Sales) Accept(ctx context.Context, actor party.Actor, id string, expectedVersion uint64, idempotencyKey string) (sales.Document, error) {

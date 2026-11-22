@@ -324,9 +324,9 @@ func NewInvoiceFromQuotation(id string, actor party.Actor, quotation Document, n
 	return invoice, nil
 }
 
-func (d Document) CanIssue() bool {
+func (d Document) CanIssue(issuer IssuerSnapshot) bool {
 	candidate := d.Clone()
-	candidate.Issuer = IssuerSnapshot{LegalName: "issuer", Address: "address", TaxID: "tax", Branch: "branch", Language: "language"}
+	candidate.Issuer = issuer
 	return candidate.validateForIssue() == nil
 }
 

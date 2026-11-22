@@ -7,13 +7,16 @@ import (
 	"time"
 
 	"agentaccount/accounting"
+	"agentaccount/money"
 	"agentaccount/party"
 	"agentaccount/sales"
+	"agentaccount/tax"
 )
 
 type fakeSalesStore struct {
 	records map[string]sales.Document
 	replays map[string]sales.Document
+	profile party.CompanyProfile
 }
 
 func (s *fakeSalesStore) Sale(_ context.Context, companyID, id string) (sales.Document, error) {
@@ -35,7 +38,9 @@ func (s *fakeSalesStore) ListSales(_ context.Context, companyID string, document
 }
 
 func (s *fakeSalesStore) CompanyProfile(_ context.Context, companyID string) (party.CompanyProfile, error) {
-	return party.CompanyProfile{CompanyID: companyID}, nil
+	profile := s.profile
+	profile.CompanyID = companyID
+	return profile, nil
 }
 
 func (s *fakeSalesStore) SalesRelations(_ context.Context, _, _ string) ([]accounting.SalesRelation, error) {
@@ -105,5 +110,29 @@ func TestSalesDraftUseCaseAuthorizationAndIdempotency(t *testing.T) {
 	documents, err := service.List(context.Background(), actor, &invoice)
 	if err != nil || len(documents) != 0 {
 		t.Fatalf("invoice list = %+v, %v", documents, err)
+	}
+}
+
+func TestSalesIssueReadinessUsesCompanyProfile(t *testing.T) {
+	store := &fakeSalesStore{profile: party.CompanyProfile{LegalName: "Incomplete issuer"}}
+	service := accounting.NewSales(store, nil, nil)
+	actor := party.Actor{UserID: "preparer", CompanyID: "company-1", Role: party.RolePreparer}
+	quantity, err := money.ParseDecimal("1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := sales.Document{
+		ID: "quote-1", CompanyID: actor.CompanyID, Type: sales.TypeQuotation, Version: 1, Status: sales.StatusDraft,
+		Customer: sales.Customer{CustomerID: "customer-1", LegalName: "Customer"}, DocumentDate: time.Date(2026, 11, 22, 0, 0, 0, 0, time.UTC),
+		Lines: []sales.Line{{Number: 1, Description: "Service", Quantity: quantity, Unit: "job", UnitPrice: money.THB(10000), UnitPriceSet: true, VATTreatment: tax.VATExcluded, VATRate: 700, VATRateSet: true}},
+	}
+	ready, err := service.CanIssue(context.Background(), actor, record)
+	if err != nil || ready {
+		t.Fatalf("incomplete profile readiness = %v, %v", ready, err)
+	}
+	store.profile = party.CompanyProfile{LegalName: "Issuer", Address: "Address", TaxID: "0105550000000", Branch: "00000", OutputLanguage: "en"}
+	ready, err = service.CanIssue(context.Background(), actor, record)
+	if err != nil || !ready {
+		t.Fatalf("complete profile readiness = %v, %v", ready, err)
 	}
 }
