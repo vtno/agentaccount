@@ -2,6 +2,7 @@ package pdf_test
 
 import (
 	"bytes"
+	"encoding/xml"
 	"fmt"
 	"os"
 	"os/exec"
@@ -161,6 +162,111 @@ func TestPurchaseRendererZeroSatangWords(t *testing.T) {
 	}
 }
 
+func TestPurchaseRendererWrapsLongCommercialAndMaximumValues(t *testing.T) {
+	order := issuedOrder()
+	order.Number = "PO" + strings.Repeat("เลขที่ยาว", 12) + strings.Repeat("UnbrokenEnglishNumber", 8)
+	order.Buyer = strings.Repeat("ผู้ซื้อสมมุติ", 10) + strings.Repeat("BuyerWithoutSpaces", 7)
+	order.Issuer.TaxID = strings.Repeat("1234567890", 8)
+	order.Issuer.Branch = strings.Repeat("สำนักงานใหญ่", 7)
+	order.Supplier.TaxID = strings.Repeat("9876543210", 8)
+	order.Supplier.Branch = strings.Repeat("BranchWithoutSpaces", 6)
+	order.Project = strings.Repeat("โครงการสมมุติ", 8)
+	order.Reference = strings.Repeat("ReferenceWithoutSpaces", 7)
+	order.WithholdingRate = tax.Rate(9999)
+	maximum := money.Money(1<<63 - 1)
+	order.Lines[0].Quantity = mustDecimal("92233720368547758.07")
+	order.Lines[0].Unit = strings.Repeat("หน่วย", 8) + strings.Repeat("UnitWithoutSpaces", 5)
+	order.Lines[0].UnitPrice = maximum
+	order.LineTotalSnapshots[0].Base = maximum
+	order.TotalSnapshot = purchase.Totals{Subtotal: maximum, TaxableBase: maximum, Gross: maximum, Withholding: maximum, Net: maximum}
+
+	data, err := pdf.NewRenderer().Render(order)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inspection := inspectPDF(t, data)
+	compact := strings.Join(strings.Fields(inspection.raw), "")
+	for _, value := range []string{
+		order.Number, order.Buyer, order.Issuer.TaxID, order.Issuer.Branch,
+		order.Supplier.TaxID, order.Supplier.Branch, order.Project, order.Reference,
+		order.Lines[0].Quantity.String(), order.Lines[0].Unit, "92,233,720,368,547,758.07",
+		"Expected withholding (99.99%)",
+	} {
+		if !strings.Contains(compact, strings.Join(strings.Fields(value), "")) {
+			t.Errorf("wrapped value missing or altered: %q", value)
+		}
+	}
+	assertTextWithinPage(t, inspection.bbox)
+	assertNoWordOverlap(t, inspection.bbox)
+}
+
+func TestPurchaseRendererVATAndWithholdingRates(t *testing.T) {
+	t.Run("uniform", func(t *testing.T) {
+		order := issuedOrder()
+		order.Lines[0].VATTreatment = tax.VATExcluded
+		order.Lines[0].VATRate = tax.Rate(700)
+		order.LineTotalSnapshots[0].VAT = money.THB(8642)
+		order.TotalSnapshot.VAT = money.THB(8642)
+		order.WithholdingRate = tax.Rate(275)
+		data, err := pdf.NewRenderer().Render(order)
+		if err != nil {
+			t.Fatal(err)
+		}
+		compact := compactPDFText(inspectPDF(t, data).text)
+		for _, expected := range []string{"VAT(7.00%)", "86.42", "Expectedwithholding(2.75%)", "64.00"} {
+			if !strings.Contains(compact, expected) {
+				t.Errorf("missing %q in %s", expected, compact)
+			}
+		}
+	})
+
+	t.Run("mixed", func(t *testing.T) {
+		order := issuedOrder()
+		order.Lines = []purchase.Line{
+			{Number: 1, Description: "Seven percent first", Quantity: mustDecimal("1"), Unit: "job", UnitPrice: money.THB(1000), VATTreatment: tax.VATExcluded, VATRate: tax.Rate(700)},
+			{Number: 2, Description: "Zero rated", Quantity: mustDecimal("1"), Unit: "job", UnitPrice: money.THB(2000), VATTreatment: tax.VATExcluded, VATRate: tax.Rate(0)},
+			{Number: 3, Description: "No VAT", Quantity: mustDecimal("1"), Unit: "job", UnitPrice: money.THB(3000), VATTreatment: tax.VATNone, VATRate: tax.Rate(0)},
+			{Number: 4, Description: "Seven percent second", Quantity: mustDecimal("1"), Unit: "job", UnitPrice: money.THB(2000), VATTreatment: tax.VATExcluded, VATRate: tax.Rate(700)},
+		}
+		order.LineTotalSnapshots = []purchase.LineTotals{
+			{Base: money.THB(1000), VAT: money.THB(70), Gross: money.THB(1070)},
+			{Base: money.THB(2000), Gross: money.THB(2000)},
+			{Base: money.THB(3000), Gross: money.THB(3000)},
+			{Base: money.THB(2000), VAT: money.THB(140), Gross: money.THB(2140)},
+		}
+		order.TotalSnapshot = purchase.Totals{Subtotal: money.THB(8000), TaxableBase: money.THB(8000), VAT: money.THB(210), Gross: money.THB(8210), Net: money.THB(8210)}
+		data, err := pdf.NewRenderer().Render(order)
+		if err != nil {
+			t.Fatal(err)
+		}
+		inspection := inspectPDF(t, data)
+		compact := compactPDFText(inspection.text)
+		for _, expected := range []string{"VAT(7.00%)2.10", "VAT(0.00%)0.00", "VAT(noVAT)0.00", "Grosstotal82.10"} {
+			if !strings.Contains(compact, expected) {
+				t.Errorf("missing mixed-rate result %q in %s", expected, compact)
+			}
+		}
+		assertTextWithinPage(t, inspection.bbox)
+		assertNoWordOverlap(t, inspection.bbox)
+	})
+
+	t.Run("no VAT", func(t *testing.T) {
+		order := issuedOrder()
+		order.Lines[0].VATTreatment = tax.VATNone
+		data, err := pdf.NewRenderer().Render(order)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if compact := compactPDFText(inspectPDF(t, data).text); !strings.Contains(compact, "VAT(noVAT)0.00") {
+			t.Errorf("missing no-VAT label in %s", compact)
+		}
+	})
+}
+
+func compactPDFText(text string) string {
+	return strings.Join(strings.Fields(text), "")
+}
+
 func issuedOrder() purchase.Order {
 	return purchase.Order{
 		ID: "purchase/synthetic/42", CompanyID: "company-synthetic", Number: "PO-2026-0042",
@@ -185,8 +291,8 @@ func mustDecimal(value string) money.Decimal {
 }
 
 type pdfInspection struct {
-	text, info, fonts, bbox string
-	pages                   int
+	text, raw, info, fonts, bbox string
+	pages                        int
 }
 
 func inspectPDF(t *testing.T, data []byte) pdfInspection {
@@ -204,6 +310,7 @@ func inspectPDF(t *testing.T, data []byte) pdfInspection {
 		t.Fatal(err)
 	}
 	text := commandOutput(t, "pdftotext", "-layout", path, "-")
+	raw := commandOutput(t, "pdftotext", "-raw", path, "-")
 	info := commandOutput(t, "pdfinfo", path)
 	fonts := commandOutput(t, "pdffonts", path)
 	bbox := ""
@@ -218,7 +325,7 @@ func inspectPDF(t *testing.T, data []byte) pdfInspection {
 			pages, _ = strconv.Atoi(strings.TrimSpace(strings.TrimPrefix(line, "Pages:")))
 		}
 	}
-	return pdfInspection{text: text, info: info, fonts: fonts, bbox: bbox, pages: pages}
+	return pdfInspection{text: text, raw: raw, info: info, fonts: fonts, bbox: bbox, pages: pages}
 }
 
 func commandOutput(t *testing.T, name string, args ...string) string {
@@ -247,6 +354,40 @@ func assertTextWithinPage(t *testing.T, bbox string) {
 		}
 		if xMin < 0 || yMin < 0 || xMax > 596 || yMax > 842 || xMin > xMax || yMin > yMax {
 			t.Errorf("text outside A4: %s", line)
+		}
+	}
+}
+
+type bboxDocument struct {
+	Pages []struct {
+		Words []struct {
+			XMin float64 `xml:"xMin,attr"`
+			YMin float64 `xml:"yMin,attr"`
+			XMax float64 `xml:"xMax,attr"`
+			YMax float64 `xml:"yMax,attr"`
+			Text string  `xml:",chardata"`
+		} `xml:"word"`
+	} `xml:"page"`
+}
+
+func assertNoWordOverlap(t *testing.T, input string) {
+	t.Helper()
+	if input == "" {
+		t.Skip("pdftotext bbox output unavailable")
+	}
+	var document bboxDocument
+	if err := xml.Unmarshal([]byte(input), &document); err != nil {
+		t.Fatalf("parse bbox document: %v", err)
+	}
+	for pageIndex, page := range document.Pages {
+		for i, left := range page.Words {
+			for _, right := range page.Words[i+1:] {
+				xOverlap := min(left.XMax, right.XMax) - max(left.XMin, right.XMin)
+				yOverlap := min(left.YMax, right.YMax) - max(left.YMin, right.YMin)
+				if xOverlap > 0.5 && yOverlap > 0.5 {
+					t.Errorf("page %d words %q and %q overlap by %.2f x %.2f points", pageIndex+1, left.Text, right.Text, xOverlap, yOverlap)
+				}
+			}
 		}
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"agentaccount/accounting"
 	"agentaccount/money"
 	"agentaccount/purchase"
+	"agentaccount/tax"
 	"github.com/go-pdf/fpdf"
 )
 
@@ -94,11 +95,7 @@ type purchaseLayout struct {
 
 func (l *purchaseLayout) header() {
 	d := l.doc
-	if l.order.Status == purchase.StatusDraft || l.order.Status == purchase.StatusVoid {
-		label := "DRAFT"
-		if l.order.Status == purchase.StatusVoid {
-			label = "VOID"
-		}
+	if label := statusLabel(l.order.Status); label != "" {
 		d.SetFont("NotoSansThai", "B", 52)
 		d.SetTextColor(215, 70, 70)
 		d.TransformBegin()
@@ -117,7 +114,7 @@ func (l *purchaseLayout) footer() {
 	d.Line(margin, d.GetY(), pageWidth-margin, d.GetY())
 	d.SetFont("NotoSansThai", "", 7.5)
 	d.SetTextColor(75, 82, 90)
-	left := "Purchase Order " + documentNumber(l.order) + " • THB • Expected net is not a payment record"
+	left := "Purchase order summary • THB • Expected net is not a payment record"
 	d.SetXY(margin, -13)
 	d.CellFormat(145, 5, tr(left), "", 0, "L", false, 0, "")
 	d.CellFormat(37, 5, tr(fmt.Sprintf("Page %d of {nb}", d.PageNo())), "", 0, "R", false, 0, "")
@@ -140,11 +137,7 @@ func (l *purchaseLayout) firstPageHeading() {
 	d.SetFont("NotoSansThai", "B", 18)
 	d.CellFormat(130, 10, tr("PURCHASE ORDER"), "", 0, "L", false, 0, "")
 	l.logo(pageWidth-margin-18, 12)
-	if l.order.Status == purchase.StatusDraft || l.order.Status == purchase.StatusVoid {
-		label := "DRAFT"
-		if l.order.Status == purchase.StatusVoid {
-			label = "VOID"
-		}
+	if label := statusLabel(l.order.Status); label != "" {
 		d.SetFont("NotoSansThai", "B", 11)
 		d.SetTextColor(190, 35, 35)
 		d.SetXY(margin, 22)
@@ -152,15 +145,14 @@ func (l *purchaseLayout) firstPageHeading() {
 		d.SetTextColor(35, 42, 52)
 	}
 
-	d.SetY(29)
+	d.SetXY(margin, 29)
 	d.SetFont("NotoSansThai", "B", 8.5)
 	d.CellFormat(46, 5, tr("EXPECTED NET (THB)"), "", 0, "L", false, 0, "")
-	d.SetFont("NotoSansThai", "B", 16)
-	d.CellFormat(70, 9, tr(formatMoney(l.totals.Net)), "", 0, "L", false, 0, "")
-	d.SetFont("NotoSansThai", "", 8)
-	d.CellFormat(66, 5, tr("Expected amount, never a record of payment"), "", 1, "R", false, 0, "")
-
-	y := d.GetY() + 3
+	netLines := l.wrap(formatMoney(l.totals.Net), 70, "B", 16)
+	noteLines := l.wrap("Expected amount, never a record of payment", 66, "", 8)
+	l.textAt(margin+46, 34, netLines, 70, 9)
+	l.textAt(margin+116, 34, noteLines, 66, 4.5)
+	y := 34 + float64(max(len(netLines)*2, len(noteLines)))*4.5 + 3
 	l.metadata(y)
 	l.parties(d.GetY() + 5)
 }
@@ -189,12 +181,16 @@ func (l *purchaseLayout) metadata(y float64) {
 		{"Project / reference", joinNonEmpty(" / ", l.order.Project, l.order.Reference)},
 	}
 	for _, value := range values {
-		l.ensureSpace(5.5)
-		d.SetX(margin)
+		lines := l.wrap(value[1], 139, "", 8)
+		height := float64(len(lines)) * 5
+		l.ensureSpace(height)
+		y := d.GetY()
+		d.SetXY(margin, y)
 		d.SetFont("NotoSansThai", "B", 8)
 		d.CellFormat(43, 5, tr(value[0]), "", 0, "L", false, 0, "")
 		d.SetFont("NotoSansThai", "", 8)
-		d.CellFormat(139, 5, tr(value[1]), "", 1, "L", false, 0, "")
+		l.textAt(margin+43, y, lines, 139, 5)
+		d.SetY(y + height)
 	}
 }
 
@@ -245,15 +241,21 @@ func (l *purchaseLayout) tableHeader() {
 
 func (l *purchaseLayout) tableLine(line purchase.Line, totals purchase.LineTotals) {
 	d := l.doc
-	descriptionWidth := tableColumns[1].width - 3
-	description := l.wrap(line.Description, descriptionWidth, "", 8)
 	quantity := line.Quantity.String()
 	if line.Unit != "" {
 		quantity += " " + line.Unit
 	}
-	quantities := l.wrap(quantity, tableColumns[2].width-3, "", 7.5)
-	rows := max(len(description), len(quantities))
-	first := true
+	values := []string{strconv.Itoa(line.Number), line.Description, quantity, formatMoney(line.UnitPrice), formatMoney(totals.Base)}
+	cells := make([][]string, len(values))
+	rows := 0
+	for i, value := range values {
+		size := 7.5
+		if i == 1 {
+			size = 8
+		}
+		cells[i] = l.wrap(value, tableColumns[i].width-3, "", size)
+		rows = max(rows, len(cells[i]))
+	}
 	for start := 0; start < rows; {
 		availableRows := int((bodyBottom - d.GetY() - 1) / 5)
 		if availableRows < 1 {
@@ -264,20 +266,14 @@ func (l *purchaseLayout) tableLine(line purchase.Line, totals purchase.LineTotal
 		y := d.GetY()
 		height := float64(count) * 5
 		x := margin
-		values := []string{"", "", "", "", ""}
-		if first {
-			values = []string{strconv.Itoa(line.Number), "", quantity, formatMoney(line.UnitPrice), formatMoney(totals.Base)}
-			first = false
-		}
 		for i, column := range tableColumns {
 			d.Rect(x, y, column.width, height, "D")
-			if i == 1 {
-				l.textAt(x+1.5, y+0.7, description[start:start+count], column.width-3, 5)
-			} else if values[i] != "" {
-				d.SetXY(x+1, y+0.7)
-				d.SetFont("NotoSansThai", "", 7.5)
-				d.CellFormat(column.width-2, 4, tr(values[i]), "", 0, column.align, false, 0, "")
+			end := min(start+count, len(cells[i]))
+			var lines []string
+			if start < end {
+				lines = cells[i][start:end]
 			}
+			l.alignedTextAt(x+1.5, y+0.7, lines, column.width-3, 5, column.align)
 			x += column.width
 		}
 		d.SetY(y + height)
@@ -287,30 +283,32 @@ func (l *purchaseLayout) tableLine(line purchase.Line, totals purchase.LineTotal
 
 func (l *purchaseLayout) summary() {
 	d := l.doc
-	l.ensureSpace(69)
-	y := d.GetY() + 3
-	rows := []struct {
-		label string
-		value money.Money
-		bold  bool
-	}{
+	l.ensureSpace(30)
+	d.Ln(3)
+	rows := []summaryRow{
 		{"Subtotal", l.totals.Subtotal, false},
 		{"Discount", l.totals.Discount, false},
 		{"Taxable base", l.totals.TaxableBase, false},
-		{"VAT", l.totals.VAT, false},
-		{"Gross total", l.totals.Gross, true},
-		{"Expected withholding", l.totals.Withholding, false},
-		{"EXPECTED NET", l.totals.Net, true},
 	}
+	rows = append(rows, l.vatRows()...)
+	rows = append(rows,
+		summaryRow{"Gross total", l.totals.Gross, true},
+		summaryRow{"Expected withholding (" + l.order.WithholdingRate.String() + "%)", l.totals.Withholding, false},
+		summaryRow{"EXPECTED NET", l.totals.Net, true},
+	)
 	for _, row := range rows {
-		d.SetXY(112, y)
-		d.SetFont("NotoSansThai", "", 8.5)
+		style := ""
 		if row.bold {
-			d.SetFont("NotoSansThai", "B", 9)
+			style = "B"
 		}
-		d.CellFormat(40, 5.5, tr(row.label), "", 0, "L", false, 0, "")
-		d.CellFormat(44, 5.5, tr(formatMoney(row.value)), "", 1, "R", false, 0, "")
-		y = d.GetY()
+		labelLines := l.wrap(row.label, 54, style, 8.5)
+		valueLines := l.wrap(formatMoney(row.value), 28, style, 8.5)
+		height := float64(max(len(labelLines), len(valueLines))) * 5.5
+		l.ensureSpace(height)
+		y := d.GetY()
+		l.textAt(98, y, labelLines, 54, 5.5)
+		l.alignedTextAt(154, y, valueLines, 42, 5.5, "R")
+		d.SetY(y + height)
 	}
 	d.Ln(3)
 	words := amountInWords(l.totals.Gross, l.order.Issuer.Language)
@@ -321,6 +319,53 @@ func (l *purchaseLayout) summary() {
 	if l.order.Issuer.IncludeSignature || l.order.Issuer.IncludeStamp {
 		l.signatures()
 	}
+}
+
+type summaryRow struct {
+	label string
+	value money.Money
+	bold  bool
+}
+
+func (l *purchaseLayout) vatRows() []summaryRow {
+	type vatGroup struct {
+		rate   tax.Rate
+		noVAT  bool
+		amount money.Money
+	}
+	groups := make([]vatGroup, 0, len(l.order.Lines))
+	indices := make(map[string]int)
+	for i, line := range l.order.Lines {
+		noVAT := line.VATTreatment == tax.VATNone
+		key := line.VATRate.String()
+		if noVAT {
+			key = "none"
+		}
+		index, ok := indices[key]
+		if !ok {
+			index = len(groups)
+			indices[key] = index
+			groups = append(groups, vatGroup{rate: line.VATRate, noVAT: noVAT})
+		}
+		groups[index].amount, _ = groups[index].amount.Add(l.lineTotals[i].VAT)
+	}
+	if len(groups) == 1 {
+		group := groups[0]
+		label := "VAT (" + group.rate.String() + "%)"
+		if group.noVAT {
+			label = "VAT (no VAT)"
+		}
+		return []summaryRow{{label: label, value: l.totals.VAT}}
+	}
+	rows := make([]summaryRow, 0, len(groups))
+	for _, group := range groups {
+		label := "VAT (" + group.rate.String() + "%)"
+		if group.noVAT {
+			label = "VAT (no VAT)"
+		}
+		rows = append(rows, summaryRow{label: label, value: group.amount})
+	}
+	return rows
 }
 
 func (l *purchaseLayout) labeledBlock(label, value string) {
@@ -375,7 +420,7 @@ func (l *purchaseLayout) continuationPage() {
 	l.doc.AddPage()
 	l.doc.SetY(18)
 	l.doc.SetFont("NotoSansThai", "B", 10)
-	l.doc.CellFormat(contentWide, 6, tr("Purchase Order "+documentNumber(l.order)+" (continued)"), "", 1, "L", false, 0, "")
+	l.doc.CellFormat(contentWide, 6, "Purchase order (continued)", "", 1, "L", false, 0, "")
 	l.doc.Ln(2)
 }
 
@@ -413,11 +458,26 @@ func (l *purchaseLayout) wrap(value string, width float64, style string, size fl
 }
 
 func (l *purchaseLayout) textAt(x, y float64, lines []string, width, height float64) {
+	l.alignedTextAt(x, y, lines, width, height, "L")
+}
+
+func (l *purchaseLayout) alignedTextAt(x, y float64, lines []string, width, height float64, align string) {
 	d := l.doc
 	for _, line := range lines {
 		d.SetXY(x, y)
-		d.CellFormat(width, height, tr(line), "", 0, "L", false, 0, "")
+		d.CellFormat(width, height, tr(line), "", 0, align, false, 0, "")
 		y += height
+	}
+}
+
+func statusLabel(status purchase.Status) string {
+	switch status {
+	case purchase.StatusDraft:
+		return "DRAFT"
+	case purchase.StatusVoid:
+		return "VOID"
+	default:
+		return ""
 	}
 }
 
