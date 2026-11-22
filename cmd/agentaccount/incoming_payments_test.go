@@ -93,6 +93,11 @@ func TestRealCLIIncomingPaymentsThroughHTTP(t *testing.T) {
 		t.Fatalf("history code=%d body=%+v", code, history)
 	}
 
+	code, balance, stdout, stderr := run("prep", "payments", "incoming", "balance", invoiceID)
+	if code != 0 || stdout == "" || stderr != "" || balance["balance"].(map[string]any)["cash_received"] != "100.00" || balance["balance"].(map[string]any)["outstanding_cash"] != "940.00" {
+		t.Fatalf("balance code=%d stdout=%q stderr=%q body=%+v", code, stdout, stderr, balance)
+	}
+
 	code, reversed, _, _ := run("appr", "payments", "incoming", "reverse", paymentID, "--reason", "Duplicate customer transfer", "--idempotency-key", "incoming-cli-reverse")
 	reversal := reversed["payment"].(map[string]any)["reversal"].(map[string]any)
 	if code != 0 || reversal["allocations"].([]any)[0].(map[string]any)["cash"] != "-100.00" {

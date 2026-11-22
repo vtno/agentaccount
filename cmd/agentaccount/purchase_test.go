@@ -48,7 +48,7 @@ func requirePurchaseCLIError(t *testing.T, code, want int, stdout, stderr, conta
 func TestRealPurchaseCLIThroughHTTP(t *testing.T) {
 	binary := buildCLI(t)
 	code, _, stdout, stderr := runCLI(t, binary, "http://127.0.0.1:1", "prep", "")
-	requirePurchaseCLIError(t, code, 2, stdout, stderr, "expense|payment|payable|purchase")
+	requirePurchaseCLIError(t, code, 2, stdout, stderr, "expense|payment|payments|payable|purchase")
 
 	store, err := sqlite.Open(context.Background(), ":memory:")
 	if err != nil {

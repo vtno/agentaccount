@@ -23,7 +23,7 @@ func (c *CLI) payments(ctx context.Context, args []string) int {
 			return c.usage()
 		}
 		return c.incomingPaymentReverse(ctx, args[2], args[3:])
-	case "get", "history":
+	case "get", "history", "balance":
 		if len(args) < 3 {
 			return c.usage()
 		}
@@ -87,6 +87,8 @@ func (c *CLI) incomingPaymentRead(ctx context.Context, command, id string, args 
 	path := "/api/v1/payments/incoming/" + url.PathEscape(id)
 	if command == "history" {
 		path = "/api/v1/invoices/" + url.PathEscape(id) + "/payments"
+	} else if command == "balance" {
+		path = "/api/v1/invoices/" + url.PathEscape(id) + "/balance"
 	}
 	return c.request(ctx, http.MethodGet, path, nil, "")
 }

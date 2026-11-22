@@ -86,7 +86,7 @@ func (c *CLI) Run(ctx context.Context, args []string) int {
 func (c *CLI) usage() int {
 	fmt.Fprintln(c.Stderr, "usage: agentaccount expense create|list|get|update|link|unlink|submit|approve|reject|approved-total [flags]")
 	fmt.Fprintln(c.Stderr, "       agentaccount payment create|settle-withholding|reverse|get|history [flags]")
-	fmt.Fprintln(c.Stderr, "       agentaccount payments incoming preview|record|get|history|reverse [flags]")
+	fmt.Fprintln(c.Stderr, "       agentaccount payments incoming preview|record|get|history|balance|reverse [flags]")
 	fmt.Fprintln(c.Stderr, "       agentaccount payable list [flags]")
 	fmt.Fprintln(c.Stderr, "       agentaccount purchase create|list|get|update|issue|close|void|receive|pdf [flags]")
 	fmt.Fprintln(c.Stderr, "       agentaccount sales create|list|get|update|issue|accept|reject|convert|void [flags]")
