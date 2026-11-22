@@ -171,10 +171,11 @@ func TestRealBrowserPurchaseIssueWorkflow(t *testing.T) {
 		t.Fatalf("issued browser audit incomplete or duplicated: %s", audit)
 	}
 	var issuedMutationControls int
-	run(chromedp.Evaluate(`document.querySelectorAll('#issue-purchase, #edit-purchase, #purchase-detail a[href$=".pdf"], #purchase-detail a[href$="/pdf"]').length`, &issuedMutationControls))
+	run(chromedp.Evaluate(`document.querySelectorAll('#issue-purchase, #edit-purchase').length`, &issuedMutationControls))
 	if issuedMutationControls != 0 {
-		t.Fatal("issued browser detail still exposes issue, edit, or PDF controls")
+		t.Fatal("issued browser detail still exposes issue or edit controls")
 	}
+	run(chromedp.WaitVisible("#download-purchase-pdf"))
 
 	run(chromedp.Navigate(server.URL+"/purchases/"+incompleteID), chromedp.WaitVisible("#purchase-detail"))
 	var incompleteAction bool

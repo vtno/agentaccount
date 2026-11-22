@@ -17,6 +17,7 @@ import (
 	"agentaccount/agent"
 	"agentaccount/httpapi"
 	"agentaccount/party"
+	"agentaccount/pdf"
 	"agentaccount/sqlite"
 )
 
@@ -64,7 +65,10 @@ func newHandler(store *sqlite.Store, auth httpapi.Authenticator, clock accountin
 	expenses := accounting.NewExpenses(store, clock, ids)
 	payments := accounting.NewPayments(store, clock, ids)
 	purchases := accounting.NewPurchases(store, clock, ids)
-	handler, err := httpapi.NewWithPaymentsAndPurchases(expenses, payments, purchases, auth)
+	purchasePDFs := accounting.NewPurchasePDFs(store, pdf.NewRenderer())
+	handler, err := httpapi.NewWithServices(httpapi.Services{
+		Expenses: expenses, Payments: payments, Purchases: purchases, PurchasePDFs: purchasePDFs, Auth: auth,
+	})
 	if err != nil {
 		return nil, err
 	}

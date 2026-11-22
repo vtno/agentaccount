@@ -46,6 +46,11 @@ func (c *CLI) purchase(ctx context.Context, args []string) int {
 			return c.usage()
 		}
 		return c.purchaseReceive(ctx, args[1], args[2:])
+	case "pdf":
+		if len(args) < 2 {
+			return c.usage()
+		}
+		return c.purchasePDF(ctx, args[1], args[2:])
 	default:
 		return c.usage()
 	}

@@ -131,6 +131,15 @@ func purchaseSortLabel(value string) string {
 
 func (s *Server) webPurchase(w http.ResponseWriter, r *http.Request, current session, remainder string) {
 	parts := strings.Split(strings.Trim(remainder, "/"), "/")
+	if len(parts) == 2 && parts[0] != "" && parts[1] == "pdf" && s.purchasePDFs != nil {
+		if r.Method != http.MethodGet {
+			w.Header().Set("Allow", http.MethodGet)
+			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		s.webPurchasePDF(w, r, current, parts[0])
+		return
+	}
 	if len(parts) == 2 && parts[0] != "" && (parts[1] == "edit" || parts[1] == "issue" || parts[1] == "receive" || parts[1] == "close" || parts[1] == "void") {
 		switch {
 		case parts[1] == "edit" && r.Method == http.MethodGet:

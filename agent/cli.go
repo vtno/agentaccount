@@ -68,7 +68,7 @@ func (c *CLI) usage() int {
 	fmt.Fprintln(c.Stderr, "usage: agentaccount expense create|list|get|update|submit|approve|reject|approved-total [flags]")
 	fmt.Fprintln(c.Stderr, "       agentaccount payment create|settle-withholding|reverse|get|history [flags]")
 	fmt.Fprintln(c.Stderr, "       agentaccount payable list [flags]")
-	fmt.Fprintln(c.Stderr, "       agentaccount purchase create|list|get|update|issue|close|void|receive [flags]")
+	fmt.Fprintln(c.Stderr, "       agentaccount purchase create|list|get|update|issue|close|void|receive|pdf [flags]")
 	return 2
 }
 
@@ -215,33 +215,9 @@ func (c *CLI) readInput(path string) ([]byte, error) {
 }
 
 func (c *CLI) request(ctx context.Context, method, path string, body []byte, key string) int {
-	var reader io.Reader
-	if body != nil {
-		reader = bytes.NewReader(body)
-	}
-	request, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(c.BaseURL, "/")+path, reader)
+	response, err := c.doRequest(ctx, method, path, body, key, "application/json")
 	if err != nil {
 		fmt.Fprintln(c.Stderr, err)
-		return 1
-	}
-	request.Header.Set("Authorization", "Bearer "+c.Token)
-	request.Header.Set("Accept", "application/json")
-	if body != nil {
-		request.Header.Set("Content-Type", "application/json")
-	}
-	if key != "" {
-		request.Header.Set("Idempotency-Key", key)
-	}
-	if c.AgentID != "" {
-		request.Header.Set("X-Agent-ID", c.AgentID)
-	}
-	client := c.Client
-	if client == nil {
-		client = http.DefaultClient
-	}
-	response, err := client.Do(request)
-	if err != nil {
-		fmt.Fprintln(c.Stderr, "request failed:", err)
 		return 1
 	}
 	defer response.Body.Close()
@@ -262,6 +238,41 @@ func (c *CLI) request(ctx context.Context, method, path string, body []byte, key
 		}
 		return 0
 	}
+	return c.responseError(response, responseBody)
+}
+
+func (c *CLI) doRequest(ctx context.Context, method, path string, body []byte, key, accept string) (*http.Response, error) {
+	var reader io.Reader
+	if body != nil {
+		reader = bytes.NewReader(body)
+	}
+	request, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(c.BaseURL, "/")+path, reader)
+	if err != nil {
+		return nil, err
+	}
+	request.Header.Set("Authorization", "Bearer "+c.Token)
+	request.Header.Set("Accept", accept)
+	if body != nil {
+		request.Header.Set("Content-Type", "application/json")
+	}
+	if key != "" {
+		request.Header.Set("Idempotency-Key", key)
+	}
+	if c.AgentID != "" {
+		request.Header.Set("X-Agent-ID", c.AgentID)
+	}
+	client := c.Client
+	if client == nil {
+		client = http.DefaultClient
+	}
+	response, err := client.Do(request)
+	if err != nil {
+		return nil, fmt.Errorf("request failed: %w", err)
+	}
+	return response, nil
+}
+
+func (c *CLI) responseError(response *http.Response, responseBody []byte) int {
 	var failure struct {
 		Error struct {
 			Code    string `json:"code"`

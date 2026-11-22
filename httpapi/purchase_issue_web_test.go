@@ -68,8 +68,8 @@ func TestWebPurchaseIssueAutomaticReplayAndNoFinancialSideEffects(t *testing.T) 
 		t.Fatalf("purchase issue created a payable/payment: %+v", payables)
 	}
 	issuedDetail := webRequest(t, handler, http.MethodGet, "/purchases/"+id, cookie, nil)
-	assertBodyContains(t, issuedDetail, "PO-202611-0001", "status-issued", "purchase.issue", "Approved for supplier ordering", "Frozen at issue")
-	for _, forbidden := range []string{`id="issue-purchase"`, `id="edit-purchase"`, "PDF"} {
+	assertBodyContains(t, issuedDetail, "PO-202611-0001", "status-issued", "purchase.issue", "Approved for supplier ordering", "Frozen at issue", `id="download-purchase-pdf"`)
+	for _, forbidden := range []string{`id="issue-purchase"`, `id="edit-purchase"`} {
 		if strings.Contains(issuedDetail.Body.String(), forbidden) {
 			t.Fatalf("issued detail contains forbidden action %q", forbidden)
 		}

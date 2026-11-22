@@ -16,6 +16,7 @@ import (
 	"agentaccount/accounting"
 	"agentaccount/httpapi"
 	"agentaccount/party"
+	"agentaccount/pdf"
 	"agentaccount/sqlite"
 )
 
@@ -63,7 +64,10 @@ func testServerWithPurchases(t *testing.T) (http.Handler, *accounting.Purchases)
 	expenses := accounting.NewExpenses(store, testClock{}, ids)
 	payments := accounting.NewPayments(store, testClock{}, ids)
 	purchases := accounting.NewPurchases(store, testClock{}, ids)
-	server, err := httpapi.NewWithPaymentsAndPurchases(expenses, payments, purchases, auth)
+	purchasePDFs := accounting.NewPurchasePDFs(store, pdf.NewRenderer())
+	server, err := httpapi.NewWithServices(httpapi.Services{
+		Expenses: expenses, Payments: payments, Purchases: purchases, PurchasePDFs: purchasePDFs, Auth: auth,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}

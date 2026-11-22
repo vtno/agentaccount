@@ -14,13 +14,22 @@ import (
 var assets embed.FS
 
 type Server struct {
-	expenses  *accounting.Expenses
-	payments  *accounting.Payments
-	purchases *accounting.Purchases
-	auth      Authenticator
-	templates *template.Template
-	sessions  sessionStore
-	now       func() time.Time
+	expenses     *accounting.Expenses
+	payments     *accounting.Payments
+	purchases    *accounting.Purchases
+	purchasePDFs *accounting.PurchasePDFs
+	auth         Authenticator
+	templates    *template.Template
+	sessions     sessionStore
+	now          func() time.Time
+}
+
+type Services struct {
+	Expenses     *accounting.Expenses
+	Payments     *accounting.Payments
+	Purchases    *accounting.Purchases
+	PurchasePDFs *accounting.PurchasePDFs
+	Auth         Authenticator
 }
 
 func New(expenses *accounting.Expenses, auth Authenticator) (*Server, error) {
@@ -41,20 +50,21 @@ func New(expenses *accounting.Expenses, auth Authenticator) (*Server, error) {
 }
 
 func NewWithPayments(expenses *accounting.Expenses, payments *accounting.Payments, auth Authenticator) (*Server, error) {
-	server, err := New(expenses, auth)
-	if err != nil {
-		return nil, err
-	}
-	server.payments = payments
-	return server, nil
+	return NewWithServices(Services{Expenses: expenses, Payments: payments, Auth: auth})
 }
 
 func NewWithPaymentsAndPurchases(expenses *accounting.Expenses, payments *accounting.Payments, purchases *accounting.Purchases, auth Authenticator) (*Server, error) {
-	server, err := NewWithPayments(expenses, payments, auth)
+	return NewWithServices(Services{Expenses: expenses, Payments: payments, Purchases: purchases, Auth: auth})
+}
+
+func NewWithServices(services Services) (*Server, error) {
+	server, err := New(services.Expenses, services.Auth)
 	if err != nil {
 		return nil, err
 	}
-	server.purchases = purchases
+	server.payments = services.Payments
+	server.purchases = services.Purchases
+	server.purchasePDFs = services.PurchasePDFs
 	return server, nil
 }
 
