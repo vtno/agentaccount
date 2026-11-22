@@ -12,9 +12,10 @@ import (
 )
 
 var (
-	ErrInvalid      = errors.New("invalid sales document")
-	ErrStaleVersion = errors.New("stale sales document version")
-	ErrPermission   = errors.New("sales permission denied")
+	ErrInvalid           = errors.New("invalid sales document")
+	ErrInvalidTransition = errors.New("invalid sales document transition")
+	ErrStaleVersion      = errors.New("stale sales document version")
+	ErrPermission        = errors.New("sales permission denied")
 )
 
 type Type string
@@ -28,7 +29,26 @@ func (t Type) Valid() bool { return t == TypeQuotation || t == TypeInvoice }
 
 type Status string
 
-const StatusDraft Status = "draft"
+const (
+	StatusDraft    Status = "draft"
+	StatusIssued   Status = "issued"
+	StatusAccepted Status = "accepted"
+	StatusVoid     Status = "void"
+)
+
+type IssuerSnapshot struct {
+	LegalName        string
+	Address          string
+	TaxID            string
+	Branch           string
+	Language         string
+	IncludeSignature bool
+	IncludeStamp     bool
+}
+
+type RelationType string
+
+const RelationConvertedFrom RelationType = "converted_from"
 
 type Line = document.Line
 type LineTotals = document.LineTotals
@@ -58,24 +78,36 @@ type Draft struct {
 }
 
 type Document struct {
-	ID              string
-	CompanyID       string
-	Type            Type
-	Version         uint64
-	Status          Status
-	Customer        Customer
-	DocumentDate    time.Time
-	DueDate         time.Time
-	ProjectID       string
-	Reference       string
-	Remarks         string
-	InternalNotes   string
-	WithholdingRate tax.Rate
-	RoundingPolicy  string
-	Lines           []Line
-	CreatedBy       string
-	CreatedAt       time.Time
-	UpdatedAt       time.Time
+	ID                 string
+	CompanyID          string
+	Type               Type
+	Number             string
+	Version            uint64
+	Status             Status
+	Issuer             IssuerSnapshot
+	Customer           Customer
+	DocumentDate       time.Time
+	DueDate            time.Time
+	ProjectID          string
+	Reference          string
+	Remarks            string
+	InternalNotes      string
+	WithholdingRate    tax.Rate
+	RoundingPolicy     string
+	Lines              []Line
+	TotalSnapshot      Totals
+	LineTotalSnapshots []LineTotals
+	SourceQuotationID  string
+	CreatedBy          string
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
+	IssuedBy           string
+	IssuedAt           time.Time
+	AcceptedBy         string
+	AcceptedAt         time.Time
+	VoidedBy           string
+	VoidedAt           time.Time
+	VoidReason         string
 }
 
 func New(id string, actor party.Actor, input Draft, now time.Time) (Document, error) {
@@ -104,7 +136,7 @@ func (d *Document) Edit(actor party.Actor, expectedVersion uint64, input Draft, 
 		return ErrStaleVersion
 	}
 	if d.Status != StatusDraft {
-		return validationError(-1, "status", "only draft sales documents can be edited")
+		return ErrInvalidTransition
 	}
 	candidate := d.Clone()
 	input.Type = d.Type
@@ -154,18 +186,165 @@ func (d *Document) apply(input Draft) error {
 	return nil
 }
 
+func (d *Document) Issue(actor party.Actor, expectedVersion uint64, number string, issuer IssuerSnapshot, now time.Time) error {
+	if !actor.CanPrepare() || actor.CompanyID != d.CompanyID {
+		return ErrPermission
+	}
+	if err := d.checkVersion(expectedVersion); err != nil {
+		return err
+	}
+	if d.Status != StatusDraft {
+		return ErrInvalidTransition
+	}
+	number = strings.TrimSpace(number)
+	if number == "" {
+		return validationError(-1, "number", "document number is required")
+	}
+	candidate := d.Clone()
+	candidate.Issuer = IssuerSnapshot{
+		LegalName: strings.TrimSpace(issuer.LegalName), Address: strings.TrimSpace(issuer.Address),
+		TaxID: strings.TrimSpace(issuer.TaxID), Branch: strings.TrimSpace(issuer.Branch), Language: strings.TrimSpace(issuer.Language),
+		IncludeSignature: issuer.IncludeSignature, IncludeStamp: issuer.IncludeStamp,
+	}
+	if err := candidate.validateForIssue(); err != nil {
+		return err
+	}
+	totals, err := document.CalculateTotals(candidate.Lines, candidate.WithholdingRate)
+	if err != nil {
+		return salesValidationError(err)
+	}
+	lineTotals, err := document.CalculateLineTotals(candidate.Lines)
+	if err != nil {
+		return salesValidationError(err)
+	}
+	candidate.Number = number
+	candidate.Status = StatusIssued
+	candidate.TotalSnapshot = totals
+	candidate.LineTotalSnapshots = append([]LineTotals(nil), lineTotals...)
+	candidate.IssuedBy = actor.UserID
+	candidate.IssuedAt = now.UTC()
+	candidate.Version++
+	candidate.UpdatedAt = now.UTC()
+	*d = candidate
+	return nil
+}
+
+func (d *Document) Accept(actor party.Actor, expectedVersion uint64, now time.Time) error {
+	if !actor.CanApprove() || actor.CompanyID != d.CompanyID {
+		return ErrPermission
+	}
+	if err := d.checkVersion(expectedVersion); err != nil {
+		return err
+	}
+	if d.Type != TypeQuotation || d.Status != StatusIssued {
+		return ErrInvalidTransition
+	}
+	d.Status = StatusAccepted
+	d.AcceptedBy = actor.UserID
+	d.AcceptedAt = now.UTC()
+	d.Version++
+	d.UpdatedAt = now.UTC()
+	return nil
+}
+
+func (d *Document) Void(actor party.Actor, expectedVersion uint64, reason string, now time.Time) error {
+	if !actor.CanApprove() || actor.CompanyID != d.CompanyID {
+		return ErrPermission
+	}
+	if err := d.checkVersion(expectedVersion); err != nil {
+		return err
+	}
+	if d.Status != StatusIssued {
+		return ErrInvalidTransition
+	}
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		return validationError(-1, "reason", "void reason is required")
+	}
+	d.Status = StatusVoid
+	d.VoidedBy = actor.UserID
+	d.VoidedAt = now.UTC()
+	d.VoidReason = reason
+	d.Version++
+	d.UpdatedAt = now.UTC()
+	return nil
+}
+
+func NewInvoiceFromQuotation(id string, actor party.Actor, quotation Document, now time.Time) (Document, error) {
+	if !actor.CanPrepare() || actor.CompanyID != quotation.CompanyID {
+		return Document{}, ErrPermission
+	}
+	if quotation.Type != TypeQuotation || (quotation.Status != StatusIssued && quotation.Status != StatusAccepted) {
+		return Document{}, ErrInvalidTransition
+	}
+	invoice, err := New(id, actor, Draft{
+		Type: TypeInvoice, Customer: quotation.Customer, DocumentDate: quotation.DocumentDate,
+		DueDate: quotation.DueDate, ProjectID: quotation.ProjectID, Reference: quotation.Reference,
+		Remarks: quotation.Remarks, InternalNotes: quotation.InternalNotes,
+		WithholdingRate: quotation.WithholdingRate, Lines: quotation.Lines,
+	}, now)
+	if err != nil {
+		return Document{}, err
+	}
+	invoice.SourceQuotationID = quotation.ID
+	return invoice, nil
+}
+
+func (d Document) validateForIssue() error {
+	switch {
+	case d.Issuer.LegalName == "":
+		return validationError(-1, "issuer_legal_name", "issuer legal name is required")
+	case d.Issuer.Address == "":
+		return validationError(-1, "issuer_address", "issuer address is required")
+	case d.Issuer.TaxID == "":
+		return validationError(-1, "issuer_tax_id", "issuer tax ID is required")
+	case d.Issuer.Branch == "":
+		return validationError(-1, "issuer_branch", "issuer branch is required")
+	case d.Issuer.Language == "":
+		return validationError(-1, "issuer_language", "issuer output language is required")
+	case d.Customer.CustomerID == "":
+		return validationError(-1, "customer_id", "customer ID is required")
+	case d.Customer.LegalName == "":
+		return validationError(-1, "customer_name", "customer legal name is required")
+	case d.DocumentDate.IsZero():
+		return validationError(-1, "document_date", "document date is required")
+	case len(d.Lines) == 0:
+		return validationError(-1, "lines", "at least one line is required")
+	}
+	for _, line := range d.Lines {
+		if err := line.Validate(); err != nil {
+			return salesValidationError(err)
+		}
+	}
+	return nil
+}
+
+func (d Document) checkVersion(expected uint64) error {
+	if expected == 0 || expected != d.Version {
+		return ErrStaleVersion
+	}
+	return nil
+}
+
 func (d Document) Totals() (Totals, error) {
+	if d.Status != StatusDraft {
+		return d.TotalSnapshot, nil
+	}
 	totals, err := document.CalculateTotals(d.Lines, d.WithholdingRate)
 	return totals, salesValidationError(err)
 }
 
 func (d Document) LineTotals() ([]LineTotals, error) {
+	if d.Status != StatusDraft {
+		return append([]LineTotals(nil), d.LineTotalSnapshots...), nil
+	}
 	totals, err := document.CalculateLineTotals(d.Lines)
 	return totals, salesValidationError(err)
 }
 
 func (d Document) Clone() Document {
 	d.Lines = append([]Line(nil), d.Lines...)
+	d.LineTotalSnapshots = append([]LineTotals(nil), d.LineTotalSnapshots...)
 	return d
 }
 

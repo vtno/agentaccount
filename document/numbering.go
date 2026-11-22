@@ -36,9 +36,15 @@ type NumberingPolicy struct {
 func DefaultNumberingPolicy(companyID string, documentType Type) NumberingPolicy {
 	identity := sha256.Sum256([]byte(companyID + "\x00" + string(documentType)))
 	now := time.Now().UTC()
+	prefix := "PO"
+	if documentType == TypeQuotation {
+		prefix = "QT"
+	} else if documentType == TypeInvoice {
+		prefix = "INV"
+	}
 	return NumberingPolicy{
 		ID: fmt.Sprintf("num_%x", identity[:16]), CompanyID: companyID, DocumentType: documentType,
-		Prefix: "PO", PeriodRule: NumberingPeriodMonthly, NextValue: 1,
+		Prefix: prefix, PeriodRule: NumberingPeriodMonthly, NextValue: 1,
 		Format: NumberingFormatPrefixPeriodSequence, FormatVersion: NumberingFormatVersion1, Version: 1,
 		CreatedAt: now, UpdatedAt: now,
 	}

@@ -29,6 +29,9 @@ func (s *Store) CreateSale(ctx context.Context, record sales.Document, entry acc
 	if err := insertSale(ctx, tx, record); err != nil {
 		return sales.Document{}, err
 	}
+	if err := insertSaleConversionTx(ctx, tx, record, event); err != nil {
+		return sales.Document{}, err
+	}
 	if err := registerTx(ctx, tx, entry); err != nil {
 		return sales.Document{}, err
 	}
@@ -60,55 +63,14 @@ func (s *Store) UpdateSale(ctx context.Context, record sales.Document, expectedV
 	if replay, ok, err := replaySaleTx(ctx, tx, record.CompanyID, key); err != nil || ok {
 		return replay, err
 	}
-	if err := validateSaleReferences(ctx, tx, record); err != nil {
-		return sales.Document{}, err
-	}
-	totals, err := record.Totals()
-	if err != nil {
-		return sales.Document{}, err
-	}
-	result, err := tx.ExecContext(ctx, `UPDATE sales_documents SET version = ?, customer_id = ?, customer_legal_name = ?, customer_tax_id = ?,
-		customer_branch = ?, customer_address = ?, customer_email = ?, customer_phone = ?, document_date = ?, due_date = ?, project_id = ?,
-		reference = ?, remarks = ?, internal_notes = ?, withholding_rate_bp = ?, subtotal_satang = ?, discount_satang = ?, taxable_base_satang = ?,
-		vat_satang = ?, gross_satang = ?, withholding_satang = ?, net_satang = ?, updated_at = ?
-		WHERE company_id = ? AND id = ? AND version = ? AND status = 'draft'`, record.Version,
-		record.Customer.CustomerID, record.Customer.LegalName, record.Customer.TaxID, record.Customer.Branch, record.Customer.Address,
-		record.Customer.Email, record.Customer.Phone, dateString(record.DocumentDate), dateString(record.DueDate), record.ProjectID,
-		record.Reference, record.Remarks, record.InternalNotes, record.WithholdingRate.BasisPoints(),
-		totals.Subtotal.Satang(), totals.Discount.Satang(), totals.TaxableBase.Satang(), totals.VAT.Satang(), totals.Gross.Satang(),
-		totals.Withholding.Satang(), totals.Net.Satang(), timeString(record.UpdatedAt), record.CompanyID, record.ID, expectedVersion)
-	if err != nil {
-		return sales.Document{}, err
-	}
-	if affected, err := result.RowsAffected(); err != nil || affected != 1 {
-		return sales.Document{}, accounting.ErrConflict
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM sales_document_lines WHERE company_id = ? AND sales_document_id = ?`, record.CompanyID, record.ID); err != nil {
-		return sales.Document{}, err
-	}
-	if err := insertSaleLines(ctx, tx, record); err != nil {
-		return sales.Document{}, err
-	}
-	if err := registerTx(ctx, tx, entry); err != nil {
-		return sales.Document{}, err
-	}
-	if err := auditTx(ctx, tx, event); err != nil {
-		return sales.Document{}, err
-	}
-	if key.Key != "" {
-		if err := insertSaleIdempotency(ctx, tx, record, key); err != nil {
-			if errors.Is(err, accounting.ErrConflict) {
-				tx.Rollback()
-				replayed, _, replayErr := replaySaleTx(ctx, s.db, record.CompanyID, key)
-				return replayed, replayErr
-			}
-			return sales.Document{}, err
-		}
+	updated, finished, err := s.updateSaleTx(ctx, tx, record, expectedVersion, entry, event, key)
+	if err != nil || finished {
+		return updated, err
 	}
 	if err := tx.Commit(); err != nil {
 		return sales.Document{}, err
 	}
-	return record.Clone(), nil
+	return updated, nil
 }
 
 func (s *Store) Sale(ctx context.Context, companyID, id string) (sales.Document, error) {
@@ -186,7 +148,7 @@ func insertSaleIdempotency(ctx context.Context, tx *sql.Tx, record sales.Documen
 	_, err = tx.ExecContext(ctx, `INSERT INTO idempotency_keys (company_id, key, fingerprint, record_id, created_at, response_json) VALUES (?, ?, ?, ?, ?, ?)`,
 		record.CompanyID, key.Key, key.Fingerprint, record.ID, timeString(record.UpdatedAt), responseJSON)
 	if err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed") {
-		return accounting.ErrConflict
+		return fmt.Errorf("%w: %v", accounting.ErrConflict, err)
 	}
 	return err
 }
@@ -226,14 +188,19 @@ func insertSale(ctx context.Context, tx *sql.Tx, record sales.Document) error {
 	_, err = tx.ExecContext(ctx, `INSERT INTO sales_documents (
 		id, company_id, type, version, status, customer_id, customer_legal_name, customer_tax_id, customer_branch, customer_address,
 		customer_email, customer_phone, document_date, due_date, project_id, reference, remarks, internal_notes, withholding_rate_bp, rounding_policy,
-		subtotal_satang, discount_satang, taxable_base_satang, vat_satang, gross_satang, withholding_satang, net_satang, created_by, created_at, updated_at
-	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		subtotal_satang, discount_satang, taxable_base_satang, vat_satang, gross_satang, withholding_satang, net_satang, created_by, created_at, updated_at,
+		number, issuer_legal_name, issuer_address, issuer_tax_id, issuer_branch, issuer_language, issuer_include_signature, issuer_include_stamp,
+		issued_by, issued_at, accepted_by, accepted_at, voided_by, voided_at, void_reason, source_quotation_id
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		record.ID, record.CompanyID, record.Type, record.Version, record.Status,
 		record.Customer.CustomerID, record.Customer.LegalName, record.Customer.TaxID, record.Customer.Branch, record.Customer.Address,
 		record.Customer.Email, record.Customer.Phone, dateString(record.DocumentDate), dateString(record.DueDate), record.ProjectID,
 		record.Reference, record.Remarks, record.InternalNotes, record.WithholdingRate.BasisPoints(), record.RoundingPolicy,
 		totals.Subtotal.Satang(), totals.Discount.Satang(), totals.TaxableBase.Satang(), totals.VAT.Satang(), totals.Gross.Satang(),
-		totals.Withholding.Satang(), totals.Net.Satang(), record.CreatedBy, timeString(record.CreatedAt), timeString(record.UpdatedAt))
+		totals.Withholding.Satang(), totals.Net.Satang(), record.CreatedBy, timeString(record.CreatedAt), timeString(record.UpdatedAt),
+		record.Number, record.Issuer.LegalName, record.Issuer.Address, record.Issuer.TaxID, record.Issuer.Branch, record.Issuer.Language,
+		record.Issuer.IncludeSignature, record.Issuer.IncludeStamp, record.IssuedBy, nullableTimeString(record.IssuedAt),
+		record.AcceptedBy, nullableTimeString(record.AcceptedAt), record.VoidedBy, nullableTimeString(record.VoidedAt), record.VoidReason, record.SourceQuotationID)
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE constraint failed") {
 			return accounting.ErrConflict
@@ -267,14 +234,23 @@ func insertSaleLines(ctx context.Context, tx *sql.Tx, record sales.Document) err
 func readSale(ctx context.Context, q querier, companyID, id string) (sales.Document, error) {
 	row := q.QueryRowContext(ctx, `SELECT id, company_id, type, version, status, customer_id, customer_legal_name, customer_tax_id,
 		customer_branch, customer_address, customer_email, customer_phone, document_date, due_date, project_id, reference, remarks,
-		internal_notes, withholding_rate_bp, rounding_policy, created_by, created_at, updated_at FROM sales_documents WHERE company_id = ? AND id = ?`, companyID, id)
+		internal_notes, withholding_rate_bp, rounding_policy, created_by, created_at, updated_at,
+		number, issuer_legal_name, issuer_address, issuer_tax_id, issuer_branch, issuer_language, issuer_include_signature, issuer_include_stamp,
+		issued_by, issued_at, accepted_by, accepted_at, voided_by, voided_at, void_reason, source_quotation_id,
+		subtotal_satang, discount_satang, taxable_base_satang, vat_satang, gross_satang, withholding_satang, net_satang FROM sales_documents WHERE company_id = ? AND id = ?`, companyID, id)
 	var record sales.Document
 	var documentType, status, documentDate, dueDate, createdAt, updatedAt string
+	var issuedAt, acceptedAt, voidedAt sql.NullString
 	var withholdingRate int64
 	err := row.Scan(&record.ID, &record.CompanyID, &documentType, &record.Version, &status,
 		&record.Customer.CustomerID, &record.Customer.LegalName, &record.Customer.TaxID, &record.Customer.Branch, &record.Customer.Address,
 		&record.Customer.Email, &record.Customer.Phone, &documentDate, &dueDate, &record.ProjectID, &record.Reference, &record.Remarks,
-		&record.InternalNotes, &withholdingRate, &record.RoundingPolicy, &record.CreatedBy, &createdAt, &updatedAt)
+		&record.InternalNotes, &withholdingRate, &record.RoundingPolicy, &record.CreatedBy, &createdAt, &updatedAt,
+		&record.Number, &record.Issuer.LegalName, &record.Issuer.Address, &record.Issuer.TaxID, &record.Issuer.Branch, &record.Issuer.Language,
+		&record.Issuer.IncludeSignature, &record.Issuer.IncludeStamp, &record.IssuedBy, &issuedAt, &record.AcceptedBy, &acceptedAt,
+		&record.VoidedBy, &voidedAt, &record.VoidReason, &record.SourceQuotationID,
+		&record.TotalSnapshot.Subtotal, &record.TotalSnapshot.Discount, &record.TotalSnapshot.TaxableBase, &record.TotalSnapshot.VAT,
+		&record.TotalSnapshot.Gross, &record.TotalSnapshot.Withholding, &record.TotalSnapshot.Net)
 	if errors.Is(err, sql.ErrNoRows) {
 		return sales.Document{}, accounting.ErrNotFound
 	}
@@ -294,8 +270,17 @@ func readSale(ctx context.Context, q querier, companyID, id string) (sales.Docum
 	if record.UpdatedAt, err = time.Parse(time.RFC3339Nano, updatedAt); err != nil {
 		return sales.Document{}, err
 	}
+	if record.IssuedAt, err = nullableTime(issuedAt); err != nil {
+		return sales.Document{}, err
+	}
+	if record.AcceptedAt, err = nullableTime(acceptedAt); err != nil {
+		return sales.Document{}, err
+	}
+	if record.VoidedAt, err = nullableTime(voidedAt); err != nil {
+		return sales.Document{}, err
+	}
 	rows, err := q.QueryContext(ctx, `SELECT line_number, description, quantity, unit, unit_price_satang, unit_price_set,
-		discount_satang, vat_treatment, vat_rate_bp, vat_rate_set FROM sales_document_lines
+		discount_satang, vat_treatment, vat_rate_bp, vat_rate_set, subtotal_satang, base_satang, vat_satang, gross_satang FROM sales_document_lines
 		WHERE company_id = ? AND sales_document_id = ? ORDER BY line_number`, companyID, id)
 	if err != nil {
 		return sales.Document{}, err
@@ -303,18 +288,21 @@ func readSale(ctx context.Context, q querier, companyID, id string) (sales.Docum
 	defer rows.Close()
 	for rows.Next() {
 		var line sales.Line
+		var lineTotals sales.LineTotals
 		var quantity, treatment string
 		var unitPrice, discount, vatRate int64
 		if err := rows.Scan(&line.Number, &line.Description, &quantity, &line.Unit, &unitPrice, &line.UnitPriceSet,
-			&discount, &treatment, &vatRate, &line.VATRateSet); err != nil {
+			&discount, &treatment, &vatRate, &line.VATRateSet, &lineTotals.Subtotal, &lineTotals.Base, &lineTotals.VAT, &lineTotals.Gross); err != nil {
 			return sales.Document{}, err
 		}
 		if line.Quantity, err = money.ParseDecimal(quantity); err != nil {
 			return sales.Document{}, err
 		}
 		line.UnitPrice, line.Discount = money.THB(unitPrice), money.THB(discount)
+		lineTotals.Discount = line.Discount
 		line.VATTreatment, line.VATRate = tax.VATTreatment(treatment), tax.Rate(vatRate)
 		record.Lines = append(record.Lines, line)
+		record.LineTotalSnapshots = append(record.LineTotalSnapshots, lineTotals)
 	}
 	return record, rows.Err()
 }

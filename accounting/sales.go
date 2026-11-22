@@ -3,18 +3,29 @@ package accounting
 import (
 	"context"
 	"fmt"
+	"strings"
+	"time"
 
 	"agentaccount/expense"
 	"agentaccount/party"
 	"agentaccount/sales"
 )
 
+type SalesRelation struct {
+	SourceDocumentID string
+	TargetDocumentID string
+	RelationType     sales.RelationType
+}
+
 type SalesStore interface {
 	Sale(ctx context.Context, companyID, id string) (sales.Document, error)
 	ListSales(ctx context.Context, companyID string, documentType *sales.Type) ([]sales.Document, error)
+	SalesRelations(ctx context.Context, companyID, sourceDocumentID string) ([]SalesRelation, error)
+	CompanyProfile(ctx context.Context, companyID string) (party.CompanyProfile, error)
 	FindIdempotentSale(ctx context.Context, companyID string, idempotency Idempotency) (sales.Document, bool, error)
 	CreateSale(ctx context.Context, record sales.Document, entry RegistryEntry, event AuditEvent, idempotency Idempotency) (sales.Document, error)
 	UpdateSale(ctx context.Context, record sales.Document, expectedVersion uint64, entry RegistryEntry, event AuditEvent, idempotency Idempotency) (sales.Document, error)
+	IssueSale(ctx context.Context, actor party.Actor, id string, expectedVersion uint64, number string, issuer sales.IssuerSnapshot, now time.Time, event AuditEvent, idempotency Idempotency) (sales.Document, error)
 }
 
 type Sales struct {
@@ -100,6 +111,131 @@ func (s *Sales) Update(ctx context.Context, actor party.Actor, id string, expect
 	return s.store.UpdateSale(ctx, record, before.Version, SalesRegistryFor(record), event, idempotency)
 }
 
+func (s *Sales) Issue(ctx context.Context, actor party.Actor, id string, expectedVersion uint64, number, reason, idempotencyKey string) (sales.Document, error) {
+	if !actor.CanPrepare() {
+		return sales.Document{}, sales.ErrPermission
+	}
+	number = strings.TrimSpace(number)
+	reason = strings.TrimSpace(reason)
+	idempotency := makeIdempotency(actor.CompanyID, idempotencyKey, "sales.issue", struct {
+		ID      string
+		Version uint64
+		Number  string
+		Reason  string
+	}{id, expectedVersion, number, reason})
+	if idempotency.Key != "" {
+		record, ok, err := s.store.FindIdempotentSale(ctx, actor.CompanyID, idempotency)
+		if err != nil || ok {
+			return record, err
+		}
+	}
+	profile, err := s.store.CompanyProfile(ctx, actor.CompanyID)
+	if err != nil {
+		return sales.Document{}, err
+	}
+	issuer := sales.IssuerSnapshot{
+		LegalName: profile.LegalName, Address: profile.Address, TaxID: profile.TaxID, Branch: profile.Branch,
+		Language: profile.OutputLanguage, IncludeSignature: profile.IncludeSignature, IncludeStamp: profile.IncludeStamp,
+	}
+	now := s.clock.Now()
+	event, err := s.salesAudit(actor, sales.Document{ID: id, UpdatedAt: now}, "sales.issue", MaterialState{}, MaterialState{}, idempotency.Key)
+	if err != nil {
+		return sales.Document{}, err
+	}
+	event.Reason = reason
+	return s.store.IssueSale(ctx, actor, id, expectedVersion, number, issuer, now, event, idempotency)
+}
+
+func (s *Sales) Accept(ctx context.Context, actor party.Actor, id string, expectedVersion uint64, idempotencyKey string) (sales.Document, error) {
+	return s.transition(ctx, actor, id, expectedVersion, "", idempotencyKey, "sales.accept", func(record *sales.Document, now time.Time) error {
+		return record.Accept(actor, expectedVersion, now)
+	})
+}
+
+func (s *Sales) Void(ctx context.Context, actor party.Actor, id string, expectedVersion uint64, reason, idempotencyKey string) (sales.Document, error) {
+	return s.transition(ctx, actor, id, expectedVersion, reason, idempotencyKey, "sales.void", func(record *sales.Document, now time.Time) error {
+		return record.Void(actor, expectedVersion, reason, now)
+	})
+}
+
+func (s *Sales) transition(ctx context.Context, actor party.Actor, id string, expectedVersion uint64, reason, idempotencyKey, action string, change func(*sales.Document, time.Time) error) (sales.Document, error) {
+	if !actor.CanApprove() {
+		return sales.Document{}, sales.ErrPermission
+	}
+	reason = strings.TrimSpace(reason)
+	idempotency := makeIdempotency(actor.CompanyID, idempotencyKey, action, struct {
+		ID      string
+		Version uint64
+		Reason  string
+	}{id, expectedVersion, reason})
+	if idempotency.Key != "" {
+		record, ok, err := s.store.FindIdempotentSale(ctx, actor.CompanyID, idempotency)
+		if err != nil || ok {
+			return record, err
+		}
+	}
+	before, err := s.store.Sale(ctx, actor.CompanyID, id)
+	if err != nil {
+		return sales.Document{}, err
+	}
+	record := before.Clone()
+	if err := change(&record, s.clock.Now()); err != nil {
+		return sales.Document{}, err
+	}
+	event, err := s.salesAudit(actor, record, action, MaterialSales(before), MaterialSales(record), idempotency.Key)
+	if err != nil {
+		return sales.Document{}, err
+	}
+	event.Reason = reason
+	return s.store.UpdateSale(ctx, record, before.Version, SalesRegistryFor(record), event, idempotency)
+}
+
+func (s *Sales) Convert(ctx context.Context, actor party.Actor, quotationID string, expectedVersion uint64, idempotencyKey string) (sales.Document, error) {
+	if !actor.CanPrepare() {
+		return sales.Document{}, sales.ErrPermission
+	}
+	idempotency := makeIdempotency(actor.CompanyID, idempotencyKey, "sales.convert", struct {
+		ID      string
+		Version uint64
+	}{quotationID, expectedVersion})
+	if idempotency.Key != "" {
+		record, ok, err := s.store.FindIdempotentSale(ctx, actor.CompanyID, idempotency)
+		if err != nil || ok {
+			return record, err
+		}
+	}
+	quotation, err := s.store.Sale(ctx, actor.CompanyID, quotationID)
+	if err != nil {
+		return sales.Document{}, err
+	}
+	if quotation.Version != expectedVersion {
+		return sales.Document{}, sales.ErrStaleVersion
+	}
+	id, err := s.ids.NewID()
+	if err != nil {
+		return sales.Document{}, fmt.Errorf("generate invoice ID: %w", err)
+	}
+	record, err := sales.NewInvoiceFromQuotation(id, actor, quotation, s.clock.Now())
+	if err != nil {
+		return sales.Document{}, err
+	}
+	event, err := s.salesAudit(actor, record, "sales.convert", MaterialState{}, MaterialSales(record), idempotency.Key)
+	if err != nil {
+		return sales.Document{}, err
+	}
+	return s.store.CreateSale(ctx, record, SalesRegistryFor(record), event, idempotency)
+}
+
+func (s *Sales) Relations(ctx context.Context, actor party.Actor, sourceDocumentID string) ([]SalesRelation, error) {
+	if !actor.Authenticated() {
+		return nil, sales.ErrPermission
+	}
+	if _, err := s.store.Sale(ctx, actor.CompanyID, sourceDocumentID); err != nil {
+		return nil, err
+	}
+	return s.store.SalesRelations(ctx, actor.CompanyID, sourceDocumentID)
+}
+
 func (s *Sales) salesAudit(actor party.Actor, record sales.Document, action string, before, after MaterialState, requestID string) (AuditEvent, error) {
 	id, err := s.ids.NewID()
 	if err != nil {
@@ -116,7 +252,7 @@ func (s *Sales) salesAudit(actor party.Actor, record sales.Document, action stri
 func SalesRegistryFor(record sales.Document) RegistryEntry {
 	return RegistryEntry{
 		ID: "registry-sales-" + record.ID, CompanyID: record.CompanyID, RecordType: "sales_document", RecordID: record.ID,
-		Status: string(record.Status), OccurredOn: record.DocumentDate, SourceRevision: record.Version,
+		DocumentNumber: record.Number, Status: string(record.Status), OccurredOn: record.DocumentDate, SourceRevision: record.Version,
 	}
 }
 
@@ -147,8 +283,18 @@ func MaterialSales(record sales.Document) MaterialState {
 	if !record.DueDate.IsZero() {
 		dueDate = record.DueDate.Format("2006-01-02")
 	}
+	var issuer *MaterialIssuer
+	issuedAt := ""
+	if !record.IssuedAt.IsZero() {
+		issuedAt = record.IssuedAt.UTC().Format(time.RFC3339Nano)
+		issuer = &MaterialIssuer{
+			LegalName: record.Issuer.LegalName, Address: record.Issuer.Address, TaxID: record.Issuer.TaxID, Branch: record.Issuer.Branch,
+			OutputLanguage: record.Issuer.Language, IncludeSignature: record.Issuer.IncludeSignature, IncludeStamp: record.Issuer.IncludeStamp,
+		}
+	}
 	return MaterialState{
 		Status: expense.Status(record.Status), DocumentType: string(record.Type), Version: record.Version,
+		DocumentNumber: record.Number, Issuer: issuer, IssuedAt: issuedAt, SubmittedBy: record.IssuedBy,
 		DocumentDate: documentDate, DueDate: dueDate, Project: record.ProjectID, Reference: record.Reference,
 		Remarks: record.Remarks, InternalNotes: internalNotes, WithholdingRate: record.WithholdingRate.String(),
 		RoundingPolicy: record.RoundingPolicy, Lines: lines, CreatedBy: record.CreatedBy,

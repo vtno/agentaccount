@@ -34,6 +34,18 @@ func (s *fakeSalesStore) ListSales(_ context.Context, companyID string, document
 	return result, nil
 }
 
+func (s *fakeSalesStore) CompanyProfile(_ context.Context, companyID string) (party.CompanyProfile, error) {
+	return party.CompanyProfile{CompanyID: companyID}, nil
+}
+
+func (s *fakeSalesStore) SalesRelations(_ context.Context, _, _ string) ([]accounting.SalesRelation, error) {
+	return nil, nil
+}
+
+func (s *fakeSalesStore) IssueSale(_ context.Context, _ party.Actor, _ string, _ uint64, _ string, _ sales.IssuerSnapshot, _ time.Time, _ accounting.AuditEvent, _ accounting.Idempotency) (sales.Document, error) {
+	return sales.Document{}, nil
+}
+
 func (s *fakeSalesStore) FindIdempotentSale(_ context.Context, companyID string, key accounting.Idempotency) (sales.Document, bool, error) {
 	record, ok := s.replays[companyID+"/"+key.Key]
 	return record.Clone(), ok, nil
