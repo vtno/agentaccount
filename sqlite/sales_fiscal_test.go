@@ -84,6 +84,15 @@ func TestSalesFiscalDocumentsPersistSnapshotsNumberingReplayAndVoid(t *testing.T
 	if actions["sales.create_receipt"].After.SourceInvoiceID != invoice.ID || len(actions["sales.create_receipt"].After.PaymentSnapshots) != 1 || actions["sales.void"].After.Status != "void" {
 		t.Fatalf("receipt audit material = %+v", events)
 	}
+	commercial, err := service.List(ctx, preparer, accounting.SalesFilter{})
+	if err != nil || commercial.Total != 1 || commercial.Totals != invoice.TotalSnapshot {
+		t.Fatalf("unfiltered commercial totals = %+v, %v", commercial, err)
+	}
+	receiptType := sales.TypeReceipt
+	receipts, err := service.List(ctx, preparer, accounting.SalesFilter{Type: &receiptType})
+	if err != nil || receipts.Total != 1 || receipts.Totals != receipt.TotalSnapshot {
+		t.Fatalf("filtered receipt totals = %+v, %v", receipts, err)
+	}
 }
 
 func TestReceiptRejectsForeignInventedAndReversedAllocationsAtomically(t *testing.T) {
@@ -120,5 +129,123 @@ func TestReceiptRejectsForeignInventedAndReversedAllocationsAtomically(t *testin
 		(SELECT COUNT(*) FROM sales_document_relations WHERE relation_type = 'references'),
 		(SELECT COUNT(*) FROM audit_events WHERE action = 'sales.create_receipt')`).Scan(&receipts, &relations, &audits); err != nil || receipts != 0 || relations != 0 || audits != 0 {
 		t.Fatalf("invalid receipts left effects = %d/%d/%d, %v", receipts, relations, audits, err)
+	}
+}
+
+func TestFiscalIssueRevalidatesSourceAndPaymentHistory(t *testing.T) {
+	ctx := context.Background()
+	store, service, preparer, approver, input := salesLifecycleFixture(t)
+	input.Type = sales.TypeInvoice
+	invoice, err := service.Create(ctx, preparer, input, "issue-revalidation-invoice-create")
+	if err != nil {
+		t.Fatal(err)
+	}
+	invoice, err = service.Issue(ctx, preparer, invoice.ID, 1, "", "", "issue-revalidation-invoice-issue")
+	if err != nil {
+		t.Fatal(err)
+	}
+	payments := accounting.NewIncomingPayments(store, paymentTestClock{testTime}, &paymentTestIDs{})
+	payment, err := payments.Record(ctx, approver, incomingInput(invoice.ID, 1000, 0), "issue-revalidation-payment")
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt, err := service.CreateReceipt(ctx, preparer, sales.ReceiptDraft{
+		SourceInvoiceID: invoice.ID, AllocationIDs: []string{payment.Allocations[0].ID}, DocumentDate: testTime,
+	}, "issue-revalidation-receipt-create")
+	if err != nil {
+		t.Fatal(err)
+	}
+	taxInvoice, err := service.CreateTaxInvoice(ctx, approver, sales.TaxInvoiceDraft{
+		SourceInvoiceID: invoice.ID, DocumentDate: testTime, TaxDate: testTime,
+	}, "issue-revalidation-tax-create")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := payments.Reverse(ctx, approver, payment.ID, "Returned before receipt issue", "issue-revalidation-reverse"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Void(ctx, approver, invoice.ID, 2, "Void before fiscal issue", "issue-revalidation-source-void"); err != nil {
+		t.Fatal(err)
+	}
+	owner := party.Actor{UserID: "owner", CompanyID: approver.CompanyID, Role: party.RoleOwner}
+	for name, id := range map[string]string{"receipt": receipt.ID, "tax_invoice": taxInvoice.ID} {
+		if _, err := service.Issue(ctx, owner, id, 1, "", "", "issue-revalidation-"+name); !errors.Is(err, sales.ErrInvalid) {
+			t.Fatalf("%s issue after history change = %v", name, err)
+		}
+		record, err := service.Get(ctx, preparer, id)
+		if err != nil || record.Status != sales.StatusDraft || record.Number != "" || record.Version != 1 {
+			t.Fatalf("failed %s issue changed draft = %+v, %v", name, record, err)
+		}
+	}
+}
+
+func TestReceiptUsesRemainingAllocationAmountsAfterPartialReversal(t *testing.T) {
+	ctx := context.Background()
+	store, service, preparer, approver, input := salesLifecycleFixture(t)
+	input.Type = sales.TypeInvoice
+	invoice, err := service.Create(ctx, preparer, input, "partial-receipt-invoice-create")
+	if err != nil {
+		t.Fatal(err)
+	}
+	invoice, err = service.Issue(ctx, preparer, invoice.ID, 1, "", "", "partial-receipt-invoice-issue")
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherInvoice, err := service.Create(ctx, preparer, input, "partial-receipt-other-invoice-create")
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherInvoice, err = service.Issue(ctx, preparer, otherInvoice.ID, 1, "", "", "partial-receipt-other-invoice-issue")
+	if err != nil {
+		t.Fatal(err)
+	}
+	payments := accounting.NewIncomingPayments(store, paymentTestClock{testTime}, &paymentTestIDs{})
+	paymentInput := incomingInput(invoice.ID, 1600, 0)
+	paymentInput.Allocations = []accounting.IncomingPaymentAllocationInput{
+		{InvoiceID: invoice.ID, Cash: 1000, ConfirmedWithholding: 3000, WithholdingReference: "WHT-1"},
+		{InvoiceID: invoice.ID, Cash: 500, ConfirmedWithholding: 3000, WithholdingReference: "WHT-2"},
+		{InvoiceID: otherInvoice.ID, Cash: 100},
+	}
+	payment, err := payments.Record(ctx, approver, paymentInput, "partial-receipt-payment")
+	if err != nil {
+		t.Fatal(err)
+	}
+	partial := payment.Allocations[0]
+	if _, err := store.db.Exec(`INSERT INTO payment_reversals (id, company_id, payment_id, actor_id, reversed_at, reason)
+		VALUES ('partial-reversal', ?, ?, ?, ?, 'Partial return')`, invoice.CompanyID, payment.ID, approver.UserID, timeString(testTime)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.Exec(`INSERT INTO payment_reversal_allocations (
+		company_id, payment_id, reversal_id, allocation_id, document_id, allocation_index, allocated_at,
+		cash_satang, confirmed_withholding_satang, withholding_reference
+	) VALUES (?, ?, 'partial-reversal', ?, ?, 0, ?, -400, -1000, ?)`,
+		invoice.CompanyID, payment.ID, partial.ID, invoice.ID, timeString(partial.AllocatedAt), partial.WithholdingReference); err != nil {
+		t.Fatal(err)
+	}
+	other := payment.Allocations[2]
+	if _, err := store.db.Exec(`INSERT INTO payment_reversal_allocations (
+		company_id, payment_id, reversal_id, allocation_id, document_id, allocation_index, allocated_at,
+		cash_satang, confirmed_withholding_satang, withholding_reference
+	) VALUES (?, ?, 'partial-reversal', ?, ?, 1, ?, -100, 0, '')`,
+		invoice.CompanyID, payment.ID, other.ID, otherInvoice.ID, timeString(other.AllocatedAt)); err != nil {
+		t.Fatal(err)
+	}
+	receipt, err := service.CreateReceipt(ctx, preparer, sales.ReceiptDraft{
+		SourceInvoiceID: invoice.ID, AllocationIDs: []string{partial.ID, payment.Allocations[1].ID}, DocumentDate: testTime,
+	}, "partial-receipt-create")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if receipt.PaymentSnapshots[0].Cash != 600 || receipt.PaymentSnapshots[0].ConfirmedWithholding != 2000 ||
+		receipt.PaymentSnapshots[1].Cash != 500 || receipt.ReceivedCash() != 1100 || receipt.ReceivedWithholding() != 5000 {
+		t.Fatalf("partially reversed receipt snapshots = %+v", receipt.PaymentSnapshots)
+	}
+	if _, err := service.Issue(ctx, preparer, receipt.ID, 1, "", "", "partial-receipt-issue"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.CreateReceipt(ctx, preparer, sales.ReceiptDraft{
+		SourceInvoiceID: otherInvoice.ID, AllocationIDs: []string{other.ID}, DocumentDate: testTime,
+	}, "fully-reversed-other-allocation"); !errors.Is(err, sales.ErrInvalid) {
+		t.Fatalf("fully reversed allocation = %v", err)
 	}
 }

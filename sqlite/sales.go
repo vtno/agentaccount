@@ -84,6 +84,8 @@ func (s *Store) ListSales(ctx context.Context, companyID string, filter accounti
 	if filter.Type != nil {
 		where += ` AND type = ?`
 		args = append(args, string(*filter.Type))
+	} else {
+		where += ` AND type IN ('quotation', 'invoice')`
 	}
 	if filter.Status != nil {
 		where += ` AND status = ?`

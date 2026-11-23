@@ -27,6 +27,9 @@ func (s *Store) IssueSale(ctx context.Context, actor party.Actor, id string, exp
 	if err != nil {
 		return sales.Document{}, err
 	}
+	if err := validateFiscalSaleTx(ctx, tx, before); err != nil {
+		return sales.Document{}, err
+	}
 	record := before.Clone()
 	if strings.TrimSpace(number) == "" {
 		number, err = allocateSaleNumberTx(ctx, tx, record)

@@ -92,8 +92,9 @@ INSERT INTO sales_documents (
     customer_address, customer_email, customer_phone, document_date, due_date, project_id, reference, remarks,
     internal_notes, withholding_rate_bp, rounding_policy, subtotal_satang, discount_satang, taxable_base_satang,
     vat_satang, gross_satang, withholding_satang, net_satang, created_by, created_at, updated_at, number,
-    issuer_legal_name, issuer_address, issuer_tax_id, issuer_branch, issuer_language, issuer_include_signature,
-    issuer_include_stamp, issued_by, issued_at, accepted_by, accepted_at, voided_by, voided_at, void_reason, source_quotation_id,
+    issuer_legal_name, issuer_address, issuer_tax_id, issuer_branch, issuer_language, issuer_contact_email, issuer_website,
+    issuer_include_signature, issuer_include_stamp, issued_by, issued_at, accepted_by, accepted_at,
+    rejected_by, rejected_at, rejection_reason, voided_by, voided_at, void_reason, source_quotation_id,
     source_invoice_id, source_invoice_number, source_invoice_issued_at, tax_date, tax_timing_approved_by
 )
 SELECT id, company_id, type, version, CASE WHEN type = 'quotation' AND status = 'issued' THEN 'sent' ELSE status END,
@@ -101,7 +102,8 @@ SELECT id, company_id, type, version, CASE WHEN type = 'quotation' AND status = 
     document_date, due_date, project_id, reference, remarks, internal_notes, withholding_rate_bp, rounding_policy,
     subtotal_satang, discount_satang, taxable_base_satang, vat_satang, gross_satang, withholding_satang, net_satang,
     created_by, created_at, updated_at, number, issuer_legal_name, issuer_address, issuer_tax_id, issuer_branch,
-    issuer_language, issuer_include_signature, issuer_include_stamp, issued_by, issued_at, accepted_by, accepted_at,
+    issuer_language, issuer_contact_email, issuer_website, issuer_include_signature, issuer_include_stamp,
+    issued_by, issued_at, accepted_by, accepted_at, rejected_by, rejected_at, rejection_reason,
     voided_by, voided_at, void_reason, source_quotation_id, '', '', NULL, '', ''
 FROM sales_documents_legacy;
 INSERT INTO sales_document_lines SELECT * FROM sales_document_lines_legacy;

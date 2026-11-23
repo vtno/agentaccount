@@ -33,16 +33,18 @@ func receiptPaymentSnapshots(ctx context.Context, q querier, companyID, invoiceI
 		var paymentDate string
 		var cash, withholding int64
 		err := q.QueryRowContext(ctx, `SELECT a.id, p.id, p.payment_date, p.method, p.payment_account_id, p.reference,
-			a.cash_satang, a.confirmed_withholding_satang, a.withholding_reference
+			a.cash_satang + COALESCE((SELECT SUM(r.cash_satang) FROM payment_reversal_allocations r
+				WHERE r.company_id = a.company_id AND r.payment_id = a.payment_id AND r.allocation_id = a.id), 0),
+			a.confirmed_withholding_satang + COALESCE((SELECT SUM(r.confirmed_withholding_satang) FROM payment_reversal_allocations r
+				WHERE r.company_id = a.company_id AND r.payment_id = a.payment_id AND r.allocation_id = a.id), 0),
+			a.withholding_reference
 			FROM payment_allocations a JOIN payments p ON p.company_id = a.company_id AND p.id = a.payment_id
 			WHERE a.company_id = ? AND a.id = ? AND a.document_type = 'invoice' AND a.document_id = ?
-				AND p.direction = 'incoming' AND p.kind = 'cash_payment' AND NOT EXISTS (
-					SELECT 1 FROM payment_reversals r WHERE r.company_id = a.company_id AND r.payment_id = a.payment_id
-				)`, companyID, allocationID, invoiceID).Scan(
+				AND p.direction = 'incoming' AND p.kind = 'cash_payment'`, companyID, allocationID, invoiceID).Scan(
 			&result[i].AllocationID, &result[i].PaymentID, &paymentDate, &result[i].Method, &result[i].PaymentAccountID,
 			&result[i].PaymentReference, &cash, &withholding, &result[i].WithholdingReference)
 		if errors.Is(err, sql.ErrNoRows) {
-			return nil, sales.NewValidationError(i, "payment_allocations", fmt.Errorf("%w: allocation must be an actual unreversed incoming payment allocation for the source invoice", sales.ErrInvalid))
+			return nil, sales.NewValidationError(i, "payment_allocations", fmt.Errorf("%w: allocation must be an actual incoming payment allocation with a remaining amount for the source invoice", sales.ErrInvalid))
 		}
 		if err != nil {
 			return nil, err
