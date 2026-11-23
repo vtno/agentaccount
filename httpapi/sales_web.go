@@ -89,7 +89,7 @@ func parseSalesFilter(r *http.Request) (accounting.SalesFilter, error) {
 	if filter.PageSize > 100 {
 		return filter, sales.NewValidationError(-1, "page_size", fmt.Errorf("%w: must not exceed 100", sales.ErrInvalid))
 	}
-	if filter.Type != nil && !filter.Type.Valid() {
+	if filter.Type != nil && *filter.Type != sales.TypeQuotation && *filter.Type != sales.TypeInvoice {
 		return filter, sales.NewValidationError(-1, "type", fmt.Errorf("%w: type must be quotation or invoice", sales.ErrInvalid))
 	}
 	if filter.Status != nil && !filter.Status.Valid() {

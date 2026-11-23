@@ -52,6 +52,10 @@ func (s *fakeSalesStore) SalesRelations(_ context.Context, _, _ string) ([]accou
 	return nil, nil
 }
 
+func (s *fakeSalesStore) ReceiptPaymentSnapshots(_ context.Context, _, _ string, _ []string) ([]sales.PaymentSnapshot, error) {
+	return nil, nil
+}
+
 func (s *fakeSalesStore) IssueSale(_ context.Context, _ party.Actor, _ string, _ uint64, _ string, _ sales.IssuerSnapshot, _ time.Time, _ accounting.AuditEvent, _ accounting.Idempotency) (sales.Document, error) {
 	return sales.Document{}, nil
 }

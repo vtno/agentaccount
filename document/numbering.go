@@ -41,6 +41,10 @@ func DefaultNumberingPolicy(companyID string, documentType Type) NumberingPolicy
 		prefix = "QT"
 	} else if documentType == TypeInvoice {
 		prefix = "INV"
+	} else if documentType == TypeTaxInvoice {
+		prefix = "TIV"
+	} else if documentType == TypeReceipt {
+		prefix = "RC"
 	}
 	return NumberingPolicy{
 		ID: fmt.Sprintf("num_%x", identity[:16]), CompanyID: companyID, DocumentType: documentType,

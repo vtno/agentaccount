@@ -21,11 +21,15 @@ var (
 type Type string
 
 const (
-	TypeQuotation Type = "quotation"
-	TypeInvoice   Type = "invoice"
+	TypeQuotation  Type = "quotation"
+	TypeInvoice    Type = "invoice"
+	TypeTaxInvoice Type = "tax_invoice"
+	TypeReceipt    Type = "receipt"
 )
 
-func (t Type) Valid() bool { return t == TypeQuotation || t == TypeInvoice }
+func (t Type) Valid() bool {
+	return t == TypeQuotation || t == TypeInvoice || t == TypeTaxInvoice || t == TypeReceipt
+}
 
 type Status string
 
@@ -61,7 +65,10 @@ type IssuerSnapshot struct {
 
 type RelationType string
 
-const RelationConvertedFrom RelationType = "converted_from"
+const (
+	RelationConvertedFrom RelationType = "converted_from"
+	RelationReferences    RelationType = "references"
+)
 
 type Line = document.Line
 type LineTotals = document.LineTotals
@@ -91,39 +98,45 @@ type Draft struct {
 }
 
 type Document struct {
-	ID                 string
-	CompanyID          string
-	Type               Type
-	Number             string
-	Version            uint64
-	Status             Status
-	Issuer             IssuerSnapshot
-	Customer           Customer
-	DocumentDate       time.Time
-	DueDate            time.Time
-	ProjectID          string
-	Reference          string
-	Remarks            string
-	InternalNotes      string
-	WithholdingRate    tax.Rate
-	RoundingPolicy     string
-	Lines              []Line
-	TotalSnapshot      Totals
-	LineTotalSnapshots []LineTotals
-	SourceQuotationID  string
-	CreatedBy          string
-	CreatedAt          time.Time
-	UpdatedAt          time.Time
-	IssuedBy           string
-	IssuedAt           time.Time
-	AcceptedBy         string
-	AcceptedAt         time.Time
-	RejectedBy         string
-	RejectedAt         time.Time
-	RejectionReason    string
-	VoidedBy           string
-	VoidedAt           time.Time
-	VoidReason         string
+	ID                    string
+	CompanyID             string
+	Type                  Type
+	Number                string
+	Version               uint64
+	Status                Status
+	Issuer                IssuerSnapshot
+	Customer              Customer
+	DocumentDate          time.Time
+	DueDate               time.Time
+	ProjectID             string
+	Reference             string
+	Remarks               string
+	InternalNotes         string
+	WithholdingRate       tax.Rate
+	RoundingPolicy        string
+	Lines                 []Line
+	TotalSnapshot         Totals
+	LineTotalSnapshots    []LineTotals
+	SourceQuotationID     string
+	SourceInvoiceID       string
+	SourceInvoiceNumber   string
+	SourceInvoiceIssuedAt time.Time
+	TaxDate               time.Time
+	TaxTimingApprovedBy   string
+	PaymentSnapshots      []PaymentSnapshot
+	CreatedBy             string
+	CreatedAt             time.Time
+	UpdatedAt             time.Time
+	IssuedBy              string
+	IssuedAt              time.Time
+	AcceptedBy            string
+	AcceptedAt            time.Time
+	RejectedBy            string
+	RejectedAt            time.Time
+	RejectionReason       string
+	VoidedBy              string
+	VoidedAt              time.Time
+	VoidReason            string
 }
 
 func New(id string, actor party.Actor, input Draft, now time.Time) (Document, error) {
@@ -137,6 +150,9 @@ func New(id string, actor party.Actor, input Draft, now time.Time) (Document, er
 		ID: strings.TrimSpace(id), CompanyID: actor.CompanyID, Version: 1, Status: StatusDraft,
 		RoundingPolicy: tax.RoundingPolicyTHBHalfUpV1,
 		CreatedBy:      actor.UserID, CreatedAt: now.UTC(), UpdatedAt: now.UTC(),
+	}
+	if input.Type != TypeQuotation && input.Type != TypeInvoice {
+		return Document{}, validationError(-1, "type", "type must be quotation or invoice")
 	}
 	if err := record.apply(input); err != nil {
 		return Document{}, err
@@ -152,6 +168,9 @@ func (d *Document) Edit(actor party.Actor, expectedVersion uint64, input Draft, 
 		return ErrStaleVersion
 	}
 	if d.Status != StatusDraft {
+		return ErrInvalidTransition
+	}
+	if d.Type == TypeReceipt || d.Type == TypeTaxInvoice {
 		return ErrInvalidTransition
 	}
 	candidate := d.Clone()
@@ -297,7 +316,7 @@ func (d *Document) Void(actor party.Actor, expectedVersion uint64, reason string
 	if err := d.checkVersion(expectedVersion); err != nil {
 		return err
 	}
-	if (d.Type == TypeQuotation && d.Status != StatusSent) || (d.Type == TypeInvoice && d.Status != StatusIssued) {
+	if (d.Type == TypeQuotation && d.Status != StatusSent) || (d.Type != TypeQuotation && d.Status != StatusIssued) {
 		return ErrInvalidTransition
 	}
 	reason = strings.TrimSpace(reason)
@@ -359,6 +378,14 @@ func (d Document) validateForIssue() error {
 		return validationError(-1, "document_date", "document date is required")
 	case len(d.Lines) == 0:
 		return validationError(-1, "lines", "at least one line is required")
+	case (d.Type == TypeReceipt || d.Type == TypeTaxInvoice) && d.SourceInvoiceID == "":
+		return validationError(-1, "source_invoice_id", "source invoice is required")
+	case d.Type == TypeReceipt && len(d.PaymentSnapshots) == 0:
+		return validationError(-1, "payment_allocations", "at least one payment allocation is required")
+	case d.Type == TypeTaxInvoice && d.TaxDate.IsZero():
+		return validationError(-1, "tax_date", "tax date is required")
+	case d.Type == TypeTaxInvoice && d.TaxTimingApprovedBy == "":
+		return validationError(-1, "tax_timing_approved_by", "tax timing approval is required")
 	}
 	for _, line := range d.Lines {
 		if err := line.Validate(); err != nil {
@@ -394,6 +421,7 @@ func (d Document) LineTotals() ([]LineTotals, error) {
 func (d Document) Clone() Document {
 	d.Lines = append([]Line(nil), d.Lines...)
 	d.LineTotalSnapshots = append([]LineTotals(nil), d.LineTotalSnapshots...)
+	d.PaymentSnapshots = append([]PaymentSnapshot(nil), d.PaymentSnapshots...)
 	return d
 }
 

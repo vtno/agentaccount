@@ -70,7 +70,7 @@ func (s *Store) CreateCompanyProfile(ctx context.Context, profile party.CompanyP
 		}
 		return err
 	}
-	for _, documentType := range []document.Type{document.TypePurchaseOrder, document.TypeQuotation, document.TypeInvoice} {
+	for _, documentType := range []document.Type{document.TypePurchaseOrder, document.TypeQuotation, document.TypeInvoice, document.TypeTaxInvoice, document.TypeReceipt} {
 		if err := saveNumberingPolicyTx(ctx, tx, document.DefaultNumberingPolicy(profile.CompanyID, documentType)); err != nil {
 			return err
 		}

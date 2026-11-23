@@ -7,6 +7,8 @@ const (
 	TypePurchaseOrder Type = "purchase_order"
 	TypeQuotation     Type = "quotation"
 	TypeInvoice       Type = "invoice"
+	TypeTaxInvoice    Type = "tax_invoice"
+	TypeReceipt       Type = "receipt"
 )
 
 type Ref struct {

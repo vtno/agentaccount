@@ -149,6 +149,15 @@ func allocateSaleNumberTx(ctx context.Context, tx *sql.Tx, record sales.Document
 }
 
 func insertSaleConversionTx(ctx context.Context, tx *sql.Tx, record sales.Document, event accounting.AuditEvent) error {
+	if record.SourceInvoiceID != "" {
+		if record.Type != sales.TypeReceipt && record.Type != sales.TypeTaxInvoice {
+			return sales.ErrInvalidTransition
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO sales_document_relations
+			(company_id, source_document_id, target_document_id, relation_type, created_by, created_at) VALUES (?, ?, ?, 'references', ?, ?)`,
+			record.CompanyID, record.ID, record.SourceInvoiceID, event.ActorUserID, timeString(record.CreatedAt))
+		return err
+	}
 	if record.SourceQuotationID == "" {
 		return nil
 	}

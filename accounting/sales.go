@@ -46,6 +46,7 @@ type SalesStore interface {
 	SalesRelations(ctx context.Context, companyID, sourceDocumentID string) ([]SalesRelation, error)
 	AuditEvents(ctx context.Context, companyID, id string) ([]AuditEvent, error)
 	CompanyProfile(ctx context.Context, companyID string) (party.CompanyProfile, error)
+	ReceiptPaymentSnapshots(ctx context.Context, companyID, invoiceID string, allocationIDs []string) ([]sales.PaymentSnapshot, error)
 	FindIdempotentSale(ctx context.Context, companyID string, idempotency Idempotency) (sales.Document, bool, error)
 	CreateSale(ctx context.Context, record sales.Document, entry RegistryEntry, event AuditEvent, idempotency Idempotency) (sales.Document, error)
 	UpdateSale(ctx context.Context, record sales.Document, expectedVersion uint64, entry RegistryEntry, event AuditEvent, idempotency Idempotency) (sales.Document, error)
@@ -82,6 +83,64 @@ func (s *Sales) Create(ctx context.Context, actor party.Actor, input sales.Draft
 		return sales.Document{}, err
 	}
 	event, err := s.salesAudit(actor, record, "sales.create", MaterialState{}, MaterialSales(record), idempotency.Key)
+	if err != nil {
+		return sales.Document{}, err
+	}
+	return s.store.CreateSale(ctx, record, SalesRegistryFor(record), event, idempotency)
+}
+
+func (s *Sales) CreateReceipt(ctx context.Context, actor party.Actor, input sales.ReceiptDraft, idempotencyKey string) (sales.Document, error) {
+	if !actor.CanPrepare() {
+		return sales.Document{}, sales.ErrPermission
+	}
+	idempotency := makeIdempotency(actor.CompanyID, idempotencyKey, "sales.create_receipt", input)
+	if replay, ok, err := s.store.FindIdempotentSale(ctx, actor.CompanyID, idempotency); err != nil || ok {
+		return replay, err
+	}
+	source, err := s.store.Sale(ctx, actor.CompanyID, input.SourceInvoiceID)
+	if err != nil {
+		return sales.Document{}, err
+	}
+	payments, err := s.store.ReceiptPaymentSnapshots(ctx, actor.CompanyID, input.SourceInvoiceID, input.AllocationIDs)
+	if err != nil {
+		return sales.Document{}, err
+	}
+	id, err := s.ids.NewID()
+	if err != nil {
+		return sales.Document{}, fmt.Errorf("generate receipt ID: %w", err)
+	}
+	record, err := sales.NewReceipt(id, actor, input, source, payments, s.clock.Now())
+	if err != nil {
+		return sales.Document{}, err
+	}
+	event, err := s.salesAudit(actor, record, "sales.create_receipt", MaterialState{}, MaterialSales(record), idempotency.Key)
+	if err != nil {
+		return sales.Document{}, err
+	}
+	return s.store.CreateSale(ctx, record, SalesRegistryFor(record), event, idempotency)
+}
+
+func (s *Sales) CreateTaxInvoice(ctx context.Context, actor party.Actor, input sales.TaxInvoiceDraft, idempotencyKey string) (sales.Document, error) {
+	if !actor.CanApprove() {
+		return sales.Document{}, sales.ErrPermission
+	}
+	idempotency := makeIdempotency(actor.CompanyID, idempotencyKey, "sales.create_tax_invoice", input)
+	if replay, ok, err := s.store.FindIdempotentSale(ctx, actor.CompanyID, idempotency); err != nil || ok {
+		return replay, err
+	}
+	source, err := s.store.Sale(ctx, actor.CompanyID, input.SourceInvoiceID)
+	if err != nil {
+		return sales.Document{}, err
+	}
+	id, err := s.ids.NewID()
+	if err != nil {
+		return sales.Document{}, fmt.Errorf("generate tax invoice ID: %w", err)
+	}
+	record, err := sales.NewTaxInvoice(id, actor, input, source, s.clock.Now())
+	if err != nil {
+		return sales.Document{}, err
+	}
+	event, err := s.salesAudit(actor, record, "sales.create_tax_invoice", MaterialState{}, MaterialSales(record), idempotency.Key)
 	if err != nil {
 		return sales.Document{}, err
 	}
@@ -361,15 +420,21 @@ func MaterialSales(record sales.Document) MaterialState {
 	if record.InternalNotes != "" {
 		internalNotes = "[redacted]"
 	}
-	documentDate, dueDate := "", ""
+	documentDate, dueDate, taxDate := "", "", ""
 	if !record.DocumentDate.IsZero() {
 		documentDate = record.DocumentDate.Format("2006-01-02")
 	}
 	if !record.DueDate.IsZero() {
 		dueDate = record.DueDate.Format("2006-01-02")
 	}
+	if !record.TaxDate.IsZero() {
+		taxDate = record.TaxDate.Format("2006-01-02")
+	}
 	var issuer *MaterialIssuer
-	issuedAt := ""
+	issuedAt, sourceInvoiceIssuedAt := "", ""
+	if !record.SourceInvoiceIssuedAt.IsZero() {
+		sourceInvoiceIssuedAt = record.SourceInvoiceIssuedAt.UTC().Format(time.RFC3339Nano)
+	}
 	if !record.IssuedAt.IsZero() {
 		issuedAt = record.IssuedAt.UTC().Format(time.RFC3339Nano)
 		issuer = &MaterialIssuer{
@@ -381,7 +446,11 @@ func MaterialSales(record sales.Document) MaterialState {
 	return MaterialState{
 		Status: expense.Status(record.Status), DocumentType: string(record.Type), Version: record.Version,
 		DocumentNumber: record.Number, Issuer: issuer, IssuedAt: issuedAt, SubmittedBy: record.IssuedBy,
-		SourceQuotationID: record.SourceQuotationID, RejectedBy: record.RejectedBy, RejectionReason: record.RejectionReason,
+		SourceQuotationID: record.SourceQuotationID, SourceInvoiceID: record.SourceInvoiceID,
+		SourceInvoiceNumber: record.SourceInvoiceNumber, SourceInvoiceIssuedAt: sourceInvoiceIssuedAt,
+		TaxDate: taxDate, TaxTimingApprovedBy: record.TaxTimingApprovedBy,
+		PaymentSnapshots: append([]sales.PaymentSnapshot(nil), record.PaymentSnapshots...),
+		RejectedBy:       record.RejectedBy, RejectionReason: record.RejectionReason,
 		DocumentDate: documentDate, DueDate: dueDate, Project: record.ProjectID, Reference: record.Reference,
 		Remarks: record.Remarks, InternalNotes: internalNotes, WithholdingRate: record.WithholdingRate.String(),
 		RoundingPolicy: record.RoundingPolicy, Lines: lines, CreatedBy: record.CreatedBy,
