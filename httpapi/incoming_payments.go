@@ -30,6 +30,7 @@ type incomingPaymentAllocationInputJSON struct {
 type incomingPaymentAllocationJSON struct {
 	ID                   string `json:"id"`
 	InvoiceID            string `json:"invoice_id"`
+	WebURL               string `json:"web_url"`
 	AllocatedAt          string `json:"allocated_at"`
 	Cash                 string `json:"cash"`
 	ConfirmedWithholding string `json:"confirmed_withholding"`
@@ -46,6 +47,7 @@ type incomingPaymentReversalJSON struct {
 
 type incomingPaymentJSON struct {
 	ID               string                          `json:"id"`
+	WebURL           string                          `json:"web_url"`
 	Version          uint64                          `json:"version"`
 	Status           string                          `json:"status"`
 	Kind             payment.Kind                    `json:"kind"`
@@ -241,7 +243,7 @@ func fromIncomingPayment(record payment.Payment, actor party.Actor) incomingPaym
 		status, version = "reversed", 2
 	}
 	result := incomingPaymentJSON{
-		ID: record.ID, Version: version, Status: status, Kind: record.Kind, Direction: record.Direction,
+		ID: record.ID, WebURL: "/payments/incoming/" + record.ID, Version: version, Status: status, Kind: record.Kind, Direction: record.Direction,
 		PaymentDate: localDate(record.PaymentDate), Method: record.Method, PaymentAccountID: record.PaymentAccountID,
 		Reference: record.Reference, Cash: record.Cash.String(), Currency: "THB",
 		Allocations: fromIncomingPaymentAllocations(record.Allocations), CreatedBy: record.CreatedBy,
@@ -263,7 +265,7 @@ func fromIncomingPaymentAllocations(allocations []payment.Allocation) []incoming
 	result := make([]incomingPaymentAllocationJSON, len(allocations))
 	for i, allocation := range allocations {
 		result[i] = incomingPaymentAllocationJSON{
-			ID: allocation.ID, InvoiceID: allocation.Document.ID, AllocatedAt: timestamp(allocation.AllocatedAt),
+			ID: allocation.ID, InvoiceID: allocation.Document.ID, WebURL: "/sales/" + allocation.Document.ID, AllocatedAt: timestamp(allocation.AllocatedAt),
 			Cash: allocation.Cash.String(), ConfirmedWithholding: allocation.ConfirmedWithholding.String(),
 			WithholdingReference: allocation.WithholdingReference,
 		}

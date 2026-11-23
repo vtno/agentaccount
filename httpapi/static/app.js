@@ -9,6 +9,9 @@ document.addEventListener("submit", event => {
   if (!(form instanceof HTMLFormElement) || !form.hasAttribute("data-pending-form")) {
     return;
   }
+  if (form.id.startsWith("incoming-payment-") && !event.submitter?.hasAttribute("data-pending-submit")) {
+    return;
+  }
   if (form.dataset.pending === "true") {
     event.preventDefault();
     return;
@@ -33,7 +36,9 @@ document.addEventListener("submit", event => {
     "items-create-form": "Creating item…",
     "projects-create-form": "Creating project…",
     "categories-create-form": "Creating category…",
-    "payment-accounts-create-form": "Creating payment account…"
+    "payment-accounts-create-form": "Creating payment account…",
+    "incoming-payment-form": "Recording incoming payment…",
+    "incoming-payment-reverse-form": "Appending incoming payment reversal…"
   };
   document.getElementById(form.dataset.pendingStatus).textContent = pendingMessages[form.id];
 }, true);

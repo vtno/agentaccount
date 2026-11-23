@@ -152,6 +152,10 @@ func (s *Server) webSale(w http.ResponseWriter, r *http.Request, current session
 	}
 	id := parts[0]
 	if len(parts) == 2 {
+		if parts[1] == "payments" && r.Method == http.MethodGet && s.incomingPayments != nil {
+			s.webIncomingPaymentHistory(w, r, current, id)
+			return
+		}
 		if parts[1] == "edit" {
 			switch r.Method {
 			case http.MethodGet:
@@ -197,8 +201,16 @@ func (s *Server) webSale(w http.ResponseWriter, r *http.Request, current session
 		s.webError(w, r, current, err)
 		return
 	}
-	s.render(w, http.StatusOK, "sales-detail", pageData{Actor: current.actor, CSRF: current.csrf, Section: "sales", Sale: view,
-		SalesRelations: relations, SalesAudit: fromAudit(events), SalesCanAct: salesCanIssue(record, view)})
+	data := pageData{Actor: current.actor, CSRF: current.csrf, Section: "sales", Sale: view,
+		SalesRelations: relations, SalesAudit: fromAudit(events), SalesCanAct: salesCanIssue(record, view)}
+	if s.incomingPayments != nil && record.Type == sales.TypeInvoice && !record.IssuedAt.IsZero() {
+		_, data.InvoiceBalance, data.IncomingPayments, err = s.incomingInvoiceView(r, current, id)
+		if err != nil {
+			s.webError(w, r, current, err)
+			return
+		}
+	}
+	s.render(w, http.StatusOK, "sales-detail", data)
 }
 
 func salesCanIssue(record sales.Document, view salesDocumentJSON) bool {

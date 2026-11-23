@@ -53,6 +53,10 @@ type pageData struct {
 	Preview                paymentPreview
 	Payment                paymentJSON
 	Payments               []paymentJSON
+	IncomingPaymentInput   incomingPaymentForm
+	IncomingPayment        incomingPaymentJSON
+	IncomingPayments       []incomingPaymentJSON
+	InvoiceBalance         *invoiceBalanceJSON
 	Purchases              []purchaseOrderJSON
 	Purchase               purchaseOrderJSON
 	PurchaseInput          purchaseDraftJSON

@@ -37,15 +37,15 @@ func TestHTTPIncomingPaymentLifecyclePreviewBalanceAndReverse(t *testing.T) {
 		first["version"] != float64(1) || first["status"] != "recorded" {
 		t.Fatalf("incoming payment = %+v", first)
 	}
-	if _, exists := first["web_url"]; exists {
-		t.Fatalf("incoming payment has dead web URL: %+v", first)
+	if first["web_url"] != "/payments/incoming/"+first["id"].(string) {
+		t.Fatalf("incoming payment web URL = %+v", first)
 	}
 	allocation := first["allocations"].([]any)[0].(map[string]any)
 	if allocation["invoice_id"] != invoiceID || allocation["cash"] != "100.00" {
 		t.Fatalf("incoming allocation = %+v", allocation)
 	}
-	if _, exists := allocation["web_url"]; exists {
-		t.Fatalf("incoming allocation has dead web URL: %+v", allocation)
+	if allocation["web_url"] != "/sales/"+invoiceID {
+		t.Fatalf("incoming allocation web URL = %+v", allocation)
 	}
 	response, replayedBody := apiRequest(t, handler, http.MethodPost, "/api/v1/payments/incoming", "approver-token", "incoming-http-1", input)
 	if response.Code != http.StatusCreated || paymentFrom(t, replayedBody)["id"] != first["id"] {

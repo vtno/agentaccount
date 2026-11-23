@@ -71,6 +71,9 @@ func TestRealCLIIncomingPaymentsThroughHTTP(t *testing.T) {
 		t.Fatalf("record code=%d stdout=%q stderr=%q body=%+v", code, stdout, stderr, recorded)
 	}
 	paymentID := payment["id"].(string)
+	if payment["web_url"] != "/payments/incoming/"+paymentID || payment["allocations"].([]any)[0].(map[string]any)["web_url"] != "/sales/"+invoiceID {
+		t.Fatalf("canonical incoming web links = %+v", payment)
+	}
 	code, replay, _, _ := run("appr", "payments", "incoming", "record", "--input", recordInput, "--idempotency-key", "incoming-cli-record")
 	if code != 0 || replay["payment"].(map[string]any)["id"] != paymentID {
 		t.Fatalf("record replay code=%d body=%+v", code, replay)
