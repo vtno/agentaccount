@@ -78,6 +78,10 @@ type pageData struct {
 	SalesActiveFilters     []purchaseActiveFilterView
 	Sale                   salesDocumentJSON
 	SalesInput             salesDraftJSON
+	FiscalInput            fiscalDraftJSON
+	FiscalType             string
+	FiscalInvoice          salesDocumentJSON
+	ReceiptAllocations     []receiptAllocationOption
 	SalesRelations         []salesRelationView
 	SalesAudit             []auditJSON
 	SalesAction            string

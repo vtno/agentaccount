@@ -67,6 +67,10 @@ func (s *Server) handleAPI(w http.ResponseWriter, r *http.Request) {
 		s.apiPurchaseOrders(w, r, actor)
 	case strings.HasPrefix(path, "/purchase-orders/") && s.purchases != nil:
 		s.apiPurchaseOrder(w, r, actor, strings.TrimPrefix(path, "/purchase-orders/"))
+	case path == "/receipts" && s.sales != nil:
+		s.apiCreateFiscal(w, r, actor, sales.TypeReceipt)
+	case path == "/tax-invoices" && s.sales != nil:
+		s.apiCreateFiscal(w, r, actor, sales.TypeTaxInvoice)
 	case path == "/sales" && s.sales != nil:
 		s.apiSales(w, r, actor)
 	case strings.HasPrefix(path, "/sales/") && s.sales != nil:

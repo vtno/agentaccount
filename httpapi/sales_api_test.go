@@ -149,7 +149,7 @@ func TestHTTPSalesListAuthorizationValidationAndRouting(t *testing.T) {
 		code                      string
 	}{
 		{http.MethodGet, "/api/v1/sales", "", "", http.StatusUnauthorized, "authentication_required"},
-		{http.MethodGet, "/api/v1/sales?type=receipt", "preparer-token", "", http.StatusBadRequest, "validation_failed"},
+		{http.MethodGet, "/api/v1/sales?type=unknown", "preparer-token", "", http.StatusBadRequest, "validation_failed"},
 		{http.MethodPost, "/api/v1/sales", "approver-token", salesInput, http.StatusForbidden, "permission_denied"},
 		{http.MethodPatch, "/api/v1/sales/" + id, "approver-token", salesUpdateInput(salesInput, 1), http.StatusForbidden, "permission_denied"},
 		{http.MethodGet, "/api/v1/sales/" + id, "other-token", "", http.StatusNotFound, "not_found"},

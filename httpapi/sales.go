@@ -71,41 +71,63 @@ type salesIssuerJSON struct {
 	Language  string `json:"language"`
 }
 
+type receiptPaymentJSON struct {
+	AllocationID         string `json:"allocation_id"`
+	PaymentID            string `json:"payment_id"`
+	WebURL               string `json:"web_url"`
+	PaymentDate          string `json:"payment_date"`
+	Method               string `json:"method"`
+	PaymentAccountID     string `json:"payment_account_id,omitempty"`
+	PaymentReference     string `json:"payment_reference"`
+	Cash                 string `json:"cash"`
+	ConfirmedWithholding string `json:"confirmed_withholding"`
+	WithholdingReference string `json:"withholding_reference,omitempty"`
+}
+
 type salesDocumentJSON struct {
-	ID                string          `json:"id"`
-	WebURL            string          `json:"web_url"`
-	CompanyID         string          `json:"company_id"`
-	Type              string          `json:"type"`
-	Number            string          `json:"number"`
-	Version           uint64          `json:"version"`
-	Status            string          `json:"status"`
-	Issuer            salesIssuerJSON `json:"issuer"`
-	Customer          customerJSON    `json:"customer"`
-	DocumentDate      string          `json:"document_date"`
-	DueDate           string          `json:"due_date"`
-	ProjectID         string          `json:"project_id"`
-	Reference         string          `json:"reference"`
-	Remarks           string          `json:"remarks"`
-	InternalNotes     string          `json:"internal_notes"`
-	WithholdingRate   string          `json:"withholding_rate"`
-	RoundingPolicy    string          `json:"rounding_policy"`
-	Lines             []lineJSON      `json:"lines"`
-	Totals            totalsJSON      `json:"totals"`
-	SourceQuotationID string          `json:"source_quotation_id"`
-	CreatedBy         string          `json:"created_by"`
-	CreatedAt         string          `json:"created_at"`
-	UpdatedAt         string          `json:"updated_at"`
-	IssuedBy          string          `json:"issued_by,omitempty"`
-	IssuedAt          string          `json:"issued_at,omitempty"`
-	AcceptedBy        string          `json:"accepted_by,omitempty"`
-	AcceptedAt        string          `json:"accepted_at,omitempty"`
-	RejectedBy        string          `json:"rejected_by,omitempty"`
-	RejectedAt        string          `json:"rejected_at,omitempty"`
-	RejectionReason   string          `json:"rejection_reason,omitempty"`
-	VoidedBy          string          `json:"voided_by,omitempty"`
-	VoidedAt          string          `json:"voided_at,omitempty"`
-	VoidReason        string          `json:"void_reason,omitempty"`
-	NextActions       []actionJSON    `json:"next_actions"`
+	ID                    string               `json:"id"`
+	WebURL                string               `json:"web_url"`
+	CompanyID             string               `json:"company_id"`
+	Type                  string               `json:"type"`
+	Number                string               `json:"number"`
+	Version               uint64               `json:"version"`
+	Status                string               `json:"status"`
+	Issuer                salesIssuerJSON      `json:"issuer"`
+	Customer              customerJSON         `json:"customer"`
+	DocumentDate          string               `json:"document_date"`
+	DueDate               string               `json:"due_date"`
+	ProjectID             string               `json:"project_id"`
+	Reference             string               `json:"reference"`
+	Remarks               string               `json:"remarks"`
+	InternalNotes         string               `json:"internal_notes"`
+	WithholdingRate       string               `json:"withholding_rate"`
+	RoundingPolicy        string               `json:"rounding_policy"`
+	Lines                 []lineJSON           `json:"lines"`
+	Totals                totalsJSON           `json:"totals"`
+	SourceQuotationID     string               `json:"source_quotation_id"`
+	SourceInvoiceID       string               `json:"source_invoice_id,omitempty"`
+	SourceInvoiceNumber   string               `json:"source_invoice_number,omitempty"`
+	SourceInvoiceIssuedAt string               `json:"source_invoice_issued_at,omitempty"`
+	SourceInvoiceWebURL   string               `json:"source_invoice_web_url,omitempty"`
+	TaxDate               string               `json:"tax_date,omitempty"`
+	TaxTimingApprovedBy   string               `json:"tax_timing_approved_by,omitempty"`
+	PaymentAllocations    []receiptPaymentJSON `json:"payment_allocations,omitempty"`
+	ReceivedCash          string               `json:"received_cash,omitempty"`
+	ReceivedWithholding   string               `json:"received_withholding,omitempty"`
+	CreatedBy             string               `json:"created_by"`
+	CreatedAt             string               `json:"created_at"`
+	UpdatedAt             string               `json:"updated_at"`
+	IssuedBy              string               `json:"issued_by,omitempty"`
+	IssuedAt              string               `json:"issued_at,omitempty"`
+	AcceptedBy            string               `json:"accepted_by,omitempty"`
+	AcceptedAt            string               `json:"accepted_at,omitempty"`
+	RejectedBy            string               `json:"rejected_by,omitempty"`
+	RejectedAt            string               `json:"rejected_at,omitempty"`
+	RejectionReason       string               `json:"rejection_reason,omitempty"`
+	VoidedBy              string               `json:"voided_by,omitempty"`
+	VoidedAt              string               `json:"voided_at,omitempty"`
+	VoidReason            string               `json:"void_reason,omitempty"`
+	NextActions           []actionJSON         `json:"next_actions"`
 }
 
 func (s *Server) apiSales(w http.ResponseWriter, r *http.Request, actor party.Actor) {
@@ -184,6 +206,15 @@ func (s *Server) apiSale(w http.ResponseWriter, r *http.Request, actor party.Act
 			w.Header().Set("Allow", "GET, PATCH")
 			writeError(w, r, http.StatusMethodNotAllowed, "method_not_allowed", "Method not allowed.", nil)
 		}
+		return
+	}
+	if len(parts) == 2 && parts[1] == "audit" && r.Method == http.MethodGet {
+		events, err := s.sales.Audit(r.Context(), actor, id)
+		if err != nil {
+			s.writeServiceError(w, r, actor, id, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"audit_events": fromAudit(events)})
 		return
 	}
 	if len(parts) == 2 && r.Method == http.MethodPost {
@@ -493,7 +524,7 @@ func fromSales(record sales.Document, actor party.Actor) salesDocumentJSON {
 	}
 	switch record.Status {
 	case sales.StatusDraft:
-		if actor.CanPrepare() {
+		if actor.CanPrepare() && (record.Type == sales.TypeQuotation || record.Type == sales.TypeInvoice) {
 			addAction("update", http.MethodPatch, "")
 		}
 	case sales.StatusSent:
@@ -511,7 +542,16 @@ func fromSales(record sales.Document, actor party.Actor) salesDocumentJSON {
 			addAction("void", http.MethodPost, "/void")
 		}
 	}
-	return salesDocumentJSON{
+	payments := make([]receiptPaymentJSON, len(record.PaymentSnapshots))
+	for i, payment := range record.PaymentSnapshots {
+		payments[i] = receiptPaymentJSON{
+			AllocationID: payment.AllocationID, PaymentID: payment.PaymentID, WebURL: "/payments/incoming/" + payment.PaymentID,
+			PaymentDate: localDate(payment.PaymentDate), Method: payment.Method, PaymentAccountID: payment.PaymentAccountID,
+			PaymentReference: payment.PaymentReference, Cash: payment.Cash.String(), ConfirmedWithholding: payment.ConfirmedWithholding.String(),
+			WithholdingReference: payment.WithholdingReference,
+		}
+	}
+	result := salesDocumentJSON{
 		ID: record.ID, WebURL: "/sales/" + record.ID, CompanyID: record.CompanyID, Type: string(record.Type), Number: record.Number,
 		Version: record.Version, Status: string(record.Status),
 		Issuer: salesIssuerJSON{LegalName: record.Issuer.LegalName, Address: record.Issuer.Address, TaxID: record.Issuer.TaxID, Branch: record.Issuer.Branch, Language: record.Issuer.Language},
@@ -526,9 +566,19 @@ func fromSales(record sales.Document, actor party.Actor) salesDocumentJSON {
 			Subtotal: totals.Subtotal.String(), Discount: totals.Discount.String(), TaxableBase: totals.TaxableBase.String(),
 			VAT: totals.VAT.String(), Gross: totals.Gross.String(), Withholding: totals.Withholding.String(), Net: totals.Net.String(), Currency: "THB",
 		}, SourceQuotationID: record.SourceQuotationID,
-		CreatedBy: record.CreatedBy, CreatedAt: timestamp(record.CreatedAt), UpdatedAt: timestamp(record.UpdatedAt),
+		SourceInvoiceID: record.SourceInvoiceID, SourceInvoiceNumber: record.SourceInvoiceNumber,
+		SourceInvoiceIssuedAt: timestamp(record.SourceInvoiceIssuedAt), TaxDate: localDate(record.TaxDate), TaxTimingApprovedBy: record.TaxTimingApprovedBy,
+		PaymentAllocations: payments, CreatedBy: record.CreatedBy, CreatedAt: timestamp(record.CreatedAt), UpdatedAt: timestamp(record.UpdatedAt),
 		IssuedBy: record.IssuedBy, IssuedAt: timestamp(record.IssuedAt), AcceptedBy: record.AcceptedBy, AcceptedAt: timestamp(record.AcceptedAt),
 		RejectedBy: record.RejectedBy, RejectedAt: timestamp(record.RejectedAt), RejectionReason: record.RejectionReason,
 		VoidedBy: record.VoidedBy, VoidedAt: timestamp(record.VoidedAt), VoidReason: record.VoidReason, NextActions: nextActions,
 	}
+	if record.SourceInvoiceID != "" {
+		result.SourceInvoiceWebURL = "/sales/" + record.SourceInvoiceID
+	}
+	if record.Type == sales.TypeReceipt {
+		result.ReceivedCash = record.ReceivedCash().String()
+		result.ReceivedWithholding = record.ReceivedWithholding().String()
+	}
+	return result
 }

@@ -159,7 +159,7 @@ func (s *Sales) List(ctx context.Context, actor party.Actor, filter SalesFilter)
 		return SalesPage{}, sales.ErrPermission
 	}
 	if filter.Type != nil && !filter.Type.Valid() {
-		return SalesPage{}, sales.NewValidationError(-1, "type", fmt.Errorf("%w: type must be quotation or invoice", sales.ErrInvalid))
+		return SalesPage{}, sales.NewValidationError(-1, "type", fmt.Errorf("%w: type must be quotation, invoice, receipt, or tax_invoice", sales.ErrInvalid))
 	}
 	if filter.Status != nil && !filter.Status.Valid() {
 		return SalesPage{}, sales.NewValidationError(-1, "status", fmt.Errorf("%w: status is invalid", sales.ErrInvalid))

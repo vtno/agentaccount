@@ -89,8 +89,8 @@ func parseSalesFilter(r *http.Request) (accounting.SalesFilter, error) {
 	if filter.PageSize > 100 {
 		return filter, sales.NewValidationError(-1, "page_size", fmt.Errorf("%w: must not exceed 100", sales.ErrInvalid))
 	}
-	if filter.Type != nil && *filter.Type != sales.TypeQuotation && *filter.Type != sales.TypeInvoice {
-		return filter, sales.NewValidationError(-1, "type", fmt.Errorf("%w: type must be quotation or invoice", sales.ErrInvalid))
+	if filter.Type != nil && !filter.Type.Valid() {
+		return filter, sales.NewValidationError(-1, "type", fmt.Errorf("%w: type must be quotation, invoice, receipt, or tax_invoice", sales.ErrInvalid))
 	}
 	if filter.Status != nil && !filter.Status.Valid() {
 		return filter, sales.NewValidationError(-1, "status", fmt.Errorf("%w: status must be draft, sent, issued, accepted, rejected, or void", sales.ErrInvalid))
@@ -243,6 +243,9 @@ func (s *Server) salesRelations(r *http.Request, current session, record sales.D
 	if err := add(record.SourceQuotationID); err != nil {
 		return nil, err
 	}
+	if err := add(record.SourceInvoiceID); err != nil {
+		return nil, err
+	}
 	relations, err := s.sales.Relations(r.Context(), current.actor, record.ID)
 	if err != nil {
 		return nil, err
@@ -265,7 +268,7 @@ func (s *Server) webSaleNew(w http.ResponseWriter, r *http.Request, current sess
 		return
 	}
 	documentType := sales.Type(r.URL.Query().Get("type"))
-	if !documentType.Valid() {
+	if documentType != sales.TypeQuotation && documentType != sales.TypeInvoice {
 		documentType = sales.TypeQuotation
 	}
 	input := salesDraftJSON{Type: string(documentType), DocumentDate: s.now().UTC().Format("2006-01-02"), WithholdingRate: "0.00", Lines: []lineJSON{{Number: 1}}}
@@ -313,8 +316,8 @@ func (s *Server) webSaleEdit(w http.ResponseWriter, r *http.Request, current ses
 		s.webError(w, r, current, err)
 		return
 	}
-	if record.Status != sales.StatusDraft {
-		s.render(w, http.StatusConflict, "error", pageData{Actor: current.actor, CSRF: current.csrf, Section: "sales", Error: fmt.Sprintf("Only sales drafts can be edited. Current state is %s at version %d.", record.Status, record.Version)})
+	if record.Status != sales.StatusDraft || record.Type == sales.TypeReceipt || record.Type == sales.TypeTaxInvoice {
+		s.render(w, http.StatusConflict, "error", pageData{Actor: current.actor, CSRF: current.csrf, Section: "sales", Error: fmt.Sprintf("Only quotation and invoice drafts can be edited. Current state is %s %s at version %d.", record.Type, record.Status, record.Version)})
 		return
 	}
 	s.renderSalesEditor(w, r, http.StatusOK, current, salesInputFromView(view), view, nil, nil)
@@ -654,7 +657,10 @@ func salesActionValid(record sales.Document, action string) bool {
 	case "issue":
 		return record.Status == sales.StatusDraft
 	case "accept", "reject", "void":
-		return record.Type == sales.TypeQuotation && record.Status == sales.StatusSent || record.Type == sales.TypeInvoice && record.Status == sales.StatusIssued && action == "void"
+		quotation := record.Type == sales.TypeQuotation && record.Status == sales.StatusSent
+		issued := record.Status == sales.StatusIssued && action == "void" &&
+			(record.Type == sales.TypeInvoice || record.Type == sales.TypeReceipt || record.Type == sales.TypeTaxInvoice)
+		return quotation || issued
 	case "convert":
 		return record.Type == sales.TypeQuotation && record.Status == sales.StatusAccepted
 	default:

@@ -10,6 +10,7 @@ import (
 	"agentaccount/accounting"
 	"agentaccount/masterdata"
 	"agentaccount/party"
+	"agentaccount/sales"
 )
 
 //go:embed templates/*.html static/*
@@ -193,6 +194,14 @@ func (s *Server) web(w http.ResponseWriter, r *http.Request) {
 		s.webPaymentCreate(w, r, current)
 	case strings.HasPrefix(path, "/payments/") && s.payments != nil:
 		s.webPayment(w, r, current, strings.TrimPrefix(path, "/payments/"))
+	case path == "/receipts/new" && r.Method == http.MethodGet && s.sales != nil:
+		s.webFiscalNew(w, r, current, sales.TypeReceipt)
+	case path == "/receipts" && r.Method == http.MethodPost && s.sales != nil:
+		s.webFiscalCreate(w, r, current, sales.TypeReceipt)
+	case path == "/tax-invoices/new" && r.Method == http.MethodGet && s.sales != nil:
+		s.webFiscalNew(w, r, current, sales.TypeTaxInvoice)
+	case path == "/tax-invoices" && r.Method == http.MethodPost && s.sales != nil:
+		s.webFiscalCreate(w, r, current, sales.TypeTaxInvoice)
 	case path == "/sales" && r.Method == http.MethodGet && s.sales != nil:
 		s.webSales(w, r, current)
 	case path == "/sales/new" && r.Method == http.MethodGet && s.sales != nil:
