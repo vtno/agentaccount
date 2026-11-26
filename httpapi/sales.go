@@ -483,7 +483,7 @@ func parseSalesDate(field, value string) (time.Time, error) {
 
 func (s *Server) fromSales(ctx context.Context, record sales.Document, actor party.Actor) (salesDocumentJSON, error) {
 	result := fromSales(record, actor)
-	if record.Status == sales.StatusDraft && actor.CanPrepare() {
+	if record.Allows(sales.ActionIssue) && actor.CanPrepare() {
 		ready, err := s.sales.CanIssue(ctx, actor, record)
 		if err != nil {
 			return salesDocumentJSON{}, err
@@ -522,24 +522,19 @@ func fromSales(record sales.Document, actor party.Actor) salesDocumentJSON {
 			Action: action, Method: method, Href: "/api/v1/sales/" + record.ID + suffix, ExpectedVersion: record.Version,
 		})
 	}
-	switch record.Status {
-	case sales.StatusDraft:
-		if actor.CanPrepare() && (record.Type == sales.TypeQuotation || record.Type == sales.TypeInvoice) {
+	if actor.CanPrepare() {
+		if record.Allows(sales.ActionUpdate) {
 			addAction("update", http.MethodPatch, "")
 		}
-	case sales.StatusSent:
-		if actor.CanApprove() {
-			addAction("accept", http.MethodPost, "/accept")
-			addAction("reject", http.MethodPost, "/reject")
-			addAction("void", http.MethodPost, "/void")
-		}
-	case sales.StatusAccepted:
-		if actor.CanPrepare() {
+		if record.Allows(sales.ActionConvert) {
 			addAction("convert", http.MethodPost, "/convert")
 		}
-	case sales.StatusIssued:
-		if actor.CanApprove() {
-			addAction("void", http.MethodPost, "/void")
+	}
+	if actor.CanApprove() {
+		for _, action := range []sales.Action{sales.ActionAccept, sales.ActionReject, sales.ActionVoid} {
+			if record.Allows(action) {
+				addAction(string(action), http.MethodPost, "/"+string(action))
+			}
 		}
 	}
 	payments := make([]receiptPaymentJSON, len(record.PaymentSnapshots))

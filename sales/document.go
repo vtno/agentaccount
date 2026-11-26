@@ -51,6 +51,17 @@ func (s Status) Valid() bool {
 	}
 }
 
+type Action string
+
+const (
+	ActionUpdate  Action = "update"
+	ActionIssue   Action = "issue"
+	ActionAccept  Action = "accept"
+	ActionReject  Action = "reject"
+	ActionConvert Action = "convert"
+	ActionVoid    Action = "void"
+)
+
 type IssuerSnapshot struct {
 	LegalName        string
 	Address          string
@@ -139,6 +150,23 @@ type Document struct {
 	VoidReason            string
 }
 
+func (d Document) Allows(action Action) bool {
+	switch action {
+	case ActionUpdate:
+		return d.Status == StatusDraft && (d.Type == TypeQuotation || d.Type == TypeInvoice)
+	case ActionIssue:
+		return d.Status == StatusDraft
+	case ActionAccept, ActionReject:
+		return d.Type == TypeQuotation && d.Status == StatusSent
+	case ActionConvert:
+		return d.Type == TypeQuotation && d.Status == StatusAccepted
+	case ActionVoid:
+		return d.Type == TypeQuotation && d.Status == StatusSent || d.Type.Valid() && d.Type != TypeQuotation && d.Status == StatusIssued
+	default:
+		return false
+	}
+}
+
 func New(id string, actor party.Actor, input Draft, now time.Time) (Document, error) {
 	if !actor.CanPrepare() {
 		return Document{}, ErrPermission
@@ -167,10 +195,7 @@ func (d *Document) Edit(actor party.Actor, expectedVersion uint64, input Draft, 
 	if expectedVersion == 0 || expectedVersion != d.Version {
 		return ErrStaleVersion
 	}
-	if d.Status != StatusDraft {
-		return ErrInvalidTransition
-	}
-	if d.Type == TypeReceipt || d.Type == TypeTaxInvoice {
+	if !d.Allows(ActionUpdate) {
 		return ErrInvalidTransition
 	}
 	candidate := d.Clone()
@@ -228,7 +253,7 @@ func (d *Document) Issue(actor party.Actor, expectedVersion uint64, number strin
 	if err := d.checkVersion(expectedVersion); err != nil {
 		return err
 	}
-	if d.Status != StatusDraft {
+	if !d.Allows(ActionIssue) {
 		return ErrInvalidTransition
 	}
 	number = strings.TrimSpace(number)
@@ -275,7 +300,7 @@ func (d *Document) Accept(actor party.Actor, expectedVersion uint64, now time.Ti
 	if err := d.checkVersion(expectedVersion); err != nil {
 		return err
 	}
-	if d.Type != TypeQuotation || d.Status != StatusSent {
+	if !d.Allows(ActionAccept) {
 		return ErrInvalidTransition
 	}
 	d.Status = StatusAccepted
@@ -293,7 +318,7 @@ func (d *Document) Reject(actor party.Actor, expectedVersion uint64, reason stri
 	if err := d.checkVersion(expectedVersion); err != nil {
 		return err
 	}
-	if d.Type != TypeQuotation || d.Status != StatusSent {
+	if !d.Allows(ActionReject) {
 		return ErrInvalidTransition
 	}
 	reason = strings.TrimSpace(reason)
@@ -316,7 +341,7 @@ func (d *Document) Void(actor party.Actor, expectedVersion uint64, reason string
 	if err := d.checkVersion(expectedVersion); err != nil {
 		return err
 	}
-	if (d.Type == TypeQuotation && d.Status != StatusSent) || (d.Type != TypeQuotation && d.Status != StatusIssued) {
+	if !d.Allows(ActionVoid) {
 		return ErrInvalidTransition
 	}
 	reason = strings.TrimSpace(reason)
@@ -336,7 +361,7 @@ func NewInvoiceFromQuotation(id string, actor party.Actor, quotation Document, n
 	if !actor.CanPrepare() || actor.CompanyID != quotation.CompanyID {
 		return Document{}, ErrPermission
 	}
-	if quotation.Type != TypeQuotation || quotation.Status != StatusAccepted {
+	if !quotation.Allows(ActionConvert) {
 		return Document{}, ErrInvalidTransition
 	}
 	invoice, err := New(id, actor, Draft{

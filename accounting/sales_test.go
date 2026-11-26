@@ -14,9 +14,10 @@ import (
 )
 
 type fakeSalesStore struct {
-	records map[string]sales.Document
-	replays map[string]sales.Document
-	profile party.CompanyProfile
+	records         map[string]sales.Document
+	replays         map[string]sales.Document
+	profile         party.CompanyProfile
+	receiptPayments []sales.PaymentSnapshot
 }
 
 func (s *fakeSalesStore) Sale(_ context.Context, companyID, id string) (sales.Document, error) {
@@ -53,7 +54,7 @@ func (s *fakeSalesStore) SalesRelations(_ context.Context, _, _ string) ([]accou
 }
 
 func (s *fakeSalesStore) ReceiptPaymentSnapshots(_ context.Context, _, _ string, _ []string) ([]sales.PaymentSnapshot, error) {
-	return nil, nil
+	return append([]sales.PaymentSnapshot(nil), s.receiptPayments...), nil
 }
 
 func (s *fakeSalesStore) IssueSale(_ context.Context, _ party.Actor, _ string, _ uint64, _ string, _ sales.IssuerSnapshot, _ time.Time, _ accounting.AuditEvent, _ accounting.Idempotency) (sales.Document, error) {
@@ -143,5 +144,22 @@ func TestSalesIssueReadinessUsesCompanyProfile(t *testing.T) {
 	ready, err = service.CanIssue(context.Background(), actor, record)
 	if err != nil || !ready {
 		t.Fatalf("complete profile readiness = %v, %v", ready, err)
+	}
+}
+
+func TestReceiptPaymentOptionsUseRemainingCash(t *testing.T) {
+	store := &fakeSalesStore{receiptPayments: []sales.PaymentSnapshot{
+		{AllocationID: "remaining", Cash: money.THB(2500)},
+		{AllocationID: "reversed", Cash: 0},
+	}}
+	service := accounting.NewSales(store, nil, nil)
+	actor := party.Actor{UserID: "preparer", CompanyID: "company-1", Role: party.RolePreparer}
+	payments, err := service.ReceiptPaymentOptions(context.Background(), actor, "invoice-1", []string{"remaining", "reversed"})
+	if err != nil || len(payments) != 1 || payments[0].AllocationID != "remaining" || payments[0].Cash != money.THB(2500) {
+		t.Fatalf("receipt payment options = %+v, %v", payments, err)
+	}
+	actor.Role = party.RoleApprover
+	if _, err := service.ReceiptPaymentOptions(context.Background(), actor, "invoice-1", nil); !errors.Is(err, sales.ErrPermission) {
+		t.Fatalf("approver receipt payment options = %v", err)
 	}
 }

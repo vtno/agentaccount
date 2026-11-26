@@ -20,6 +20,21 @@ type PaymentSnapshot struct {
 	WithholdingReference string
 }
 
+func (p PaymentSnapshot) HasRemainingCash() bool {
+	return p.Cash > 0
+}
+
+func CanCreateFiscal(actor party.Actor, documentType Type) bool {
+	switch documentType {
+	case TypeReceipt:
+		return actor.CanPrepare()
+	case TypeTaxInvoice:
+		return actor.CanApprove()
+	default:
+		return false
+	}
+}
+
 type ReceiptDraft struct {
 	SourceInvoiceID string
 	AllocationIDs   []string
@@ -37,6 +52,9 @@ type TaxInvoiceDraft struct {
 }
 
 func NewReceipt(id string, actor party.Actor, input ReceiptDraft, source Document, payments []PaymentSnapshot, now time.Time) (Document, error) {
+	if !CanCreateFiscal(actor, TypeReceipt) {
+		return Document{}, ErrPermission
+	}
 	record, err := newFiscal(id, actor, input.SourceInvoiceID, input.DocumentDate, input.Reference, input.Remarks, source, now)
 	if err != nil {
 		return Document{}, err
@@ -57,7 +75,7 @@ func NewReceipt(id string, actor party.Actor, input ReceiptDraft, source Documen
 	for i, payment := range record.PaymentSnapshots {
 		if !selected[payment.AllocationID] || strings.TrimSpace(payment.AllocationID) == "" || strings.TrimSpace(payment.PaymentID) == "" ||
 			payment.PaymentDate.IsZero() || strings.TrimSpace(payment.Method) == "" || strings.TrimSpace(payment.PaymentReference) == "" ||
-			payment.Cash <= 0 || payment.ConfirmedWithholding < 0 || (payment.ConfirmedWithholding > 0 && strings.TrimSpace(payment.WithholdingReference) == "") {
+			!payment.HasRemainingCash() || payment.ConfirmedWithholding < 0 || (payment.ConfirmedWithholding > 0 && strings.TrimSpace(payment.WithholdingReference) == "") {
 			return Document{}, validationError(i, "payment_allocations", "payment allocation snapshot is invalid")
 		}
 	}
@@ -65,7 +83,7 @@ func NewReceipt(id string, actor party.Actor, input ReceiptDraft, source Documen
 }
 
 func NewTaxInvoice(id string, actor party.Actor, input TaxInvoiceDraft, source Document, now time.Time) (Document, error) {
-	if !actor.CanApprove() {
+	if !CanCreateFiscal(actor, TypeTaxInvoice) {
 		return Document{}, ErrPermission
 	}
 	if input.TaxDate.IsZero() {
@@ -81,12 +99,16 @@ func NewTaxInvoice(id string, actor party.Actor, input TaxInvoiceDraft, source D
 	return record, nil
 }
 
-func newFiscal(id string, actor party.Actor, sourceInvoiceID string, documentDate time.Time, reference, remarks string, source Document, now time.Time) (Document, error) {
-	if !actor.CanPrepare() && !actor.CanApprove() {
-		return Document{}, ErrPermission
-	}
+func ValidateFiscalSource(actor party.Actor, sourceInvoiceID string, source Document) error {
 	if actor.CompanyID != source.CompanyID || source.Type != TypeInvoice || source.Status != StatusIssued || source.ID != strings.TrimSpace(sourceInvoiceID) {
-		return Document{}, validationError(-1, "source_invoice_id", "source must be a same-company issued invoice")
+		return validationError(-1, "source_invoice_id", "source must be a same-company issued invoice")
+	}
+	return nil
+}
+
+func newFiscal(id string, actor party.Actor, sourceInvoiceID string, documentDate time.Time, reference, remarks string, source Document, now time.Time) (Document, error) {
+	if err := ValidateFiscalSource(actor, sourceInvoiceID, source); err != nil {
+		return Document{}, err
 	}
 	record := Document{
 		ID: strings.TrimSpace(id), CompanyID: actor.CompanyID, Version: 1, Status: StatusDraft,

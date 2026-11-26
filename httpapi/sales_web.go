@@ -316,7 +316,7 @@ func (s *Server) webSaleEdit(w http.ResponseWriter, r *http.Request, current ses
 		s.webError(w, r, current, err)
 		return
 	}
-	if record.Status != sales.StatusDraft || record.Type == sales.TypeReceipt || record.Type == sales.TypeTaxInvoice {
+	if !record.Allows(sales.ActionUpdate) {
 		s.render(w, http.StatusConflict, "error", pageData{Actor: current.actor, CSRF: current.csrf, Section: "sales", Error: fmt.Sprintf("Only quotation and invoice drafts can be edited. Current state is %s %s at version %d.", record.Type, record.Status, record.Version)})
 		return
 	}
@@ -557,7 +557,7 @@ func salesEditorFieldErrors(err error) map[string]string {
 		return nil
 	}
 	field := validation.Field
-	if validation.Line >= 0 {
+	if validation.Line >= 0 && validation.Field != "payment_allocations" {
 		field = fmt.Sprintf("line_%d_%s", validation.Line, validation.Field)
 	}
 	return map[string]string{field: err.Error()}
@@ -653,19 +653,7 @@ func (s *Server) webSalesAction(w http.ResponseWriter, r *http.Request, current 
 }
 
 func salesActionValid(record sales.Document, action string) bool {
-	switch action {
-	case "issue":
-		return record.Status == sales.StatusDraft
-	case "accept", "reject", "void":
-		quotation := record.Type == sales.TypeQuotation && record.Status == sales.StatusSent
-		issued := record.Status == sales.StatusIssued && action == "void" &&
-			(record.Type == sales.TypeInvoice || record.Type == sales.TypeReceipt || record.Type == sales.TypeTaxInvoice)
-		return quotation || issued
-	case "convert":
-		return record.Type == sales.TypeQuotation && record.Status == sales.StatusAccepted
-	default:
-		return false
-	}
+	return record.Allows(sales.Action(action))
 }
 
 func (s *Server) renderSalesAction(w http.ResponseWriter, r *http.Request, status int, current session, record sales.Document, action string, input salesActionForm, validation error) {

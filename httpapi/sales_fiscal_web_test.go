@@ -42,7 +42,8 @@ func TestWebFiscalDocumentWorkflowsAndPermissions(t *testing.T) {
 	assertBodyContains(t, list, "1 matching sales documents", `data-sales-id="`+strings.TrimPrefix(receiptPath, "/sales/")+`"`)
 
 	issuePage := webRequest(t, handler, http.MethodGet, receiptPath+"/issue", owner, nil)
-	assertBodyContains(t, issuePage, "issue receipt", `id="sales-issue-form"`)
+	assertBodyContains(t, issuePage, "issue receipt", `id="sales-issue-form"`, "Actual cash received", `id="sales-issue-total">100.00 THB`,
+		"Confirmed withholding", `id="sales-issue-withholding">0.00 THB`, "Source invoice gross")
 	issued := webRequest(t, handler, http.MethodPost, receiptPath+"/issue", owner, url.Values{
 		"csrf": {extractCSRF(t, issuePage.Body.String())}, "version": {"1"}, "idempotency_key": {"fiscal-web-receipt-issue"}, "number": {"RC-WEB-001"},
 	})
@@ -50,7 +51,7 @@ func TestWebFiscalDocumentWorkflowsAndPermissions(t *testing.T) {
 		t.Fatalf("web receipt issue = %d %s", issued.Code, issued.Body.String())
 	}
 	voidPage := webRequest(t, handler, http.MethodGet, receiptPath+"/void", owner, nil)
-	assertBodyContains(t, voidPage, "void receipt", `id="sales-void-form"`)
+	assertBodyContains(t, voidPage, "void receipt", `id="sales-void-form"`, "Actual cash received", `id="sales-void-total">100.00 THB`)
 	voided := webRequest(t, handler, http.MethodPost, receiptPath+"/void", owner, url.Values{
 		"csrf": {extractCSRF(t, voidPage.Body.String())}, "version": {"2"}, "idempotency_key": {"fiscal-web-receipt-void"}, "reason": {"Browser fiscal correction"},
 	})
@@ -133,7 +134,7 @@ func TestWebFiscalValidationAndIdempotencyRecovery(t *testing.T) {
 	if invalid.Code != http.StatusBadRequest {
 		t.Fatalf("invalid web allocation = %d %s", invalid.Code, invalid.Body.String())
 	}
-	assertBodyContains(t, invalid, "PRESERVE-ME", "payment allocation")
+	assertBodyContains(t, invalid, "PRESERVE-ME", "payment allocation", `id="error-payment_allocations"`, `aria-describedby="error-payment_allocations"`)
 
 	values.Set("allocation_ids", allocation["id"].(string))
 	values.Set("idempotency_key", "fiscal-web-valid")

@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -44,23 +45,7 @@ func (s *Server) apiCreateFiscal(w http.ResponseWriter, r *http.Request, actor p
 		s.writeSalesDecodeError(w, r, actor, "", err)
 		return
 	}
-	var record sales.Document
-	switch documentType {
-	case sales.TypeReceipt:
-		var draft sales.ReceiptDraft
-		draft, err = toReceiptDraft(input)
-		if err == nil {
-			record, err = s.sales.CreateReceipt(r.Context(), actor, draft, key)
-		}
-	case sales.TypeTaxInvoice:
-		var draft sales.TaxInvoiceDraft
-		draft, err = toTaxInvoiceDraft(input)
-		if err == nil {
-			record, err = s.sales.CreateTaxInvoice(r.Context(), actor, draft, key)
-		}
-	default:
-		err = sales.NewValidationError(-1, "type", fmt.Errorf("%w: unsupported fiscal document type", sales.ErrInvalid))
-	}
+	record, err := s.createFiscal(r.Context(), actor, documentType, input, key)
 	if err != nil {
 		s.writeServiceError(w, r, actor, "", err)
 		return
@@ -71,6 +56,25 @@ func (s *Server) apiCreateFiscal(w http.ResponseWriter, r *http.Request, actor p
 		return
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{"sales_document": result})
+}
+
+func (s *Server) createFiscal(ctx context.Context, actor party.Actor, documentType sales.Type, input fiscalDraftJSON, key string) (sales.Document, error) {
+	switch documentType {
+	case sales.TypeReceipt:
+		draft, err := toReceiptDraft(input)
+		if err != nil {
+			return sales.Document{}, err
+		}
+		return s.sales.CreateReceipt(ctx, actor, draft, key)
+	case sales.TypeTaxInvoice:
+		draft, err := toTaxInvoiceDraft(input)
+		if err != nil {
+			return sales.Document{}, err
+		}
+		return s.sales.CreateTaxInvoice(ctx, actor, draft, key)
+	default:
+		return sales.Document{}, sales.NewValidationError(-1, "type", fmt.Errorf("%w: unsupported fiscal document type", sales.ErrInvalid))
+	}
 }
 
 func decodeFiscalDraft(r *http.Request) (fiscalDraftJSON, error) {

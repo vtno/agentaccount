@@ -90,6 +90,12 @@ func TestRealFiscalCLIThroughHTTP(t *testing.T) {
 	if receipt["status"] != "void" || receipt["void_reason"] != "CLI receipt correction" {
 		t.Fatalf("receipt void = %+v", receipt)
 	}
+	code, body, stdout, stderr = run("prep", "", "receipt", "audit", receiptID, "--output", "json")
+	events := body["audit_events"].([]any)
+	if code != 0 || stderr != "" || len(events) != 3 || events[0].(map[string]any)["action"] != "sales.create_receipt" ||
+		events[1].(map[string]any)["action"] != "sales.issue" || events[2].(map[string]any)["action"] != "sales.void" {
+		t.Fatalf("receipt audit = %d %+v %s", code, body, stderr)
+	}
 
 	taxJSON := fmt.Sprintf(`{"source_invoice_id":%q,"document_date":"2026-11-16","tax_date":"2026-11-15","reference":"CLI-TAX","remarks":"Fictional CLI tax invoice"}`, invoiceID)
 	code, body, taxOutput, stderr := run("appr", taxJSON, "tax-invoice", "create", "--input", "-", "--idempotency-key", "cli-fiscal-tax-create")
@@ -115,6 +121,12 @@ func TestRealFiscalCLIThroughHTTP(t *testing.T) {
 	taxInvoice = requireSalesCLISuccess(t, code, body, stdout, stderr)
 	if taxInvoice["status"] != "void" || taxInvoice["void_reason"] != "CLI tax correction" {
 		t.Fatalf("tax void = %+v", taxInvoice)
+	}
+	code, body, stdout, stderr = run("prep", "", "tax-invoice", "audit", taxID)
+	events = body["audit_events"].([]any)
+	if code != 0 || stderr != "" || len(events) != 3 || events[0].(map[string]any)["action"] != "sales.create_tax_invoice" ||
+		events[2].(map[string]any)["action"] != "sales.void" {
+		t.Fatalf("tax audit = %d %+v %s", code, body, stderr)
 	}
 
 	code, _, stdout, stderr = run("prep", taxJSON, "tax-invoice", "create", "--input", "-", "--idempotency-key", "cli-fiscal-tax-denied")

@@ -7,8 +7,6 @@ import (
 	"strings"
 
 	"agentaccount/accounting"
-	"agentaccount/party"
-	"agentaccount/payment"
 	"agentaccount/sales"
 )
 
@@ -26,7 +24,7 @@ type receiptAllocationOption struct {
 }
 
 func (s *Server) webFiscalNew(w http.ResponseWriter, r *http.Request, current session, documentType sales.Type) {
-	if !fiscalCreateAllowed(current.actor, documentType) {
+	if !sales.CanCreateFiscal(current.actor, documentType) {
 		fiscalPermissionError(w, documentType)
 		return
 	}
@@ -35,7 +33,7 @@ func (s *Server) webFiscalNew(w http.ResponseWriter, r *http.Request, current se
 }
 
 func (s *Server) webFiscalCreate(w http.ResponseWriter, r *http.Request, current session, documentType sales.Type) {
-	if !fiscalCreateAllowed(current.actor, documentType) {
+	if !sales.CanCreateFiscal(current.actor, documentType) {
 		fiscalPermissionError(w, documentType)
 		return
 	}
@@ -48,24 +46,8 @@ func (s *Server) webFiscalCreate(w http.ResponseWriter, r *http.Request, current
 	var err error
 	if strings.TrimSpace(r.Form.Get("idempotency_key")) == "" {
 		err = sales.NewValidationError(-1, "idempotency_key", fmt.Errorf("%w: an idempotency key is required", sales.ErrInvalid))
-	}
-	switch documentType {
-	case sales.TypeReceipt:
-		var draft sales.ReceiptDraft
-		if err == nil {
-			draft, err = toReceiptDraft(input)
-		}
-		if err == nil {
-			record, err = s.sales.CreateReceipt(r.Context(), current.actor, draft, r.Form.Get("idempotency_key"))
-		}
-	case sales.TypeTaxInvoice:
-		var draft sales.TaxInvoiceDraft
-		if err == nil {
-			draft, err = toTaxInvoiceDraft(input)
-		}
-		if err == nil {
-			record, err = s.sales.CreateTaxInvoice(r.Context(), current.actor, draft, r.Form.Get("idempotency_key"))
-		}
+	} else {
+		record, err = s.createFiscal(r.Context(), current.actor, documentType, input, r.Form.Get("idempotency_key"))
 	}
 	if err == nil {
 		redirectWeb(w, r, "/sales/"+record.ID)
@@ -77,13 +59,6 @@ func (s *Server) webFiscalCreate(w http.ResponseWriter, r *http.Request, current
 		err = errors.New("the fiscal draft was not created because this idempotency key was already used for another request; your values are preserved for review with a new idempotency key")
 	}
 	s.renderFiscalEditor(w, r, status, current, documentType, input, err)
-}
-
-func fiscalCreateAllowed(actor party.Actor, documentType sales.Type) bool {
-	if documentType == sales.TypeTaxInvoice {
-		return actor.CanApprove()
-	}
-	return actor.CanPrepare()
 }
 
 func fiscalPermissionError(w http.ResponseWriter, documentType sales.Type) {
@@ -108,17 +83,27 @@ func (s *Server) renderFiscalEditor(w http.ResponseWriter, r *http.Request, stat
 	}
 	if input.SourceInvoiceID != "" {
 		record, err := s.sales.Get(r.Context(), current.actor, input.SourceInvoiceID)
-		if err == nil && (record.Type != sales.TypeInvoice || record.Status != sales.StatusIssued) {
-			err = fmt.Errorf("%w: only an issued invoice can source a receipt or tax invoice", sales.ErrInvalidTransition)
+		if err == nil {
+			err = sales.ValidateFiscalSource(current.actor, input.SourceInvoiceID, record)
 		}
 		if err == nil {
 			data.FiscalInvoice, err = s.fromSales(r.Context(), record, current.actor)
 		}
 		if err == nil && documentType == sales.TypeReceipt && s.incomingPayments != nil {
-			var history []payment.Payment
-			history, err = s.incomingPayments.History(r.Context(), current.actor, record.ID)
+			history, historyErr := s.incomingPayments.History(r.Context(), current.actor, record.ID)
+			err = historyErr
+			var allocationIDs []string
+			for _, payment := range history {
+				for _, allocation := range payment.Allocations {
+					if allocation.Document.ID == record.ID {
+						allocationIDs = append(allocationIDs, allocation.ID)
+					}
+				}
+			}
 			if err == nil {
-				data.ReceiptAllocations = receiptAllocationOptions(history, record.ID, input.AllocationIDs)
+				var payments []sales.PaymentSnapshot
+				payments, err = s.sales.ReceiptPaymentOptions(r.Context(), current.actor, record.ID, allocationIDs)
+				data.ReceiptAllocations = receiptAllocationOptions(payments, input.AllocationIDs)
 			}
 		}
 		if err != nil && validation == nil {
@@ -129,35 +114,18 @@ func (s *Server) renderFiscalEditor(w http.ResponseWriter, r *http.Request, stat
 	s.render(w, status, "fiscal-editor", data)
 }
 
-func receiptAllocationOptions(history []payment.Payment, invoiceID string, selectedIDs []string) []receiptAllocationOption {
+func receiptAllocationOptions(payments []sales.PaymentSnapshot, selectedIDs []string) []receiptAllocationOption {
 	selected := make(map[string]bool, len(selectedIDs))
 	for _, id := range selectedIDs {
 		selected[id] = true
 	}
-	var result []receiptAllocationOption
-	for _, record := range history {
-		for _, allocation := range record.Allocations {
-			if allocation.Document.ID != invoiceID {
-				continue
-			}
-			cash, withholding := allocation.Cash, allocation.ConfirmedWithholding
-			if record.Reversal != nil {
-				for _, reversal := range record.Reversal.Allocations {
-					if reversal.ID == allocation.ID {
-						cash += reversal.Cash
-						withholding += reversal.ConfirmedWithholding
-					}
-				}
-			}
-			if cash <= 0 {
-				continue
-			}
-			result = append(result, receiptAllocationOption{
-				ID: allocation.ID, PaymentID: record.ID, PaymentDate: localDate(record.PaymentDate), Method: record.Method,
-				PaymentAccountID: record.PaymentAccountID, PaymentReference: record.Reference, Cash: cash.String(),
-				ConfirmedWithholding: withholding.String(), WithholdingReference: allocation.WithholdingReference, Selected: selected[allocation.ID],
-			})
-		}
+	result := make([]receiptAllocationOption, 0, len(payments))
+	for _, payment := range payments {
+		result = append(result, receiptAllocationOption{
+			ID: payment.AllocationID, PaymentID: payment.PaymentID, PaymentDate: localDate(payment.PaymentDate), Method: payment.Method,
+			PaymentAccountID: payment.PaymentAccountID, PaymentReference: payment.PaymentReference, Cash: payment.Cash.String(),
+			ConfirmedWithholding: payment.ConfirmedWithholding.String(), WithholdingReference: payment.WithholdingReference, Selected: selected[payment.AllocationID],
+		})
 	}
 	return result
 }

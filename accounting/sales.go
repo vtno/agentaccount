@@ -90,7 +90,7 @@ func (s *Sales) Create(ctx context.Context, actor party.Actor, input sales.Draft
 }
 
 func (s *Sales) CreateReceipt(ctx context.Context, actor party.Actor, input sales.ReceiptDraft, idempotencyKey string) (sales.Document, error) {
-	if !actor.CanPrepare() {
+	if !sales.CanCreateFiscal(actor, sales.TypeReceipt) {
 		return sales.Document{}, sales.ErrPermission
 	}
 	idempotency := makeIdempotency(actor.CompanyID, idempotencyKey, "sales.create_receipt", input)
@@ -120,8 +120,25 @@ func (s *Sales) CreateReceipt(ctx context.Context, actor party.Actor, input sale
 	return s.store.CreateSale(ctx, record, SalesRegistryFor(record), event, idempotency)
 }
 
+func (s *Sales) ReceiptPaymentOptions(ctx context.Context, actor party.Actor, sourceInvoiceID string, allocationIDs []string) ([]sales.PaymentSnapshot, error) {
+	if !sales.CanCreateFiscal(actor, sales.TypeReceipt) {
+		return nil, sales.ErrPermission
+	}
+	payments, err := s.store.ReceiptPaymentSnapshots(ctx, actor.CompanyID, sourceInvoiceID, allocationIDs)
+	if err != nil {
+		return nil, err
+	}
+	result := make([]sales.PaymentSnapshot, 0, len(payments))
+	for _, payment := range payments {
+		if payment.HasRemainingCash() {
+			result = append(result, payment)
+		}
+	}
+	return result, nil
+}
+
 func (s *Sales) CreateTaxInvoice(ctx context.Context, actor party.Actor, input sales.TaxInvoiceDraft, idempotencyKey string) (sales.Document, error) {
-	if !actor.CanApprove() {
+	if !sales.CanCreateFiscal(actor, sales.TypeTaxInvoice) {
 		return sales.Document{}, sales.ErrPermission
 	}
 	idempotency := makeIdempotency(actor.CompanyID, idempotencyKey, "sales.create_tax_invoice", input)

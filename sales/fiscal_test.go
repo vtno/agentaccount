@@ -42,6 +42,11 @@ func TestReceiptCopiesInvoiceAndExactAllocationSnapshots(t *testing.T) {
 	if receipt.SourceInvoiceNumber != "INV-1" || receipt.ReceivedCash() != money.THB(10000) || receipt.ReceivedWithholding() != money.THB(700) || receipt.TotalSnapshot.Gross != 0 {
 		t.Fatalf("receipt = %+v", receipt)
 	}
+	approver := actor
+	approver.Role = party.RoleApprover
+	if _, err := sales.NewReceipt("receipt-approver", approver, sales.ReceiptDraft{SourceInvoiceID: source.ID, AllocationIDs: []string{"allocation-1"}, DocumentDate: time.Date(2026, 11, 22, 0, 0, 0, 0, time.UTC)}, source, payments, time.Now()); !errors.Is(err, sales.ErrPermission) {
+		t.Fatalf("approver receipt = %v", err)
+	}
 	if _, err := sales.NewReceipt("receipt-2", actor, sales.ReceiptDraft{SourceInvoiceID: source.ID, AllocationIDs: []string{"invented"}, DocumentDate: time.Date(2026, 11, 22, 0, 0, 0, 0, time.UTC)}, source, payments, time.Now()); !errors.Is(err, sales.ErrInvalid) {
 		t.Fatalf("invented allocation = %v", err)
 	}
