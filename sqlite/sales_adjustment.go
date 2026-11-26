@@ -24,7 +24,21 @@ func validateAdjustmentSaleTx(ctx context.Context, tx *sql.Tx, record sales.Docu
 	if err != nil {
 		return err
 	}
-	return record.ValidateAdjustmentSource(source)
+	if err := record.ValidateAdjustmentSource(source); err != nil {
+		return err
+	}
+	if source.Type != sales.TypeTaxInvoice {
+		return nil
+	}
+	var rootType, rootStatus string
+	err = tx.QueryRowContext(ctx, `SELECT root.type, root.status FROM sales_document_relations r
+		JOIN sales_documents root ON root.company_id = r.company_id AND root.id = r.target_document_id
+		WHERE r.company_id = ? AND r.source_document_id = ? AND r.relation_type = 'references' AND root.id = ?`,
+		record.CompanyID, source.ID, source.SourceInvoiceID).Scan(&rootType, &rootStatus)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && (rootType != string(sales.TypeInvoice) || rootStatus != string(sales.StatusIssued))) {
+		return sales.NewValidationError(-1, "source_document_id", fmt.Errorf("%w: tax invoice source must reference an issued root invoice", sales.ErrInvalid))
+	}
+	return err
 }
 
 func validateAdjustmentSourceVoidTx(ctx context.Context, tx *sql.Tx, record sales.Document) error {
@@ -33,11 +47,17 @@ func validateAdjustmentSourceVoidTx(ctx context.Context, tx *sql.Tx, record sale
 	}
 	var active bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
-		SELECT 1 FROM sales_document_relations r
-		JOIN sales_documents adjustment ON adjustment.company_id = r.company_id AND adjustment.id = r.source_document_id
-		WHERE r.company_id = ? AND r.target_document_id = ? AND r.relation_type = 'adjusts'
+		SELECT 1 FROM sales_document_relations adjusts
+		JOIN sales_documents adjustment ON adjustment.company_id = adjusts.company_id AND adjustment.id = adjusts.source_document_id
+		WHERE adjusts.company_id = ? AND adjusts.relation_type = 'adjusts'
 			AND adjustment.type IN ('credit_note', 'debit_note') AND adjustment.status = 'issued'
-	)`, record.CompanyID, record.ID).Scan(&active); err != nil {
+			AND (adjusts.target_document_id = ? OR EXISTS (
+				SELECT 1 FROM sales_document_relations fiscal
+				JOIN sales_documents source ON source.company_id = fiscal.company_id AND source.id = fiscal.source_document_id
+				WHERE fiscal.company_id = adjusts.company_id AND fiscal.source_document_id = adjusts.target_document_id
+					AND fiscal.target_document_id = ? AND fiscal.relation_type = 'references' AND source.type = 'tax_invoice'
+			))
+	)`, record.CompanyID, record.ID, record.ID).Scan(&active); err != nil {
 		return err
 	}
 	if active {

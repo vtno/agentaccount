@@ -467,3 +467,136 @@ func TestSalesAdjustmentAfterSourceDueDateRoundTrip(t *testing.T) {
 		t.Fatalf("after-due issued round trip = %+v, %v", loaded, err)
 	}
 }
+
+func salesAdjustmentTaxChain(t *testing.T, prefix string) (*Store, *accounting.Sales, party.Actor, party.Actor, sales.Document, sales.Document) {
+	t.Helper()
+	ctx := context.Background()
+	store, service, preparer, approver, input := salesLifecycleFixture(t)
+	input.Type = sales.TypeInvoice
+	invoice, err := service.Create(ctx, preparer, input, prefix+"-invoice-create")
+	if err != nil {
+		t.Fatal(err)
+	}
+	invoice, err = service.Issue(ctx, preparer, invoice.ID, 1, "", "", prefix+"-invoice-issue")
+	if err != nil {
+		t.Fatal(err)
+	}
+	taxInvoice, err := service.CreateTaxInvoice(ctx, approver, sales.TaxInvoiceDraft{SourceInvoiceID: invoice.ID, DocumentDate: testTime, TaxDate: testTime}, prefix+"-tax-create")
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := party.Actor{UserID: "owner", CompanyID: approver.CompanyID, Role: party.RoleOwner}
+	taxInvoice, err = service.Issue(ctx, owner, taxInvoice.ID, 1, "", "", prefix+"-tax-issue")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return store, service, preparer, approver, invoice, taxInvoice
+}
+
+func TestSalesAdjustmentChainBlocksRootInvoiceVoid(t *testing.T) {
+	ctx := context.Background()
+	store, service, preparer, approver, invoice, taxInvoice := salesAdjustmentTaxChain(t, "chain-root-void")
+	debit, err := service.CreateAdjustment(ctx, preparer, salesAdjustmentDraft(t, sales.TypeDebitNote, taxInvoice, money.THB(1000)), "chain-root-debit-create")
+	if err != nil {
+		t.Fatal(err)
+	}
+	debit, err = service.Issue(ctx, preparer, debit.ID, 1, "", "", "chain-root-debit-issue")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rootVoidKey := "chain-root-invoice-void"
+	if _, err := service.Void(ctx, approver, invoice.ID, 2, "Root invoice cancelled", rootVoidKey); !errors.Is(err, sales.ErrInvalidTransition) {
+		t.Fatalf("root invoice void with downstream debit = %v", err)
+	}
+	unchanged, err := service.Get(ctx, preparer, invoice.ID)
+	if err != nil || !reflect.DeepEqual(unchanged, invoice) {
+		t.Fatalf("rejected root void changed invoice = %+v, %v", unchanged, err)
+	}
+	events, err := service.Audit(ctx, approver, invoice.ID)
+	if err != nil || len(events) != 2 {
+		t.Fatalf("rejected root void audit = %+v, %v", events, err)
+	}
+	var voidKeys int
+	if err := store.db.QueryRow(`SELECT COUNT(*) FROM idempotency_keys WHERE company_id = ? AND key = ?`, preparer.CompanyID, rootVoidKey).Scan(&voidKeys); err != nil || voidKeys != 0 {
+		t.Fatalf("rejected root void idempotency keys = %d, %v", voidKeys, err)
+	}
+	var registryStatus, registryNumber string
+	var registryVersion uint64
+	if err := store.db.QueryRow(`SELECT status, document_number, source_revision FROM registry_entries
+		WHERE company_id = ? AND record_type = 'sales_document' AND record_id = ?`, preparer.CompanyID, invoice.ID).Scan(&registryStatus, &registryNumber, &registryVersion); err != nil ||
+		registryStatus != string(sales.StatusIssued) || registryNumber != invoice.Number || registryVersion != 2 {
+		t.Fatalf("rejected root void registry = %s/%s/%d, %v", registryStatus, registryNumber, registryVersion, err)
+	}
+	signed, err := debit.SignedAdjustmentTotals()
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, err := service.IssuedTotal(ctx, preparer, nil, nil)
+	if err != nil || report.Count != 2 || report.Totals.Gross != invoice.TotalSnapshot.Gross+signed.Gross {
+		t.Fatalf("recognition after rejected root void = %+v, %v", report, err)
+	}
+	if _, err := service.Void(ctx, approver, debit.ID, 2, "Incorrect debit", "chain-root-debit-void"); err != nil {
+		t.Fatal(err)
+	}
+	voided, err := service.Void(ctx, approver, invoice.ID, 2, "Root invoice cancelled", rootVoidKey)
+	if err != nil || voided.Status != sales.StatusVoid || voided.Number != invoice.Number {
+		t.Fatalf("root invoice void after debit void = %+v, %v", voided, err)
+	}
+	report, err = service.IssuedTotal(ctx, preparer, nil, nil)
+	if err != nil || report.Count != 0 || report.Totals != (sales.Totals{}) {
+		t.Fatalf("recognition after debit and root voids = %+v, %v", report, err)
+	}
+}
+
+func TestSalesAdjustmentTaxSourceRevalidatesRootInvoice(t *testing.T) {
+	ctx := context.Background()
+	store, service, preparer, approver, invoice, taxInvoice := salesAdjustmentTaxChain(t, "chain-root-revalidate")
+	credit, err := service.CreateAdjustment(ctx, preparer, salesAdjustmentDraft(t, sales.TypeCreditNote, taxInvoice, money.THB(1000)), "chain-root-credit-create")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Void(ctx, approver, invoice.ID, 2, "Root invoice cancelled", "chain-root-revalidate-invoice-void"); err != nil {
+		t.Fatal(err)
+	}
+	createKey := "chain-root-after-void-create"
+	if _, err := service.CreateAdjustment(ctx, preparer, salesAdjustmentDraft(t, sales.TypeDebitNote, taxInvoice, money.THB(1000)), createKey); !errors.Is(err, sales.ErrInvalid) {
+		t.Fatalf("create adjustment with void root invoice = %v", err)
+	}
+	var adjustmentDocuments, createEvents, createKeys int
+	if err := store.db.QueryRow(`SELECT
+		(SELECT COUNT(*) FROM sales_documents WHERE company_id = ? AND type IN ('credit_note', 'debit_note')),
+		(SELECT COUNT(*) FROM audit_events WHERE company_id = ? AND action = 'sales.create_adjustment'),
+		(SELECT COUNT(*) FROM idempotency_keys WHERE company_id = ? AND key = ?)`,
+		preparer.CompanyID, preparer.CompanyID, preparer.CompanyID, createKey).Scan(&adjustmentDocuments, &createEvents, &createKeys); err != nil ||
+		adjustmentDocuments != 1 || createEvents != 1 || createKeys != 0 {
+		t.Fatalf("failed create effects = documents %d, audits %d, keys %d, %v", adjustmentDocuments, createEvents, createKeys, err)
+	}
+	issueKey := "chain-root-after-void-issue"
+	if _, err := service.Issue(ctx, preparer, credit.ID, 1, "", "", issueKey); !errors.Is(err, sales.ErrInvalid) {
+		t.Fatalf("issue adjustment with void root invoice = %v", err)
+	}
+	unchanged, err := service.Get(ctx, preparer, credit.ID)
+	if err != nil || unchanged.Status != sales.StatusDraft || unchanged.Version != 1 || unchanged.Number != "" {
+		t.Fatalf("failed issue changed adjustment = %+v, %v", unchanged, err)
+	}
+	var registryStatus, registryNumber string
+	var registryVersion uint64
+	if err := store.db.QueryRow(`SELECT status, document_number, source_revision FROM registry_entries
+		WHERE company_id = ? AND record_type = 'sales_document' AND record_id = ?`, preparer.CompanyID, credit.ID).Scan(&registryStatus, &registryNumber, &registryVersion); err != nil ||
+		registryStatus != string(sales.StatusDraft) || registryNumber != "" || registryVersion != 1 {
+		t.Fatalf("failed issue registry = %s/%s/%d, %v", registryStatus, registryNumber, registryVersion, err)
+	}
+	var issueEvents, issueKeys, sequences int
+	if err := store.db.QueryRow(`SELECT
+		(SELECT COUNT(*) FROM audit_events WHERE company_id = ? AND aggregate_id = ? AND action = 'sales.issue'),
+		(SELECT COUNT(*) FROM idempotency_keys WHERE company_id = ? AND key = ?),
+		(SELECT COUNT(*) FROM numbering_sequences WHERE company_id = ? AND document_type = 'credit_note')`,
+		preparer.CompanyID, credit.ID, preparer.CompanyID, issueKey, preparer.CompanyID).Scan(&issueEvents, &issueKeys, &sequences); err != nil ||
+		issueEvents != 0 || issueKeys != 0 || sequences != 0 {
+		t.Fatalf("failed issue effects = audits %d, keys %d, sequences %d, %v", issueEvents, issueKeys, sequences, err)
+	}
+	report, err := service.IssuedTotal(ctx, preparer, nil, nil)
+	if err != nil || report.Count != 0 || report.Totals != (sales.Totals{}) {
+		t.Fatalf("recognition with void root and draft adjustment = %+v, %v", report, err)
+	}
+}
