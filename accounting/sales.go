@@ -40,9 +40,15 @@ type SalesPage struct {
 	TotalPages int
 }
 
+type IssuedSalesReport struct {
+	Count  int
+	Totals sales.Totals
+}
+
 type SalesStore interface {
 	Sale(ctx context.Context, companyID, id string) (sales.Document, error)
 	ListSales(ctx context.Context, companyID string, filter SalesFilter) (SalesPage, error)
+	IssuedSalesTotal(ctx context.Context, companyID string, from, to *time.Time) (IssuedSalesReport, error)
 	SalesRelations(ctx context.Context, companyID, sourceDocumentID string) ([]SalesRelation, error)
 	AuditEvents(ctx context.Context, companyID, id string) ([]AuditEvent, error)
 	CompanyProfile(ctx context.Context, companyID string) (party.CompanyProfile, error)
@@ -164,6 +170,34 @@ func (s *Sales) CreateTaxInvoice(ctx context.Context, actor party.Actor, input s
 	return s.store.CreateSale(ctx, record, SalesRegistryFor(record), event, idempotency)
 }
 
+func (s *Sales) CreateAdjustment(ctx context.Context, actor party.Actor, input sales.AdjustmentDraft, idempotencyKey string) (sales.Document, error) {
+	if !actor.CanPrepare() {
+		return sales.Document{}, sales.ErrPermission
+	}
+	idempotency := makeIdempotency(actor.CompanyID, idempotencyKey, "sales.create_adjustment", input)
+	if replay, ok, err := s.store.FindIdempotentSale(ctx, actor.CompanyID, idempotency); err != nil || ok {
+		return replay, err
+	}
+	source, err := s.store.Sale(ctx, actor.CompanyID, input.SourceDocumentID)
+	if err != nil {
+		return sales.Document{}, err
+	}
+	id, err := s.ids.NewID()
+	if err != nil {
+		return sales.Document{}, fmt.Errorf("generate sales adjustment ID: %w", err)
+	}
+	record, err := sales.NewAdjustment(id, actor, input, source, s.clock.Now())
+	if err != nil {
+		return sales.Document{}, err
+	}
+	event, err := s.salesAudit(actor, record, "sales.create_adjustment", MaterialState{}, MaterialSales(record), idempotency.Key)
+	if err != nil {
+		return sales.Document{}, err
+	}
+	event.Reason = record.AdjustmentReason
+	return s.store.CreateSale(ctx, record, SalesRegistryFor(record), event, idempotency)
+}
+
 func (s *Sales) Get(ctx context.Context, actor party.Actor, id string) (sales.Document, error) {
 	if !actor.Authenticated() {
 		return sales.Document{}, sales.ErrPermission
@@ -176,7 +210,7 @@ func (s *Sales) List(ctx context.Context, actor party.Actor, filter SalesFilter)
 		return SalesPage{}, sales.ErrPermission
 	}
 	if filter.Type != nil && !filter.Type.Valid() {
-		return SalesPage{}, sales.NewValidationError(-1, "type", fmt.Errorf("%w: type must be quotation, invoice, receipt, or tax_invoice", sales.ErrInvalid))
+		return SalesPage{}, sales.NewValidationError(-1, "type", fmt.Errorf("%w: type must be quotation, invoice, receipt, tax_invoice, credit_note, or debit_note", sales.ErrInvalid))
 	}
 	if filter.Status != nil && !filter.Status.Valid() {
 		return SalesPage{}, sales.NewValidationError(-1, "status", fmt.Errorf("%w: status is invalid", sales.ErrInvalid))
@@ -205,6 +239,16 @@ func (s *Sales) List(ctx context.Context, actor party.Actor, filter SalesFilter)
 	filter.Customer = strings.TrimSpace(filter.Customer)
 	filter.Project = strings.TrimSpace(filter.Project)
 	return s.store.ListSales(ctx, actor.CompanyID, filter)
+}
+
+func (s *Sales) IssuedTotal(ctx context.Context, actor party.Actor, from, to *time.Time) (IssuedSalesReport, error) {
+	if !actor.Authenticated() {
+		return IssuedSalesReport{}, sales.ErrPermission
+	}
+	if from != nil && to != nil && to.Before(*from) {
+		return IssuedSalesReport{}, sales.NewValidationError(-1, "to", fmt.Errorf("%w: to date must not precede from date", sales.ErrInvalid))
+	}
+	return s.store.IssuedSalesTotal(ctx, actor.CompanyID, from, to)
 }
 
 func (s *Sales) Audit(ctx context.Context, actor party.Actor, id string) ([]AuditEvent, error) {
@@ -425,12 +469,17 @@ func MaterialSales(record sales.Document) MaterialState {
 	}
 	lines := make([]MaterialLine, len(record.Lines))
 	for i, line := range record.Lines {
-		lines[i] = MaterialLine{
-			Number: line.Number, Description: line.Description, Quantity: line.Quantity.String(), Unit: line.Unit,
-			UnitPrice: line.UnitPrice.String(), UnitPriceSet: line.UnitPriceSet || line.UnitPrice != 0,
-			Discount: line.Discount.String(), VATTreatment: string(line.VATTreatment), VATRate: line.VATRate.String(),
-			VATRateSet: line.VATRateSet || line.VATRate != 0, Subtotal: lineTotals[i].Subtotal.String(),
-			TaxableBase: lineTotals[i].Base.String(), VAT: lineTotals[i].VAT.String(), Gross: lineTotals[i].Gross.String(),
+		lines[i] = materialSalesLine(line, lineTotals[i])
+	}
+	adjustmentLines := make([]MaterialAdjustmentLine, len(record.AdjustmentLines))
+	for i, line := range record.AdjustmentLines {
+		original := MaterialLine{}
+		if line.SourceLineNumber > 0 {
+			original = materialSalesLine(line.OriginalLine, line.OriginalTotals)
+		}
+		adjustmentLines[i] = MaterialAdjustmentLine{
+			LineNumber: line.LineNumber, SourceLineNumber: line.SourceLineNumber,
+			Original: original, Revised: materialSalesLineTotals(line.RevisedTotals),
 		}
 	}
 	internalNotes := ""
@@ -448,9 +497,12 @@ func MaterialSales(record sales.Document) MaterialState {
 		taxDate = record.TaxDate.Format("2006-01-02")
 	}
 	var issuer *MaterialIssuer
-	issuedAt, sourceInvoiceIssuedAt := "", ""
+	issuedAt, sourceInvoiceIssuedAt, sourceDocumentIssuedAt := "", "", ""
 	if !record.SourceInvoiceIssuedAt.IsZero() {
 		sourceInvoiceIssuedAt = record.SourceInvoiceIssuedAt.UTC().Format(time.RFC3339Nano)
+	}
+	if !record.SourceDocumentIssuedAt.IsZero() {
+		sourceDocumentIssuedAt = record.SourceDocumentIssuedAt.UTC().Format(time.RFC3339Nano)
 	}
 	if !record.IssuedAt.IsZero() {
 		issuedAt = record.IssuedAt.UTC().Format(time.RFC3339Nano)
@@ -460,12 +512,26 @@ func MaterialSales(record sales.Document) MaterialState {
 			IncludeSignature: record.Issuer.IncludeSignature, IncludeStamp: record.Issuer.IncludeStamp,
 		}
 	}
+	adjustmentSign := 0
+	adjustmentOriginal, adjustmentRevised, adjustmentSigned := MaterialTotals{}, MaterialTotals{}, MaterialTotals{}
+	if record.IsAdjustment() {
+		adjustmentSign, _ = record.Type.AdjustmentSign()
+		original, revised, _, _ := record.AdjustmentTotals()
+		signed, _ := record.SignedAdjustmentTotals()
+		adjustmentOriginal = materialSalesTotals(original)
+		adjustmentRevised = materialSalesTotals(revised)
+		adjustmentSigned = materialSalesTotals(signed)
+	}
 	return MaterialState{
 		Status: expense.Status(record.Status), DocumentType: string(record.Type), Version: record.Version,
 		DocumentNumber: record.Number, Issuer: issuer, IssuedAt: issuedAt, SubmittedBy: record.IssuedBy,
 		SourceQuotationID: record.SourceQuotationID, SourceInvoiceID: record.SourceInvoiceID,
 		SourceInvoiceNumber: record.SourceInvoiceNumber, SourceInvoiceIssuedAt: sourceInvoiceIssuedAt,
-		TaxDate: taxDate, TaxTimingApprovedBy: record.TaxTimingApprovedBy,
+		SourceDocumentID: record.SourceDocumentID, SourceDocumentType: string(record.SourceDocumentType),
+		SourceDocumentNumber: record.SourceDocumentNumber, SourceDocumentIssuedAt: sourceDocumentIssuedAt,
+		AdjustmentReason: record.AdjustmentReason, AdjustmentSign: adjustmentSign,
+		AdjustmentOriginalTotals: adjustmentOriginal, AdjustmentRevisedTotals: adjustmentRevised, AdjustmentSignedTotals: adjustmentSigned,
+		AdjustmentLines: adjustmentLines, TaxDate: taxDate, TaxTimingApprovedBy: record.TaxTimingApprovedBy,
 		PaymentSnapshots: append([]sales.PaymentSnapshot(nil), record.PaymentSnapshots...),
 		RejectedBy:       record.RejectedBy, RejectionReason: record.RejectionReason,
 		DocumentDate: documentDate, DueDate: dueDate, Project: record.ProjectID, Reference: record.Reference,
@@ -475,9 +541,30 @@ func MaterialSales(record sales.Document) MaterialState {
 			CustomerID: record.Customer.CustomerID, LegalName: record.Customer.LegalName, TaxID: record.Customer.TaxID,
 			Branch: record.Customer.Branch, Email: record.Customer.Email, Phone: record.Customer.Phone,
 		},
-		Totals: MaterialTotals{
-			Subtotal: totals.Subtotal.String(), Discount: totals.Discount.String(), TaxableBase: totals.TaxableBase.String(),
-			VAT: totals.VAT.String(), Gross: totals.Gross.String(), Withholding: totals.Withholding.String(), Net: totals.Net.String(),
-		},
+		Totals: materialSalesTotals(totals),
+	}
+}
+
+func materialSalesLine(line sales.Line, totals sales.LineTotals) MaterialLine {
+	return MaterialLine{
+		Number: line.Number, Description: line.Description, Quantity: line.Quantity.String(), Unit: line.Unit,
+		UnitPrice: line.UnitPrice.String(), UnitPriceSet: line.UnitPriceSet || line.UnitPrice != 0,
+		Discount: line.Discount.String(), VATTreatment: string(line.VATTreatment), VATRate: line.VATRate.String(),
+		VATRateSet: line.VATRateSet || line.VATRate != 0, Subtotal: totals.Subtotal.String(),
+		TaxableBase: totals.Base.String(), VAT: totals.VAT.String(), Gross: totals.Gross.String(),
+	}
+}
+
+func materialSalesLineTotals(totals sales.LineTotals) MaterialLineTotals {
+	return MaterialLineTotals{
+		Subtotal: totals.Subtotal.String(), Discount: totals.Discount.String(), TaxableBase: totals.Base.String(),
+		VAT: totals.VAT.String(), Gross: totals.Gross.String(),
+	}
+}
+
+func materialSalesTotals(totals sales.Totals) MaterialTotals {
+	return MaterialTotals{
+		Subtotal: totals.Subtotal.String(), Discount: totals.Discount.String(), TaxableBase: totals.TaxableBase.String(),
+		VAT: totals.VAT.String(), Gross: totals.Gross.String(), Withholding: totals.Withholding.String(), Net: totals.Net.String(),
 	}
 }

@@ -25,10 +25,12 @@ const (
 	TypeInvoice    Type = "invoice"
 	TypeTaxInvoice Type = "tax_invoice"
 	TypeReceipt    Type = "receipt"
+	TypeCreditNote Type = "credit_note"
+	TypeDebitNote  Type = "debit_note"
 )
 
 func (t Type) Valid() bool {
-	return t == TypeQuotation || t == TypeInvoice || t == TypeTaxInvoice || t == TypeReceipt
+	return t == TypeQuotation || t == TypeInvoice || t == TypeTaxInvoice || t == TypeReceipt || t == TypeCreditNote || t == TypeDebitNote
 }
 
 type Status string
@@ -79,6 +81,7 @@ type RelationType string
 const (
 	RelationConvertedFrom RelationType = "converted_from"
 	RelationReferences    RelationType = "references"
+	RelationAdjusts       RelationType = "adjusts"
 )
 
 type Line = document.Line
@@ -109,45 +112,53 @@ type Draft struct {
 }
 
 type Document struct {
-	ID                    string
-	CompanyID             string
-	Type                  Type
-	Number                string
-	Version               uint64
-	Status                Status
-	Issuer                IssuerSnapshot
-	Customer              Customer
-	DocumentDate          time.Time
-	DueDate               time.Time
-	ProjectID             string
-	Reference             string
-	Remarks               string
-	InternalNotes         string
-	WithholdingRate       tax.Rate
-	RoundingPolicy        string
-	Lines                 []Line
-	TotalSnapshot         Totals
-	LineTotalSnapshots    []LineTotals
-	SourceQuotationID     string
-	SourceInvoiceID       string
-	SourceInvoiceNumber   string
-	SourceInvoiceIssuedAt time.Time
-	TaxDate               time.Time
-	TaxTimingApprovedBy   string
-	PaymentSnapshots      []PaymentSnapshot
-	CreatedBy             string
-	CreatedAt             time.Time
-	UpdatedAt             time.Time
-	IssuedBy              string
-	IssuedAt              time.Time
-	AcceptedBy            string
-	AcceptedAt            time.Time
-	RejectedBy            string
-	RejectedAt            time.Time
-	RejectionReason       string
-	VoidedBy              string
-	VoidedAt              time.Time
-	VoidReason            string
+	ID                       string
+	CompanyID                string
+	Type                     Type
+	Number                   string
+	Version                  uint64
+	Status                   Status
+	Issuer                   IssuerSnapshot
+	Customer                 Customer
+	DocumentDate             time.Time
+	DueDate                  time.Time
+	ProjectID                string
+	Reference                string
+	Remarks                  string
+	InternalNotes            string
+	WithholdingRate          tax.Rate
+	RoundingPolicy           string
+	Lines                    []Line
+	TotalSnapshot            Totals
+	LineTotalSnapshots       []LineTotals
+	SourceQuotationID        string
+	SourceInvoiceID          string
+	SourceInvoiceNumber      string
+	SourceInvoiceIssuedAt    time.Time
+	SourceDocumentID         string
+	SourceDocumentType       Type
+	SourceDocumentNumber     string
+	SourceDocumentIssuedAt   time.Time
+	AdjustmentReason         string
+	AdjustmentLines          []AdjustmentLine
+	AdjustmentOriginalTotals Totals
+	AdjustmentRevisedTotals  Totals
+	TaxDate                  time.Time
+	TaxTimingApprovedBy      string
+	PaymentSnapshots         []PaymentSnapshot
+	CreatedBy                string
+	CreatedAt                time.Time
+	UpdatedAt                time.Time
+	IssuedBy                 string
+	IssuedAt                 time.Time
+	AcceptedBy               string
+	AcceptedAt               time.Time
+	RejectedBy               string
+	RejectedAt               time.Time
+	RejectionReason          string
+	VoidedBy                 string
+	VoidedAt                 time.Time
+	VoidReason               string
 }
 
 func (d Document) Allows(action Action) bool {
@@ -270,11 +281,17 @@ func (d *Document) Issue(actor party.Actor, expectedVersion uint64, number strin
 	if err := candidate.validateForIssue(); err != nil {
 		return err
 	}
-	totals, err := document.CalculateTotals(candidate.Lines, candidate.WithholdingRate)
-	if err != nil {
-		return salesValidationError(err)
+	var totals Totals
+	var lineTotals []LineTotals
+	var err error
+	if candidate.IsAdjustment() {
+		totals, lineTotals, err = candidate.refreshAdjustment()
+	} else {
+		totals, err = document.CalculateTotals(candidate.Lines, candidate.WithholdingRate)
+		if err == nil {
+			lineTotals, err = document.CalculateLineTotals(candidate.Lines)
+		}
 	}
-	lineTotals, err := document.CalculateLineTotals(candidate.Lines)
 	if err != nil {
 		return salesValidationError(err)
 	}
@@ -403,6 +420,12 @@ func (d Document) validateForIssue() error {
 		return validationError(-1, "document_date", "document date is required")
 	case len(d.Lines) == 0:
 		return validationError(-1, "lines", "at least one line is required")
+	case d.IsAdjustment() && d.SourceDocumentID == "":
+		return validationError(-1, "source_document_id", "source document is required")
+	case d.IsAdjustment() && d.SourceDocumentType != TypeInvoice && d.SourceDocumentType != TypeTaxInvoice:
+		return validationError(-1, "source_document_id", "source must be an invoice or tax invoice")
+	case d.IsAdjustment() && d.AdjustmentReason == "":
+		return validationError(-1, "reason", "adjustment reason is required")
 	case (d.Type == TypeReceipt || d.Type == TypeTaxInvoice) && d.SourceInvoiceID == "":
 		return validationError(-1, "source_invoice_id", "source invoice is required")
 	case d.Type == TypeReceipt && len(d.PaymentSnapshots) == 0:
@@ -431,6 +454,10 @@ func (d Document) Totals() (Totals, error) {
 	if d.Status != StatusDraft {
 		return d.TotalSnapshot, nil
 	}
+	if d.IsAdjustment() {
+		_, _, totals, err := d.AdjustmentTotals()
+		return totals, err
+	}
 	totals, err := document.CalculateTotals(d.Lines, d.WithholdingRate)
 	return totals, salesValidationError(err)
 }
@@ -438,6 +465,11 @@ func (d Document) Totals() (Totals, error) {
 func (d Document) LineTotals() ([]LineTotals, error) {
 	if d.Status != StatusDraft {
 		return append([]LineTotals(nil), d.LineTotalSnapshots...), nil
+	}
+	if d.IsAdjustment() {
+		candidate := d.Clone()
+		_, totals, _, err := candidate.calculateAdjustment()
+		return totals, err
 	}
 	totals, err := document.CalculateLineTotals(d.Lines)
 	return totals, salesValidationError(err)
@@ -447,6 +479,7 @@ func (d Document) Clone() Document {
 	d.Lines = append([]Line(nil), d.Lines...)
 	d.LineTotalSnapshots = append([]LineTotals(nil), d.LineTotalSnapshots...)
 	d.PaymentSnapshots = append([]PaymentSnapshot(nil), d.PaymentSnapshots...)
+	d.AdjustmentLines = append([]AdjustmentLine(nil), d.AdjustmentLines...)
 	return d
 }
 

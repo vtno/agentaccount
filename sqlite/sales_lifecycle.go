@@ -30,6 +30,9 @@ func (s *Store) IssueSale(ctx context.Context, actor party.Actor, id string, exp
 	if err := validateFiscalSaleTx(ctx, tx, before); err != nil {
 		return sales.Document{}, err
 	}
+	if err := validateAdjustmentSaleTx(ctx, tx, before); err != nil {
+		return sales.Document{}, err
+	}
 	record := before.Clone()
 	if strings.TrimSpace(number) == "" {
 		number, err = allocateSaleNumberTx(ctx, tx, record)
@@ -93,10 +96,15 @@ func (s *Store) updateSaleTx(ctx context.Context, tx *sql.Tx, record sales.Docum
 	if affected, err := result.RowsAffected(); err != nil || affected != 1 {
 		return sales.Document{}, false, fmt.Errorf("%w: update affected %d rows for %s/%s at version %d (rows error %v)", accounting.ErrConflict, affected, record.CompanyID, record.ID, expectedVersion, err)
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM sales_document_lines WHERE company_id = ? AND sales_document_id = ?`, record.CompanyID, record.ID); err != nil {
-		return sales.Document{}, false, err
+	if record.Status == sales.StatusDraft {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM sales_document_lines WHERE company_id = ? AND sales_document_id = ?`, record.CompanyID, record.ID); err != nil {
+			return sales.Document{}, false, err
+		}
+		if err := insertSaleLines(ctx, tx, record); err != nil {
+			return sales.Document{}, false, err
+		}
 	}
-	if err := insertSaleLines(ctx, tx, record); err != nil {
+	if err := insertSaleAdjustment(ctx, tx, record); err != nil {
 		return sales.Document{}, false, err
 	}
 	if err := registerTx(ctx, tx, entry); err != nil {
@@ -152,6 +160,15 @@ func allocateSaleNumberTx(ctx context.Context, tx *sql.Tx, record sales.Document
 }
 
 func insertSaleConversionTx(ctx context.Context, tx *sql.Tx, record sales.Document, event accounting.AuditEvent) error {
+	if record.SourceDocumentID != "" {
+		if !record.IsAdjustment() {
+			return sales.ErrInvalidTransition
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO sales_document_relations
+			(company_id, source_document_id, target_document_id, relation_type, created_by, created_at) VALUES (?, ?, ?, 'adjusts', ?, ?)`,
+			record.CompanyID, record.ID, record.SourceDocumentID, event.ActorUserID, timeString(record.CreatedAt))
+		return err
+	}
 	if record.SourceInvoiceID != "" {
 		if record.Type != sales.TypeReceipt && record.Type != sales.TypeTaxInvoice {
 			return sales.ErrInvalidTransition

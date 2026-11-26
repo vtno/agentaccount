@@ -78,7 +78,7 @@ func (c *CLI) salesEdit(ctx context.Context, command, id string, args []string) 
 func (c *CLI) salesList(ctx context.Context, args []string) int {
 	flags := flag.NewFlagSet("list", flag.ContinueOnError)
 	flags.SetOutput(c.Stderr)
-	documentType := flags.String("type", "", "quotation, invoice, receipt, or tax_invoice")
+	documentType := flags.String("type", "", "quotation, invoice, receipt, tax_invoice, credit_note, or debit_note")
 	output := flags.String("output", "json", "output format (json)")
 	if err := flags.Parse(args); err != nil {
 		return 2

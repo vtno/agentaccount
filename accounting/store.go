@@ -29,43 +29,53 @@ type RegistryEntry struct {
 }
 
 type MaterialState struct {
-	CompanyProfile        *MaterialCompanyProfile  `json:"company_profile,omitempty"`
-	NumberingPolicy       *MaterialNumberingPolicy `json:"numbering_policy,omitempty"`
-	Status                expense.Status           `json:"status"`
-	DocumentType          string                   `json:"document_type,omitempty"`
-	Version               uint64                   `json:"version"`
-	DocumentNumber        string                   `json:"document_number"`
-	DocumentDate          string                   `json:"document_date"`
-	Buyer                 string                   `json:"buyer"`
-	DueDate               string                   `json:"due_date"`
-	CreditDays            int                      `json:"credit_days"`
-	Warehouse             string                   `json:"warehouse"`
-	Supplier              MaterialSupplier         `json:"supplier"`
-	Customer              MaterialCustomer         `json:"customer,omitempty"`
-	PurchaseOrderID       string                   `json:"purchase_order_id"`
-	SourceQuotationID     string                   `json:"source_quotation_id,omitempty"`
-	SourceInvoiceID       string                   `json:"source_invoice_id,omitempty"`
-	SourceInvoiceNumber   string                   `json:"source_invoice_number,omitempty"`
-	SourceInvoiceIssuedAt string                   `json:"source_invoice_issued_at,omitempty"`
-	TaxDate               string                   `json:"tax_date,omitempty"`
-	TaxTimingApprovedBy   string                   `json:"tax_timing_approved_by,omitempty"`
-	PaymentSnapshots      []sales.PaymentSnapshot  `json:"payment_snapshots,omitempty"`
-	Issuer                *MaterialIssuer          `json:"issuer,omitempty"`
-	IssuedAt              string                   `json:"issued_at,omitempty"`
-	Project               string                   `json:"project"`
-	Reference             string                   `json:"reference"`
-	Remarks               string                   `json:"remarks"`
-	InternalNotes         string                   `json:"internal_notes"`
-	WithholdingRate       string                   `json:"withholding_rate"`
-	RoundingPolicy        string                   `json:"rounding_policy"`
-	Lines                 []MaterialLine           `json:"lines"`
-	Totals                MaterialTotals           `json:"totals"`
-	CreatedBy             string                   `json:"created_by"`
-	SubmittedBy           string                   `json:"submitted_by"`
-	ApprovedBy            string                   `json:"approved_by"`
-	RejectedBy            string                   `json:"rejected_by"`
-	RejectionReason       string                   `json:"rejection_reason"`
-	Receipts              []MaterialReceipt        `json:"receipts,omitempty"`
+	CompanyProfile           *MaterialCompanyProfile  `json:"company_profile,omitempty"`
+	NumberingPolicy          *MaterialNumberingPolicy `json:"numbering_policy,omitempty"`
+	Status                   expense.Status           `json:"status"`
+	DocumentType             string                   `json:"document_type,omitempty"`
+	Version                  uint64                   `json:"version"`
+	DocumentNumber           string                   `json:"document_number"`
+	DocumentDate             string                   `json:"document_date"`
+	Buyer                    string                   `json:"buyer"`
+	DueDate                  string                   `json:"due_date"`
+	CreditDays               int                      `json:"credit_days"`
+	Warehouse                string                   `json:"warehouse"`
+	Supplier                 MaterialSupplier         `json:"supplier"`
+	Customer                 MaterialCustomer         `json:"customer,omitempty"`
+	PurchaseOrderID          string                   `json:"purchase_order_id"`
+	SourceQuotationID        string                   `json:"source_quotation_id,omitempty"`
+	SourceInvoiceID          string                   `json:"source_invoice_id,omitempty"`
+	SourceInvoiceNumber      string                   `json:"source_invoice_number,omitempty"`
+	SourceInvoiceIssuedAt    string                   `json:"source_invoice_issued_at,omitempty"`
+	SourceDocumentID         string                   `json:"source_document_id,omitempty"`
+	SourceDocumentType       string                   `json:"source_document_type,omitempty"`
+	SourceDocumentNumber     string                   `json:"source_document_number,omitempty"`
+	SourceDocumentIssuedAt   string                   `json:"source_document_issued_at,omitempty"`
+	AdjustmentReason         string                   `json:"adjustment_reason,omitempty"`
+	AdjustmentSign           int                      `json:"adjustment_sign,omitempty"`
+	AdjustmentOriginalTotals MaterialTotals           `json:"adjustment_original_totals,omitempty"`
+	AdjustmentRevisedTotals  MaterialTotals           `json:"adjustment_revised_totals,omitempty"`
+	AdjustmentSignedTotals   MaterialTotals           `json:"adjustment_signed_totals,omitempty"`
+	AdjustmentLines          []MaterialAdjustmentLine `json:"adjustment_lines,omitempty"`
+	TaxDate                  string                   `json:"tax_date,omitempty"`
+	TaxTimingApprovedBy      string                   `json:"tax_timing_approved_by,omitempty"`
+	PaymentSnapshots         []sales.PaymentSnapshot  `json:"payment_snapshots,omitempty"`
+	Issuer                   *MaterialIssuer          `json:"issuer,omitempty"`
+	IssuedAt                 string                   `json:"issued_at,omitempty"`
+	Project                  string                   `json:"project"`
+	Reference                string                   `json:"reference"`
+	Remarks                  string                   `json:"remarks"`
+	InternalNotes            string                   `json:"internal_notes"`
+	WithholdingRate          string                   `json:"withholding_rate"`
+	RoundingPolicy           string                   `json:"rounding_policy"`
+	Lines                    []MaterialLine           `json:"lines"`
+	Totals                   MaterialTotals           `json:"totals"`
+	CreatedBy                string                   `json:"created_by"`
+	SubmittedBy              string                   `json:"submitted_by"`
+	ApprovedBy               string                   `json:"approved_by"`
+	RejectedBy               string                   `json:"rejected_by"`
+	RejectionReason          string                   `json:"rejection_reason"`
+	Receipts                 []MaterialReceipt        `json:"receipts,omitempty"`
 }
 
 type MaterialCompanyProfile struct {
@@ -166,6 +176,21 @@ type MaterialLine struct {
 	TaxableBase  string `json:"taxable_base"`
 	VAT          string `json:"vat"`
 	Gross        string `json:"gross"`
+}
+
+type MaterialAdjustmentLine struct {
+	LineNumber       int                `json:"line_number"`
+	SourceLineNumber int                `json:"source_line_number"`
+	Original         MaterialLine       `json:"original"`
+	Revised          MaterialLineTotals `json:"revised"`
+}
+
+type MaterialLineTotals struct {
+	Subtotal    string `json:"subtotal"`
+	Discount    string `json:"discount"`
+	TaxableBase string `json:"taxable_base"`
+	VAT         string `json:"vat"`
+	Gross       string `json:"gross"`
 }
 
 type MaterialTotals struct {

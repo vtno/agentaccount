@@ -18,6 +18,8 @@ type fakeSalesStore struct {
 	replays         map[string]sales.Document
 	profile         party.CompanyProfile
 	receiptPayments []sales.PaymentSnapshot
+	issuedSales     accounting.IssuedSalesReport
+	events          []accounting.AuditEvent
 }
 
 func (s *fakeSalesStore) Sale(_ context.Context, companyID, id string) (sales.Document, error) {
@@ -37,6 +39,10 @@ func (s *fakeSalesStore) ListSales(_ context.Context, companyID string, filter a
 	}
 	page.Total = len(page.Documents)
 	return page, nil
+}
+
+func (s *fakeSalesStore) IssuedSalesTotal(_ context.Context, _ string, _, _ *time.Time) (accounting.IssuedSalesReport, error) {
+	return s.issuedSales, nil
 }
 
 func (s *fakeSalesStore) AuditEvents(_ context.Context, _, _ string) ([]accounting.AuditEvent, error) {
@@ -66,8 +72,9 @@ func (s *fakeSalesStore) FindIdempotentSale(_ context.Context, companyID string,
 	return record.Clone(), ok, nil
 }
 
-func (s *fakeSalesStore) CreateSale(_ context.Context, record sales.Document, _ accounting.RegistryEntry, _ accounting.AuditEvent, key accounting.Idempotency) (sales.Document, error) {
+func (s *fakeSalesStore) CreateSale(_ context.Context, record sales.Document, _ accounting.RegistryEntry, event accounting.AuditEvent, key accounting.Idempotency) (sales.Document, error) {
 	s.records[record.CompanyID+"/"+record.ID] = record.Clone()
+	s.events = append(s.events, event)
 	if key.Key != "" {
 		s.replays[record.CompanyID+"/"+key.Key] = record.Clone()
 	}
@@ -161,5 +168,64 @@ func TestReceiptPaymentOptionsUseRemainingCash(t *testing.T) {
 	actor.Role = party.RoleApprover
 	if _, err := service.ReceiptPaymentOptions(context.Background(), actor, "invoice-1", nil); !errors.Is(err, sales.ErrPermission) {
 		t.Fatalf("approver receipt payment options = %v", err)
+	}
+}
+
+func TestSalesAdjustmentUseCaseAuditReplayAndIssuedTotalAuthorization(t *testing.T) {
+	ctx := context.Background()
+	owner := party.Actor{UserID: "owner", CompanyID: "company-1", Role: party.RoleOwner}
+	preparer := party.Actor{UserID: "preparer", CompanyID: "company-1", Role: party.RolePreparer}
+	quantity, err := money.ParseDecimal("1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 11, 22, 10, 0, 0, 0, time.UTC)
+	source, err := sales.New("invoice-1", owner, sales.Draft{
+		Type: sales.TypeInvoice, DocumentDate: now, Customer: sales.Customer{CustomerID: "customer-1", LegalName: "Customer"},
+		Lines: []sales.Line{{Number: 1, Description: "Service", Quantity: quantity, Unit: "job", UnitPrice: money.THB(10000), UnitPriceSet: true, VATTreatment: tax.VATExcluded, VATRate: 700, VATRateSet: true}},
+	}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := source.Issue(owner, 1, "INV-1", sales.IssuerSnapshot{LegalName: "Issuer", Address: "Address", TaxID: "0105550000000", Branch: "00000", Language: "en"}, now); err != nil {
+		t.Fatal(err)
+	}
+	store := &fakeSalesStore{records: map[string]sales.Document{"company-1/invoice-1": source}, replays: map[string]sales.Document{}, issuedSales: accounting.IssuedSalesReport{Count: 3}}
+	service := accounting.NewSales(store, fixedClock{now}, &sequenceIDs{})
+	input := sales.AdjustmentDraft{
+		Type: sales.TypeCreditNote, SourceDocumentID: source.ID, DocumentDate: now, Reason: "Service returned",
+		Lines: []sales.AdjustmentLineDraft{{SourceLineNumber: 1, Line: sales.Line{
+			Number: 1, Description: "Returned service", Quantity: quantity, Unit: "job", UnitPrice: money.THB(2000), UnitPriceSet: true,
+			VATTreatment: tax.VATExcluded, VATRate: 700, VATRateSet: true,
+		}}},
+	}
+	created, err := service.CreateAdjustment(ctx, preparer, input, "adjustment-create")
+	if err != nil || created.SourceDocumentID != source.ID || created.AdjustmentRevisedTotals.Gross != money.THB(8560) {
+		t.Fatalf("created adjustment = %+v, %v", created, err)
+	}
+	replayed, err := service.CreateAdjustment(ctx, preparer, input, "adjustment-create")
+	if err != nil || replayed.ID != created.ID || len(store.events) != 1 {
+		t.Fatalf("adjustment replay = %+v, %v, events=%d", replayed, err, len(store.events))
+	}
+	event := store.events[0]
+	if event.Action != "sales.create_adjustment" || event.Reason != "Service returned" || event.After.SourceDocumentNumber != "INV-1" ||
+		event.After.AdjustmentSign != -1 || event.After.Totals.Gross != "21.40" || event.After.AdjustmentOriginalTotals.Gross != "107.00" ||
+		event.After.AdjustmentRevisedTotals.Gross != "85.60" || event.After.AdjustmentSignedTotals.Gross != "-21.40" || len(event.After.AdjustmentLines) != 1 {
+		t.Fatalf("adjustment audit = %+v", event)
+	}
+	approver := party.Actor{UserID: "approver", CompanyID: "company-1", Role: party.RoleApprover}
+	if _, err := service.CreateAdjustment(ctx, approver, input, "adjustment-denied"); !errors.Is(err, sales.ErrPermission) {
+		t.Fatalf("approver adjustment = %v", err)
+	}
+	report, err := service.IssuedTotal(ctx, preparer, nil, nil)
+	if err != nil || report.Count != 3 {
+		t.Fatalf("issued sales total = %+v, %v", report, err)
+	}
+	if _, err := service.IssuedTotal(ctx, party.Actor{}, nil, nil); !errors.Is(err, sales.ErrPermission) {
+		t.Fatalf("anonymous issued sales total = %v", err)
+	}
+	from, to := now, now.Add(-time.Hour)
+	if _, err := service.IssuedTotal(ctx, preparer, &from, &to); !errors.Is(err, sales.ErrInvalid) {
+		t.Fatalf("reversed issued sales period = %v", err)
 	}
 }

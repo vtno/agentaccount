@@ -152,6 +152,38 @@ func (s *Store) ListSales(ctx context.Context, companyID string, filter accounti
 	return page, nil
 }
 
+func (s *Store) IssuedSalesTotal(ctx context.Context, companyID string, from, to *time.Time) (accounting.IssuedSalesReport, error) {
+	where := ` FROM sales_documents d WHERE d.company_id = ? AND d.status = 'issued'
+		AND d.type IN ('invoice', 'credit_note', 'debit_note')
+		AND (d.type = 'invoice' OR EXISTS (SELECT 1 FROM sales_document_relations r
+			WHERE r.company_id = d.company_id AND r.source_document_id = d.id AND r.relation_type = 'adjusts'))`
+	args := []any{companyID}
+	if from != nil {
+		where += ` AND d.document_date >= ?`
+		args = append(args, dateString(*from))
+	}
+	if to != nil {
+		where += ` AND d.document_date <= ?`
+		args = append(args, dateString(*to))
+	}
+	var report accounting.IssuedSalesReport
+	var subtotal, discount, base, vat, gross, withholding, net int64
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*),
+		COALESCE(SUM(CASE d.type WHEN 'credit_note' THEN -d.subtotal_satang ELSE d.subtotal_satang END), 0),
+		COALESCE(SUM(CASE d.type WHEN 'credit_note' THEN -d.discount_satang ELSE d.discount_satang END), 0),
+		COALESCE(SUM(CASE d.type WHEN 'credit_note' THEN -d.taxable_base_satang ELSE d.taxable_base_satang END), 0),
+		COALESCE(SUM(CASE d.type WHEN 'credit_note' THEN -d.vat_satang ELSE d.vat_satang END), 0),
+		COALESCE(SUM(CASE d.type WHEN 'credit_note' THEN -d.gross_satang ELSE d.gross_satang END), 0),
+		COALESCE(SUM(CASE d.type WHEN 'credit_note' THEN -d.withholding_satang ELSE d.withholding_satang END), 0),
+		COALESCE(SUM(CASE d.type WHEN 'credit_note' THEN -d.net_satang ELSE d.net_satang END), 0)`+where, args...).Scan(
+		&report.Count, &subtotal, &discount, &base, &vat, &gross, &withholding, &net)
+	if err != nil {
+		return report, err
+	}
+	report.Totals = sales.Totals{Subtotal: money.THB(subtotal), Discount: money.THB(discount), TaxableBase: money.THB(base), VAT: money.THB(vat), Gross: money.THB(gross), Withholding: money.THB(withholding), Net: money.THB(net)}
+	return report, nil
+}
+
 func (s *Store) FindIdempotentSale(ctx context.Context, companyID string, key accounting.Idempotency) (sales.Document, bool, error) {
 	if key.Key == "" {
 		return sales.Document{}, false, nil
@@ -222,6 +254,9 @@ func insertSale(ctx context.Context, tx *sql.Tx, record sales.Document) error {
 	if err := validateFiscalSaleTx(ctx, tx, record); err != nil {
 		return err
 	}
+	if err := validateAdjustmentSaleTx(ctx, tx, record); err != nil {
+		return err
+	}
 	if err := validateSaleReferences(ctx, tx, record); err != nil {
 		return err
 	}
@@ -257,7 +292,10 @@ func insertSale(ctx context.Context, tx *sql.Tx, record sales.Document) error {
 	if err := insertSaleLines(ctx, tx, record); err != nil {
 		return err
 	}
-	return insertReceiptAllocations(ctx, tx, record)
+	if err := insertReceiptAllocations(ctx, tx, record); err != nil {
+		return err
+	}
+	return insertSaleAdjustment(ctx, tx, record)
 }
 
 func insertSaleLines(ctx context.Context, tx *sql.Tx, record sales.Document) error {
@@ -372,7 +410,13 @@ func readSale(ctx context.Context, q querier, companyID, id string) (sales.Docum
 		return sales.Document{}, err
 	}
 	record.PaymentSnapshots, err = readReceiptAllocations(ctx, q, companyID, id)
-	return record, err
+	if err != nil {
+		return sales.Document{}, err
+	}
+	if err := readSaleAdjustment(ctx, q, &record); err != nil {
+		return sales.Document{}, err
+	}
+	return record, nil
 }
 
 func parseSaleDate(value string) (time.Time, error) {
