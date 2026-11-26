@@ -27,6 +27,25 @@ func validateAdjustmentSaleTx(ctx context.Context, tx *sql.Tx, record sales.Docu
 	return record.ValidateAdjustmentSource(source)
 }
 
+func validateAdjustmentSourceVoidTx(ctx context.Context, tx *sql.Tx, record sales.Document) error {
+	if record.Status != sales.StatusVoid || record.Type != sales.TypeInvoice && record.Type != sales.TypeTaxInvoice {
+		return nil
+	}
+	var active bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 FROM sales_document_relations r
+		JOIN sales_documents adjustment ON adjustment.company_id = r.company_id AND adjustment.id = r.source_document_id
+		WHERE r.company_id = ? AND r.target_document_id = ? AND r.relation_type = 'adjusts'
+			AND adjustment.type IN ('credit_note', 'debit_note') AND adjustment.status = 'issued'
+	)`, record.CompanyID, record.ID).Scan(&active); err != nil {
+		return err
+	}
+	if active {
+		return fmt.Errorf("%w: void issued adjustments before their source", sales.ErrInvalidTransition)
+	}
+	return nil
+}
+
 func insertSaleAdjustment(ctx context.Context, tx *sql.Tx, record sales.Document) error {
 	if !record.IsAdjustment() {
 		return nil

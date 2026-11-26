@@ -63,6 +63,9 @@ func (s *Store) IssueSale(ctx context.Context, actor party.Actor, id string, exp
 }
 
 func (s *Store) updateSaleTx(ctx context.Context, tx *sql.Tx, record sales.Document, expectedVersion uint64, entry accounting.RegistryEntry, event accounting.AuditEvent, key accounting.Idempotency) (sales.Document, bool, error) {
+	if err := validateAdjustmentSourceVoidTx(ctx, tx, record); err != nil {
+		return sales.Document{}, false, err
+	}
 	if err := validateSaleReferences(ctx, tx, record); err != nil {
 		return sales.Document{}, false, err
 	}

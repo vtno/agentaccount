@@ -194,3 +194,22 @@ func TestAdjustmentAcceptsIssuedTaxInvoiceAndValidatesFrozenSource(t *testing.T)
 		t.Fatalf("void source = %v", err)
 	}
 }
+
+func TestAdjustmentDateIsIndependentOfSourceDueDate(t *testing.T) {
+	actor := party.Actor{UserID: "owner", CompanyID: "company-1", Role: party.RoleOwner}
+	source := issuedFiscalSource(t, actor)
+	source.DueDate = time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+	input := validAdjustmentDraft(t, sales.TypeCreditNote, source)
+	input.DocumentDate = time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	input.TaxDate = input.DocumentDate
+	credit, err := sales.NewAdjustment("credit-after-due-date", actor, input, source, time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !credit.DocumentDate.Equal(input.DocumentDate) || !credit.DueDate.IsZero() {
+		t.Fatalf("adjustment dates = document %s, due %s", credit.DocumentDate, credit.DueDate)
+	}
+	if err := credit.Issue(actor, 1, "CN-202612-0001", sales.IssuerSnapshot{LegalName: "Issuer", Address: "Address", TaxID: "0105550000000", Branch: "00000", Language: "en"}, time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)); err != nil {
+		t.Fatal(err)
+	}
+}

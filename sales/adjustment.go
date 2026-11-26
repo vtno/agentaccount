@@ -125,7 +125,7 @@ func NewAdjustment(id string, actor party.Actor, input AdjustmentDraft, source D
 		RoundingPolicy: source.RoundingPolicy, CreatedBy: actor.UserID, CreatedAt: now.UTC(), UpdatedAt: now.UTC(),
 	}
 	if err := record.apply(Draft{
-		Type: TypeInvoice, Customer: source.Customer, DocumentDate: input.DocumentDate, DueDate: source.DueDate,
+		Type: TypeInvoice, Customer: source.Customer, DocumentDate: input.DocumentDate,
 		ProjectID: source.ProjectID, Reference: input.Reference, Remarks: input.Remarks, InternalNotes: input.InternalNotes,
 		WithholdingRate: source.WithholdingRate, Lines: lines,
 	}); err != nil {

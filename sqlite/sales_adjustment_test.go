@@ -331,3 +331,139 @@ func TestConcurrentSalesAdjustmentIssueNumbersAndSameKeyReplay(t *testing.T) {
 		t.Fatalf("same-key replay issue audits = %d, %v", issueEvents, err)
 	}
 }
+
+func TestSalesAdjustmentSourceVoidRequiresVoidingActiveAdjustments(t *testing.T) {
+	for _, test := range []struct {
+		name           string
+		adjustmentType sales.Type
+		taxSource      bool
+	}{
+		{name: "credit invoice", adjustmentType: sales.TypeCreditNote},
+		{name: "debit tax invoice", adjustmentType: sales.TypeDebitNote, taxSource: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			ctx := context.Background()
+			store, service, preparer, approver, input := salesLifecycleFixture(t)
+			input.Type = sales.TypeInvoice
+			invoice, err := service.Create(ctx, preparer, input, test.name+"-invoice-create")
+			if err != nil {
+				t.Fatal(err)
+			}
+			invoice, err = service.Issue(ctx, preparer, invoice.ID, 1, "", "", test.name+"-invoice-issue")
+			if err != nil {
+				t.Fatal(err)
+			}
+			source := invoice
+			if test.taxSource {
+				taxInvoice, err := service.CreateTaxInvoice(ctx, approver, sales.TaxInvoiceDraft{SourceInvoiceID: invoice.ID, DocumentDate: testTime, TaxDate: testTime}, test.name+"-tax-create")
+				if err != nil {
+					t.Fatal(err)
+				}
+				owner := party.Actor{UserID: "owner", CompanyID: approver.CompanyID, Role: party.RoleOwner}
+				source, err = service.Issue(ctx, owner, taxInvoice.ID, 1, "", "", test.name+"-tax-issue")
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			adjustment, err := service.CreateAdjustment(ctx, preparer, salesAdjustmentDraft(t, test.adjustmentType, source, money.THB(1000)), test.name+"-adjustment-create")
+			if err != nil {
+				t.Fatal(err)
+			}
+			adjustment, err = service.Issue(ctx, preparer, adjustment.ID, 1, "", "", test.name+"-adjustment-issue")
+			if err != nil {
+				t.Fatal(err)
+			}
+			sourceVoidKey := test.name + "-source-void"
+			if _, err := service.Void(ctx, approver, source.ID, 2, "Source cancelled", sourceVoidKey); !errors.Is(err, sales.ErrInvalidTransition) {
+				t.Fatalf("source void with issued adjustment = %v", err)
+			}
+			unchanged, err := service.Get(ctx, preparer, source.ID)
+			if err != nil || !reflect.DeepEqual(unchanged, source) {
+				t.Fatalf("rejected source void changed source = %+v, %v", unchanged, err)
+			}
+			events, err := service.Audit(ctx, approver, source.ID)
+			if err != nil || len(events) != 2 {
+				t.Fatalf("rejected source void audit = %+v, %v", events, err)
+			}
+			var idempotencyKeys int
+			if err := store.db.QueryRow(`SELECT COUNT(*) FROM idempotency_keys WHERE company_id = ? AND key = ?`, preparer.CompanyID, sourceVoidKey).Scan(&idempotencyKeys); err != nil || idempotencyKeys != 0 {
+				t.Fatalf("rejected source void idempotency keys = %d, %v", idempotencyKeys, err)
+			}
+			signed, err := adjustment.SignedAdjustmentTotals()
+			if err != nil {
+				t.Fatal(err)
+			}
+			report, err := service.IssuedTotal(ctx, preparer, nil, nil)
+			if err != nil || report.Count != 2 || report.Totals.Gross != invoice.TotalSnapshot.Gross+signed.Gross {
+				t.Fatalf("recognition after rejected source void = %+v, %v", report, err)
+			}
+			if _, err := service.Void(ctx, approver, adjustment.ID, 2, "Incorrect adjustment", test.name+"-adjustment-void"); err != nil {
+				t.Fatal(err)
+			}
+			voided, err := service.Void(ctx, approver, source.ID, 2, "Source cancelled", sourceVoidKey)
+			if err != nil || voided.Status != sales.StatusVoid || voided.Number != source.Number {
+				t.Fatalf("source void after adjustment void = %+v, %v", voided, err)
+			}
+			replayed, err := service.Void(ctx, approver, source.ID, 2, "Source cancelled", sourceVoidKey)
+			if err != nil || !reflect.DeepEqual(replayed, voided) {
+				t.Fatalf("source void replay = %+v, %v", replayed, err)
+			}
+			events, err = service.Audit(ctx, approver, source.ID)
+			actions := map[string]accounting.AuditEvent{}
+			for _, event := range events {
+				actions[event.Action] = event
+			}
+			if err != nil || len(events) != 3 || actions["sales.void"].After.Status != "void" {
+				t.Fatalf("source void audit and replay = %+v, %v", events, err)
+			}
+			wantCount := 0
+			wantGross := money.Money(0)
+			if test.taxSource {
+				wantCount = 1
+				wantGross = invoice.TotalSnapshot.Gross
+			}
+			report, err = service.IssuedTotal(ctx, preparer, nil, nil)
+			if err != nil || report.Count != wantCount || report.Totals.Gross != wantGross {
+				t.Fatalf("recognition after dependent and source voids = %+v, %v", report, err)
+			}
+		})
+	}
+}
+
+func TestSalesAdjustmentAfterSourceDueDateRoundTrip(t *testing.T) {
+	ctx := context.Background()
+	_, service, preparer, _, input := salesLifecycleFixture(t)
+	input.Type = sales.TypeInvoice
+	input.DueDate = input.DocumentDate.AddDate(0, 0, 1)
+	invoice, err := service.Create(ctx, preparer, input, "after-due-invoice-create")
+	if err != nil {
+		t.Fatal(err)
+	}
+	invoice, err = service.Issue(ctx, preparer, invoice.ID, 1, "", "", "after-due-invoice-issue")
+	if err != nil {
+		t.Fatal(err)
+	}
+	draft := salesAdjustmentDraft(t, sales.TypeCreditNote, invoice, money.THB(1000))
+	draft.DocumentDate = invoice.DueDate.AddDate(0, 0, 1)
+	draft.TaxDate = draft.DocumentDate
+	credit, err := service.CreateAdjustment(ctx, preparer, draft, "after-due-credit-create")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !credit.DocumentDate.Equal(draft.DocumentDate) || !credit.DueDate.IsZero() {
+		t.Fatalf("adjustment dates = document %s, due %s", credit.DocumentDate, credit.DueDate)
+	}
+	loaded, err := service.Get(ctx, preparer, credit.ID)
+	if err != nil || !loaded.DocumentDate.Equal(credit.DocumentDate) || !loaded.TaxDate.Equal(credit.TaxDate) || !loaded.DueDate.IsZero() ||
+		!reflect.DeepEqual(loaded.AdjustmentLines, credit.AdjustmentLines) {
+		t.Fatalf("after-due draft round trip = %+v, %v", loaded, err)
+	}
+	credit, err = service.Issue(ctx, preparer, credit.ID, 1, "", "", "after-due-credit-issue")
+	if err != nil || credit.Number != "CN-202611-0001" || !credit.DueDate.IsZero() {
+		t.Fatalf("after-due issued credit = %+v, %v", credit, err)
+	}
+	loaded, err = service.Get(ctx, preparer, credit.ID)
+	if err != nil || !reflect.DeepEqual(loaded, credit) {
+		t.Fatalf("after-due issued round trip = %+v, %v", loaded, err)
+	}
+}
