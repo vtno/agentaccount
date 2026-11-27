@@ -6,14 +6,14 @@ Finalize every core MVP capability except OCR through small, ordered, independen
 
 ## Current state
 
-- **Execution:** Sales credit/debit adjustment domain and SQLite persistence are complete and awaiting user review in PR #55. Adjustment API, CLI, and web delivery remain pending. Do not merge without explicit instruction.
-- **Latest branch:** `feat/sales-adjustment-domain`
-- **Latest reviewed commit:** `569388c` (`Enforce sales adjustment root invoice eligibility`)
-- **Latest PR:** [#55 — Add sales credit and debit adjustments](https://github.com/vtno/agentaccount/pull/55)
-- **PR target:** `feat/sales-fiscal-api-cli-web` (PR #54)
-- **Stack:** PR #2 targets `main`; the open stack currently contains 53 PRs through #55. PR #55 is open, pushed, and mergeable. Nothing in the current stack has been merged.
-- **Review:** PR #55 passed independent Standards and Spec reviews with no remaining findings after the review/fix loop. Earlier completed slices were also independently reviewed.
-- **Verification:** The final PR #55 head passed the pre-commit suite, three full shuffled runs (including one package-serial run), focused domain and SQLite migration/concurrency/lifecycle tests, `go vet ./...`, `go build ./...`, and formatting/diff checks. The complete cross-feature MVP acceptance run has not happened yet.
+- **Execution:** Sales credit/debit adjustment domain, SQLite persistence, API, and CLI delivery are complete and awaiting user review in PR #56. Adjustment browser delivery remains pending. Do not merge without explicit instruction.
+- **Latest branch:** `feat/sales-adjustment-api-cli`
+- **Latest reviewed commit:** `8698fb5` (`Add sales adjustment API and CLI workflows`)
+- **Latest PR:** [#56 — Add sales adjustment API and CLI workflows](https://github.com/vtno/agentaccount/pull/56)
+- **PR target:** `feat/sales-adjustment-domain` (PR #55)
+- **Stack:** PR #2 targets `main`; the open stack currently contains 54 PRs through #56. PR #56 is open, pushed, and mergeable. Nothing in the current stack has been merged.
+- **Review:** PR #56 passed independent Standards and Spec reviews with no remaining findings. Earlier completed slices were also independently reviewed.
+- **Verification:** The final PR #56 head passed the pre-commit suite, three full shuffled runs (including one package-serial run), focused real HTTP/SQLite and compiled-CLI workflows, `go vet ./...`, `go build ./...`, and formatting/diff checks. The complete cross-feature MVP acceptance run has not happened yet.
 
 ## Implemented
 
@@ -59,7 +59,7 @@ Finalize every core MVP capability except OCR through small, ordered, independen
 - Permission-checked browser creation, issue/void confirmations, payment snapshots, source links, and audit history.
 - **Not yet delivered:** sales and fiscal PDF output, which remains a later milestone.
 
-### Sales credit/debit adjustments — domain and persistence delivered
+### Sales credit/debit adjustments — domain, persistence, API, and CLI delivered
 
 - Credit and debit notes against same-company issued invoices and tax invoices, with `adjusts` relationships, reasons, positive delta lines, original/revised/source-line snapshots, and exact signed tax/total impact.
 - Draft → issued → void lifecycle with permissions, optimistic versions, idempotency, audit history, and transactional credit/debit-note numbering.
@@ -67,14 +67,18 @@ Finalize every core MVP capability except OCR through small, ordered, independen
 - Immediate-source and root-invoice eligibility revalidated at creation and issue; active issued adjustments block source/root void until the adjustments are voided.
 - No changes to source snapshots, invoice balances, payment allocations, or settlement history.
 - SQLite migration `021`, company-scoped relationships and foreign keys, plus migration, lifecycle, concurrent-numbering, and replay coverage.
-- **Not yet delivered:** adjustment API, CLI, and web workflows; adjustment PDF output remains part of the later sales/fiscal PDF milestone.
+- Dedicated `POST /api/v1/credit-notes` and `POST /api/v1/debit-notes` creation endpoints with strict decimal-string JSON, idempotency, and complete source, reason, sign, original/revised/difference, and signed-total responses.
+- Shared sales list/get/audit/issue/void endpoints with authorization, expected versions, audit history, and valid next actions.
+- `credit-note` and `debit-note` CLI create/list/get/audit/issue/void commands through the HTTP API, with file/stdin input and stable JSON/error behavior.
+- Real HTTP/SQLite and compiled-CLI lifecycle coverage for both adjustment types, including invoice and tax-invoice sources.
+- **Not yet delivered:** adjustment browser workflows; adjustment PDF output remains part of the later sales/fiscal PDF milestone.
 
 ## Remaining implementation order
 
 1. **Finish sales credit/debit adjustment delivery**
-   - Domain and SQLite persistence are delivered in PR #55, including source links, signed tax/total impact, lifecycle, numbering, and sales/settlement invariants.
-   - Add dedicated API and CLI workflows over the existing adjustment use cases.
-   - Add permission-checked browser workflows, with independent Standards and Spec reviews for each slice.
+   - Domain and SQLite persistence are delivered in PR #55; dedicated API and CLI workflows are delivered in PR #56.
+   - Add permission-checked browser creation, list/detail, source-line and signed-total review, audit history, and issue/void confirmations using the existing adjustment use cases.
+   - Run independent Standards and Spec reviews while preserving sales and settlement invariants.
 
 2. **Generate sales and fiscal PDFs**
    - Render quotations, invoices, receipts, tax invoices, and adjustments as required by the specification.
@@ -129,4 +133,4 @@ Before real business use, the production reviews in [SPEC.md §8](SPEC.md) remai
 
 ## Next action
 
-Review PR #55 when ready. After user review and merge, start the **sales adjustment API and CLI slice** over the delivered domain and persistence interfaces, followed by the browser workflow, with independent reviews and continued preservation of sales and settlement invariants.
+Review PR #56 when ready. After user review and merge, start the **sales adjustment browser workflow** over the delivered use cases and shared sales UI conventions, including independent reviews and continued preservation of sales and settlement invariants.
