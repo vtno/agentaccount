@@ -42,6 +42,9 @@ type IssuerSnapshot struct {
 	Language         string
 	IncludeSignature bool
 	IncludeStamp     bool
+	LogoAssetID      string
+	SignatureAssetID string
+	StampAssetID     string
 }
 
 type Draft struct {
@@ -81,6 +84,7 @@ type Order struct {
 	Lines              []Line
 	TotalSnapshot      Totals
 	LineTotalSnapshots []LineTotals
+	Assets             document.DocumentAssets `json:"-"`
 	Receipts           []GoodsReceipt
 	CreatedBy          string
 	CreatedAt          time.Time

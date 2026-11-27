@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -164,6 +165,15 @@ func (s *Server) renderIncomingPaymentForm(w http.ResponseWriter, r *http.Reques
 
 func (s *Server) webIncomingPayment(w http.ResponseWriter, r *http.Request, current session, remainder string) {
 	parts := strings.Split(strings.Trim(remainder, "/"), "/")
+	if len(parts) == 2 && parts[0] != "" && parts[1] == "attachments" && s.attachments != nil {
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", http.MethodPost)
+			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		s.webPaymentAttachmentUpload(w, r, current, parts[0], payment.DirectionIncoming)
+		return
+	}
 	if len(parts) != 1 && !(len(parts) == 2 && parts[1] == "reverse" && r.Method == http.MethodPost) || parts[0] == "" {
 		http.NotFound(w, r)
 		return
@@ -212,6 +222,17 @@ func (s *Server) renderIncomingPaymentDetail(w http.ResponseWriter, r *http.Requ
 	}
 	data := pageData{Actor: current.actor, CSRF: current.csrf, Section: "sales", IncomingPayment: fromIncomingPayment(record, current.actor),
 		Error: message, FieldErrors: incomingPaymentFieldErrors(validation), Reason: reason, Key: key}
+	if s.attachments != nil {
+		attachments, listErr := s.attachments.ListPayment(r.Context(), current.actor, id, payment.DirectionIncoming)
+		if listErr != nil {
+			s.webError(w, r, current, listErr)
+			return
+		}
+		data.EvidenceEnabled = true
+		data.Attachments = attachmentViews(attachments)
+		data.CanUploadAttachments = current.actor.CanPay()
+		data.AttachmentUploadURL = "/payments/incoming/" + url.PathEscape(id) + "/attachments"
+	}
 	templateName := "incoming-payment-detail-page"
 	if isHTMX(r) && r.Method != http.MethodGet {
 		status = http.StatusOK

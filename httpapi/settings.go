@@ -25,6 +25,9 @@ type companyJSON struct {
 	Website          string `json:"website"`
 	IncludeSignature bool   `json:"include_signature"`
 	IncludeStamp     bool   `json:"include_stamp"`
+	LogoAssetID      string `json:"logo_asset_id,omitempty"`
+	SignatureAssetID string `json:"signature_asset_id,omitempty"`
+	StampAssetID     string `json:"stamp_asset_id,omitempty"`
 	CreatedAt        string `json:"created_at"`
 	UpdatedAt        string `json:"updated_at"`
 	Version          uint64 `json:"version"`
@@ -210,7 +213,8 @@ func fromCompany(profile party.CompanyProfile) companyJSON {
 		CompanyID: profile.CompanyID, LegalName: profile.LegalName, Address: profile.Address, TaxID: profile.TaxID,
 		Branch: profile.Branch, OutputLanguage: profile.OutputLanguage, Currency: profile.Currency, TimeZone: profile.TimeZone,
 		ContactEmail: profile.ContactEmail, Website: profile.Website, IncludeSignature: profile.IncludeSignature,
-		IncludeStamp: profile.IncludeStamp, CreatedAt: profile.CreatedAt.UTC().Format(time.RFC3339Nano),
+		IncludeStamp: profile.IncludeStamp, LogoAssetID: profile.LogoAssetID, SignatureAssetID: profile.SignatureAssetID,
+		StampAssetID: profile.StampAssetID, CreatedAt: profile.CreatedAt.UTC().Format(time.RFC3339Nano),
 		UpdatedAt: profile.UpdatedAt.UTC().Format(time.RFC3339Nano), Version: profile.Version,
 	}
 }

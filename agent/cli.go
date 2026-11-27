@@ -29,7 +29,7 @@ func (c *CLI) Run(ctx context.Context, args []string) int {
 	if len(args) < 2 {
 		return c.usage()
 	}
-	if args[0] != "expense" && args[0] != "payment" && args[0] != "payments" && args[0] != "payable" && args[0] != "purchase" && args[0] != "sales" && args[0] != "receipt" && args[0] != "tax-invoice" && args[0] != "credit-note" && args[0] != "debit-note" && args[0] != "settings" && args[0] != "contacts" &&
+	if args[0] != "expense" && args[0] != "payment" && args[0] != "payments" && args[0] != "payable" && args[0] != "purchase" && args[0] != "sales" && args[0] != "receipt" && args[0] != "tax-invoice" && args[0] != "credit-note" && args[0] != "debit-note" && args[0] != "attachment" && args[0] != "settings" && args[0] != "contacts" &&
 		args[0] != "items" && args[0] != "projects" && args[0] != "categories" && args[0] != "payment-accounts" {
 		return c.usage()
 	}
@@ -54,6 +54,9 @@ func (c *CLI) Run(ctx context.Context, args []string) int {
 	}
 	if args[0] == "receipt" || args[0] == "tax-invoice" || args[0] == "credit-note" || args[0] == "debit-note" {
 		return c.fiscal(ctx, args[0], args[1:])
+	}
+	if args[0] == "attachment" {
+		return c.attachment(ctx, args[1:])
 	}
 	if args[0] == "settings" {
 		return c.settings(ctx, args[1:])
@@ -97,7 +100,9 @@ func (c *CLI) usage() int {
 	fmt.Fprintln(c.Stderr, "       agentaccount tax-invoice create|list|get|audit|issue|void|pdf [flags]")
 	fmt.Fprintln(c.Stderr, "       agentaccount credit-note create|list|get|audit|issue|void|pdf [flags]")
 	fmt.Fprintln(c.Stderr, "       agentaccount debit-note create|list|get|audit|issue|void|pdf [flags]")
+	fmt.Fprintln(c.Stderr, "       agentaccount attachment upload|list|get|download [ID] [flags]")
 	fmt.Fprintln(c.Stderr, "       agentaccount settings get|update company|numbering [TYPE] [flags]")
+	fmt.Fprintln(c.Stderr, "       agentaccount settings asset list|upload [logo|signature|stamp] [flags]")
 	fmt.Fprintln(c.Stderr, "       agentaccount contacts list|create [flags]")
 	fmt.Fprintln(c.Stderr, "       agentaccount items|projects|categories|payment-accounts list|create [flags]")
 	return 2
@@ -273,6 +278,10 @@ func (c *CLI) request(ctx context.Context, method, path string, body []byte, key
 		fmt.Fprintln(c.Stderr, err)
 		return 1
 	}
+	return c.responseResult(response)
+}
+
+func (c *CLI) responseResult(response *http.Response) int {
 	defer response.Body.Close()
 	responseBody, err := io.ReadAll(io.LimitReader(response.Body, 4<<20))
 	if err != nil {
@@ -299,14 +308,18 @@ func (c *CLI) doRequest(ctx context.Context, method, path string, body []byte, k
 	if body != nil {
 		reader = bytes.NewReader(body)
 	}
-	request, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(c.BaseURL, "/")+path, reader)
+	return c.doContentRequest(ctx, method, path, reader, "application/json", key, accept)
+}
+
+func (c *CLI) doContentRequest(ctx context.Context, method, path string, body io.Reader, contentType, key, accept string) (*http.Response, error) {
+	request, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(c.BaseURL, "/")+path, body)
 	if err != nil {
 		return nil, err
 	}
 	request.Header.Set("Authorization", "Bearer "+c.Token)
 	request.Header.Set("Accept", accept)
 	if body != nil {
-		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set("Content-Type", contentType)
 	}
 	if key != "" {
 		request.Header.Set("Idempotency-Key", key)

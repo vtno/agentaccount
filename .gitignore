@@ -1,0 +1,7 @@
+/storage/*
+!/storage/*.go
+/agentaccount.db
+/agentaccount.db-shm
+/agentaccount.db-wal
+/agentaccount
+*.test

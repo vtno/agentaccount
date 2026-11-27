@@ -131,6 +131,9 @@ func (s *Store) updateSaleTx(ctx context.Context, tx *sql.Tx, record sales.Docum
 	if err := insertSaleAdjustment(ctx, tx, record); err != nil {
 		return sales.Document{}, false, err
 	}
+	if err := saveDocumentAssetsTx(ctx, tx, record.CompanyID, string(record.Type), record.ID, record.IssuedAt, salesIssuerAssets(record)); err != nil {
+		return sales.Document{}, false, err
+	}
 	if err := registerTx(ctx, tx, entry); err != nil {
 		return sales.Document{}, false, err
 	}

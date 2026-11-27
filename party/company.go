@@ -50,6 +50,9 @@ type CompanyProfile struct {
 	Website          string
 	IncludeSignature bool
 	IncludeStamp     bool
+	LogoAssetID      string
+	SignatureAssetID string
+	StampAssetID     string
 	CreatedAt        time.Time
 	UpdatedAt        time.Time
 	Version          uint64

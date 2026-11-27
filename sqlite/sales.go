@@ -295,7 +295,10 @@ func insertSale(ctx context.Context, tx *sql.Tx, record sales.Document) error {
 	if err := insertReceiptAllocations(ctx, tx, record); err != nil {
 		return err
 	}
-	return insertSaleAdjustment(ctx, tx, record)
+	if err := insertSaleAdjustment(ctx, tx, record); err != nil {
+		return err
+	}
+	return saveDocumentAssetsTx(ctx, tx, record.CompanyID, string(record.Type), record.ID, record.IssuedAt, salesIssuerAssets(record))
 }
 
 func insertSaleLines(ctx context.Context, tx *sql.Tx, record sales.Document) error {
@@ -427,6 +430,13 @@ func readSale(ctx context.Context, q querier, companyID, id string) (sales.Docum
 	if err := readSaleAdjustment(ctx, q, &record); err != nil {
 		return sales.Document{}, err
 	}
+	assets, err := readDocumentAssets(ctx, q, companyID, string(record.Type), id)
+	if err != nil {
+		return sales.Document{}, err
+	}
+	record.Issuer.LogoAssetID = assets.logo
+	record.Issuer.SignatureAssetID = assets.signature
+	record.Issuer.StampAssetID = assets.stamp
 	return record, nil
 }
 

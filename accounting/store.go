@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"agentaccount/document"
 	"agentaccount/expense"
 	"agentaccount/money"
 	"agentaccount/party"
@@ -30,6 +31,7 @@ type RegistryEntry struct {
 
 type MaterialState struct {
 	CompanyProfile           *MaterialCompanyProfile       `json:"company_profile,omitempty"`
+	Attachment               *MaterialAttachment           `json:"attachment,omitempty"`
 	NumberingPolicy          *MaterialNumberingPolicy      `json:"numbering_policy,omitempty"`
 	Status                   expense.Status                `json:"status"`
 	DocumentType             string                        `json:"document_type,omitempty"`
@@ -79,6 +81,19 @@ type MaterialState struct {
 	Receipts                 []MaterialReceipt             `json:"receipts,omitempty"`
 }
 
+type MaterialAttachment struct {
+	ID         string `json:"id"`
+	OwnerType  string `json:"owner_type"`
+	OwnerID    string `json:"owner_id"`
+	Purpose    string `json:"purpose"`
+	AssetKind  string `json:"asset_kind,omitempty"`
+	MediaType  string `json:"media_type"`
+	ByteSize   int64  `json:"byte_size"`
+	SHA256     string `json:"sha256"`
+	UploadedBy string `json:"uploaded_by"`
+	CreatedAt  string `json:"created_at"`
+}
+
 type MaterialCompanyProfile struct {
 	CompanyID        string `json:"company_id"`
 	LegalName        string `json:"legal_name"`
@@ -92,6 +107,9 @@ type MaterialCompanyProfile struct {
 	Website          string `json:"website"`
 	IncludeSignature bool   `json:"include_signature"`
 	IncludeStamp     bool   `json:"include_stamp"`
+	LogoAssetID      string `json:"logo_asset_id,omitempty"`
+	SignatureAssetID string `json:"signature_asset_id,omitempty"`
+	StampAssetID     string `json:"stamp_asset_id,omitempty"`
 	Version          uint64 `json:"version"`
 	CreatedAt        string `json:"created_at"`
 	UpdatedAt        string `json:"updated_at"`
@@ -158,6 +176,9 @@ type MaterialIssuer struct {
 	Website          string `json:"website,omitempty"`
 	IncludeSignature bool   `json:"include_signature"`
 	IncludeStamp     bool   `json:"include_stamp"`
+	LogoAssetID      string `json:"logo_asset_id,omitempty"`
+	SignatureAssetID string `json:"signature_asset_id,omitempty"`
+	StampAssetID     string `json:"stamp_asset_id,omitempty"`
 }
 
 type MaterialLine struct {
@@ -314,6 +335,14 @@ func Material(record expense.Expense) MaterialState {
 		WithholdingRate: record.WithholdingRate.String(), RoundingPolicy: record.RoundingPolicy, Lines: lines,
 		Totals:    MaterialTotals{Subtotal: totals.Subtotal.String(), Discount: totals.Discount.String(), TaxableBase: totals.TaxableBase.String(), VAT: totals.VAT.String(), Gross: totals.Gross.String(), Withholding: totals.Withholding.String(), Net: totals.Net.String()},
 		CreatedBy: record.CreatedBy, SubmittedBy: record.SubmittedBy, ApprovedBy: record.ApprovedBy, RejectedBy: record.RejectedBy, RejectionReason: record.RejectionReason,
+	}
+}
+
+func MaterialForAttachment(record document.Attachment) MaterialAttachment {
+	return MaterialAttachment{
+		ID: record.ID, OwnerType: string(record.OwnerType), OwnerID: record.OwnerID, Purpose: string(record.Purpose),
+		AssetKind: string(record.AssetKind), MediaType: record.MediaType, ByteSize: record.ByteSize, SHA256: record.SHA256,
+		UploadedBy: record.UploadedBy, CreatedAt: record.CreatedAt.UTC().Format(time.RFC3339Nano),
 	}
 }
 

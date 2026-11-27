@@ -159,6 +159,9 @@ func (l *purchaseLayout) firstPageHeading() {
 
 func (l *purchaseLayout) logo(x, y float64) {
 	d := l.doc
+	if l.image(l.order.Assets.Logo, x, y, 15, 15) {
+		return
+	}
 	d.SetDrawColor(35, 85, 120)
 	d.SetLineWidth(0.7)
 	d.Rect(x, y, 15, 15, "D")
@@ -397,12 +400,14 @@ func (l *purchaseLayout) signatures() {
 	l.ensureSpace(28)
 	y := d.GetY() + 5
 	if l.order.Issuer.IncludeSignature {
+		l.image(l.order.Assets.Signature, margin+17, y-4, 50, 14)
 		d.Line(margin+10, y+10, margin+75, y+10)
 		d.SetXY(margin+10, y+11)
 		d.SetFont("NotoSansThai", "", 8)
 		d.CellFormat(65, 5, "Authorized signature / date", "", 0, "C", false, 0, "")
 	}
 	if l.order.Issuer.IncludeStamp {
+		l.image(l.order.Assets.Stamp, 130, y-4, 50, 14)
 		d.Line(122, y+10, 187, y+10)
 		d.SetXY(122, y+11)
 		d.SetFont("NotoSansThai", "", 8)

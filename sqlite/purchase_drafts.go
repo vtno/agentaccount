@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"agentaccount/accounting"
+	"agentaccount/document"
 	"agentaccount/money"
 	"agentaccount/purchase"
 	"agentaccount/tax"
@@ -122,7 +123,10 @@ func insertPurchase(ctx context.Context, tx *sql.Tx, record purchase.Order) erro
 		}
 		return err
 	}
-	return insertPurchaseLines(ctx, tx, record)
+	if err := insertPurchaseLines(ctx, tx, record); err != nil {
+		return err
+	}
+	return saveDocumentAssetsTx(ctx, tx, record.CompanyID, string(document.TypePurchaseOrder), record.ID, record.IssuedAt, purchaseIssuerAssets(record))
 }
 
 func insertPurchaseLines(ctx context.Context, tx *sql.Tx, record purchase.Order) error {
@@ -228,7 +232,17 @@ func readPurchase(ctx context.Context, q querier, companyID, id string) (purchas
 		return purchase.Order{}, err
 	}
 	record.Receipts, err = readGoodsReceipts(ctx, q, companyID, id)
-	return record, err
+	if err != nil {
+		return purchase.Order{}, err
+	}
+	assets, err := readDocumentAssets(ctx, q, companyID, string(document.TypePurchaseOrder), id)
+	if err != nil {
+		return purchase.Order{}, err
+	}
+	record.Issuer.LogoAssetID = assets.logo
+	record.Issuer.SignatureAssetID = assets.signature
+	record.Issuer.StampAssetID = assets.stamp
+	return record, nil
 }
 
 func parsePurchaseDate(value string) (time.Time, error) {

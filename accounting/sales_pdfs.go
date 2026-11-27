@@ -26,10 +26,15 @@ type SalesPDFStore interface {
 type SalesPDFs struct {
 	store    SalesPDFStore
 	renderer SalesPDFRenderer
+	assets   PDFAssetResolver
 }
 
 func NewSalesPDFs(store SalesPDFStore, renderer SalesPDFRenderer) *SalesPDFs {
 	return &SalesPDFs{store: store, renderer: renderer}
+}
+
+func NewSalesPDFsWithAssets(store SalesPDFStore, renderer SalesPDFRenderer, assets PDFAssetResolver) *SalesPDFs {
+	return &SalesPDFs{store: store, renderer: renderer, assets: assets}
 }
 
 func (s *SalesPDFs) Render(ctx context.Context, actor party.Actor, id string, copy bool) (SalesPDF, error) {
@@ -47,6 +52,13 @@ func (s *SalesPDFs) Render(ctx context.Context, actor party.Actor, id string, co
 			return SalesPDF{}, err
 		}
 		document.Issuer = salesIssuer(profile)
+	}
+	if s.assets != nil {
+		assets, err := resolvePDFAssets(ctx, actor.CompanyID, document.Issuer.LogoAssetID, document.Issuer.SignatureAssetID, document.Issuer.StampAssetID, s.assets)
+		if err != nil {
+			return SalesPDF{}, err
+		}
+		document.Assets = assets
 	}
 	data, err := s.renderer.RenderSales(document, copy)
 	if err != nil {

@@ -68,6 +68,9 @@ func (s *Store) updatePurchaseTx(ctx context.Context, tx *sql.Tx, record purchas
 			return purchase.Order{}, false, err
 		}
 	}
+	if err := saveDocumentAssetsTx(ctx, tx, record.CompanyID, "purchase_order", record.ID, record.IssuedAt, purchaseIssuerAssets(record)); err != nil {
+		return purchase.Order{}, false, err
+	}
 	if err := registerTx(ctx, tx, entry); err != nil {
 		return purchase.Order{}, false, err
 	}

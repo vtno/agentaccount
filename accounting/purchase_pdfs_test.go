@@ -13,9 +13,16 @@ import (
 type purchasePDFStore struct {
 	accounting.PurchaseStore
 	order        purchase.Order
+	profile      party.CompanyProfile
 	calls        int
 	gotCompanyID string
 	gotID        string
+}
+
+func (s *purchasePDFStore) CompanyProfile(_ context.Context, companyID string) (party.CompanyProfile, error) {
+	profile := s.profile
+	profile.CompanyID = companyID
+	return profile, nil
 }
 
 func (s *purchasePDFStore) Purchase(_ context.Context, companyID, id string) (purchase.Order, error) {

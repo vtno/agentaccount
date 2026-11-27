@@ -1,13 +1,51 @@
 package pdf
 
 import (
+	"bytes"
+	"fmt"
 	"strings"
 
+	"agentaccount/document"
 	"github.com/go-pdf/fpdf"
 )
 
 type pageLayout struct {
-	doc *fpdf.Fpdf
+	doc           *fpdf.Fpdf
+	imageSequence int
+}
+
+func (l *pageLayout) image(asset document.AssetImage, x, y, maxWidth, maxHeight float64) bool {
+	if len(asset.Data) == 0 {
+		return false
+	}
+	imageType := "PNG"
+	if asset.MediaType == "image/jpeg" {
+		imageType = "JPG"
+	} else if asset.MediaType != "image/png" {
+		l.doc.SetError(fmt.Errorf("unsupported PDF asset media type %q", asset.MediaType))
+		return false
+	}
+	options := fpdf.ImageOptions{ImageType: imageType, ReadDpi: true}
+	name := fmt.Sprintf("company-asset-%d", l.imageSequence)
+	l.imageSequence++
+	info := l.doc.RegisterImageOptionsReader(name, options, bytes.NewReader(asset.Data))
+	if info == nil {
+		if l.doc.Error() == nil {
+			l.doc.SetError(fmt.Errorf("register company asset image"))
+		}
+		return false
+	}
+	width, height := info.Extent()
+	if width <= 0 || height <= 0 {
+		l.doc.SetError(fmt.Errorf("company asset has invalid dimensions"))
+		return false
+	}
+	scale := maxWidth / width
+	if heightScale := maxHeight / height; heightScale < scale {
+		scale = heightScale
+	}
+	l.doc.ImageOptions(name, x, y, width*scale, height*scale, false, options, 0, "")
+	return true
 }
 
 func (l *pageLayout) wrap(value string, width float64, style string, size float64) []string {

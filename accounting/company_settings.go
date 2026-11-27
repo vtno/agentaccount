@@ -121,7 +121,8 @@ func MaterialCompany(profile party.CompanyProfile) MaterialState {
 		CompanyID: profile.CompanyID, LegalName: profile.LegalName, Address: profile.Address, TaxID: profile.TaxID,
 		Branch: profile.Branch, OutputLanguage: profile.OutputLanguage, Currency: profile.Currency, TimeZone: profile.TimeZone,
 		ContactEmail: profile.ContactEmail, Website: profile.Website, IncludeSignature: profile.IncludeSignature,
-		IncludeStamp: profile.IncludeStamp, Version: profile.Version, CreatedAt: profile.CreatedAt.UTC().Format(time.RFC3339Nano),
+		IncludeStamp: profile.IncludeStamp, LogoAssetID: profile.LogoAssetID, SignatureAssetID: profile.SignatureAssetID,
+		StampAssetID: profile.StampAssetID, Version: profile.Version, CreatedAt: profile.CreatedAt.UTC().Format(time.RFC3339Nano),
 		UpdatedAt: profile.UpdatedAt.UTC().Format(time.RFC3339Nano),
 	}}
 }

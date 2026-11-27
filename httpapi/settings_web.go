@@ -78,15 +78,36 @@ func (s *Server) renderCompanySettings(w http.ResponseWriter, r *http.Request, s
 	if r.Method == http.MethodGet && r.URL.Query().Get("saved") == "1" {
 		success = "Company profile saved."
 	}
+	if kind := r.URL.Query().Get("asset"); r.Method == http.MethodGet && document.ValidAssetKind(document.AssetKind(kind)) {
+		success = "Company " + kind + " updated."
+	}
 	key := r.Form.Get("idempotency_key")
 	if strings.TrimSpace(key) == "" {
 		key = mustToken()
 	}
-	s.render(w, status, "company-settings", pageData{
+	data := pageData{
 		Actor: current.actor, CSRF: current.csrf, Section: "settings", Company: profile, CompanyInput: input,
 		Version: profile.Version, Error: settingsWebError(validation, status), FieldErrors: companyFieldErrors(validation),
 		Key: key, Success: success,
-	})
+	}
+	if s.attachments != nil {
+		records, err := s.attachments.ListCompanyAssets(r.Context(), current.actor)
+		if err != nil {
+			s.webError(w, r, current, err)
+			return
+		}
+		currentIDs := map[string]bool{profile.LogoAssetID: true, profile.SignatureAssetID: true, profile.StampAssetID: true}
+		delete(currentIDs, "")
+		current := make([]document.Attachment, 0, len(currentIDs))
+		for _, record := range records {
+			if currentIDs[record.ID] {
+				current = append(current, record)
+			}
+		}
+		data.EvidenceEnabled = true
+		data.Attachments = attachmentViews(current)
+	}
+	s.render(w, status, "company-settings", data)
 }
 
 func companyForm(r *http.Request) companyJSON {

@@ -39,6 +39,29 @@ func readCompanyProfile(ctx context.Context, q querier, companyID string) (party
 	if profile.UpdatedAt, err = time.Parse(time.RFC3339Nano, updatedAt); err != nil {
 		return party.CompanyProfile{}, err
 	}
+	rows, err := q.QueryContext(ctx, `SELECT asset_kind, attachment_id FROM company_assets WHERE company_id = ?`, companyID)
+	if err != nil {
+		return party.CompanyProfile{}, fmt.Errorf("read company assets: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var kind document.AssetKind
+		var id string
+		if err := rows.Scan(&kind, &id); err != nil {
+			return party.CompanyProfile{}, err
+		}
+		switch kind {
+		case document.AssetLogo:
+			profile.LogoAssetID = id
+		case document.AssetSignature:
+			profile.SignatureAssetID = id
+		case document.AssetStamp:
+			profile.StampAssetID = id
+		}
+	}
+	if err := rows.Close(); err != nil {
+		return party.CompanyProfile{}, err
+	}
 	return profile, profile.Validate()
 }
 
@@ -173,6 +196,9 @@ func (s *Store) UpdateCompanyProfile(ctx context.Context, profile party.CompanyP
 		return party.CompanyProfile{}, accounting.ErrConflict
 	}
 	profile.CreatedAt = before.CreatedAt
+	profile.LogoAssetID = before.LogoAssetID
+	profile.SignatureAssetID = before.SignatureAssetID
+	profile.StampAssetID = before.StampAssetID
 	result, err := tx.ExecContext(ctx, `UPDATE company_profiles SET legal_name = ?, address = ?, tax_id = ?, branch = ?,
 		output_language = ?, currency = ?, time_zone = ?, contact_email = ?, website = ?, include_signature = ?, include_stamp = ?,
 		version = ?, updated_at = ? WHERE company_id = ? AND version = ?`, profile.LegalName, profile.Address, profile.TaxID,

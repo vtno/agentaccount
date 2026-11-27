@@ -21,10 +21,15 @@ type PurchasePDF struct {
 type PurchasePDFs struct {
 	store    PurchaseStore
 	renderer PurchasePDFRenderer
+	assets   PDFAssetResolver
 }
 
 func NewPurchasePDFs(store PurchaseStore, renderer PurchasePDFRenderer) *PurchasePDFs {
 	return &PurchasePDFs{store: store, renderer: renderer}
+}
+
+func NewPurchasePDFsWithAssets(store PurchaseStore, renderer PurchasePDFRenderer, assets PDFAssetResolver) *PurchasePDFs {
+	return &PurchasePDFs{store: store, renderer: renderer, assets: assets}
 }
 
 func (s *PurchasePDFs) Render(ctx context.Context, actor party.Actor, id string) (PurchasePDF, error) {
@@ -34,6 +39,20 @@ func (s *PurchasePDFs) Render(ctx context.Context, actor party.Actor, id string)
 	order, err := s.store.Purchase(ctx, actor.CompanyID, id)
 	if err != nil {
 		return PurchasePDF{}, err
+	}
+	if s.assets != nil {
+		if order.Status == purchase.StatusDraft {
+			profile, err := s.store.CompanyProfile(ctx, actor.CompanyID)
+			if err != nil {
+				return PurchasePDF{}, err
+			}
+			order.Issuer = purchaseIssuer(profile)
+		}
+		assets, err := resolvePDFAssets(ctx, actor.CompanyID, order.Issuer.LogoAssetID, order.Issuer.SignatureAssetID, order.Issuer.StampAssetID, s.assets)
+		if err != nil {
+			return PurchasePDF{}, err
+		}
+		order.Assets = assets
 	}
 	data, err := s.renderer.Render(order)
 	if err != nil {

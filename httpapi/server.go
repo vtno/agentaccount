@@ -2,12 +2,14 @@ package httpapi
 
 import (
 	"embed"
+	"errors"
 	"html/template"
 	"net/http"
 	"strings"
 	"time"
 
 	"agentaccount/accounting"
+	"agentaccount/document"
 	"agentaccount/masterdata"
 	"agentaccount/party"
 	"agentaccount/sales"
@@ -24,6 +26,7 @@ type Server struct {
 	sales            *accounting.Sales
 	purchasePDFs     *accounting.PurchasePDFs
 	salesPDFs        *accounting.SalesPDFs
+	attachments      *accounting.Attachments
 	settings         *accounting.CompanySettings
 	contacts         *party.Contacts
 	items            *masterdata.Items
@@ -44,6 +47,7 @@ type Services struct {
 	Sales            *accounting.Sales
 	PurchasePDFs     *accounting.PurchasePDFs
 	SalesPDFs        *accounting.SalesPDFs
+	Attachments      *accounting.Attachments
 	Settings         *accounting.CompanySettings
 	Contacts         *party.Contacts
 	Items            *masterdata.Items
@@ -89,6 +93,7 @@ func NewWithServices(services Services) (*Server, error) {
 	server.sales = services.Sales
 	server.purchasePDFs = services.PurchasePDFs
 	server.salesPDFs = services.SalesPDFs
+	server.attachments = services.Attachments
 	server.settings = services.Settings
 	server.contacts = services.Contacts
 	server.items = services.Items
@@ -155,18 +160,37 @@ func (s *Server) web(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/login?next="+r.URL.RequestURI(), http.StatusSeeOther)
 		return
 	}
+	if r.Method == http.MethodPost && strings.HasPrefix(strings.ToLower(r.Header.Get("Content-Type")), "multipart/form-data") {
+		r.Body = http.MaxBytesReader(w, r.Body, document.EvidenceMaxBytes+(1<<20))
+		if err := r.ParseMultipartForm(64 << 10); err != nil {
+			status := http.StatusBadRequest
+			var maxBytesError *http.MaxBytesError
+			if errors.As(err, &maxBytesError) {
+				status = http.StatusRequestEntityTooLarge
+			}
+			http.Error(w, "The upload form is invalid or too large.", status)
+			return
+		}
+		if r.MultipartForm != nil {
+			defer r.MultipartForm.RemoveAll()
+		}
+	}
 	if r.Method == http.MethodPost && !s.validCSRF(r, current) {
 		http.Error(w, "The form expired. Return to the record and try again.", http.StatusForbidden)
 		return
 	}
 	path := strings.TrimSuffix(r.URL.Path, "/")
 	switch {
+	case strings.HasPrefix(path, "/attachments/") && r.Method == http.MethodGet && s.attachments != nil:
+		s.webAttachment(w, r, current, strings.TrimPrefix(path, "/attachments/"))
 	case path == "/contacts" && s.contacts != nil:
 		s.webContacts(w, r, current)
 	case path == "/items" && s.items != nil, path == "/projects" && s.projects != nil, path == "/categories" && s.categories != nil, path == "/payment-accounts" && s.paymentAccounts != nil:
 		s.webMasterData(w, r, current, strings.TrimPrefix(path, "/"))
 	case path == "/settings/company" && s.settings != nil:
 		s.webSettingsCompany(w, r, current)
+	case strings.HasPrefix(path, "/settings/company/assets/") && s.attachments != nil:
+		s.webCompanyAsset(w, r, current, strings.TrimPrefix(path, "/settings/company/assets/"))
 	case strings.HasPrefix(path, "/settings/numbering/") && s.settings != nil:
 		s.webSettingsNumbering(w, r, current, strings.TrimPrefix(path, "/settings/numbering/"))
 	case path == "/payables" && r.Method == http.MethodGet && s.payments != nil:

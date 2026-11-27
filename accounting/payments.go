@@ -44,6 +44,7 @@ type PaymentAuditEvent struct {
 }
 
 type PaymentMaterial struct {
+	Attachment       *MaterialAttachment         `json:"attachment,omitempty"`
 	Status           string                      `json:"status"`
 	Revision         uint64                      `json:"revision"`
 	Kind             payment.Kind                `json:"kind"`

@@ -74,6 +74,9 @@ type IssuerSnapshot struct {
 	Website          string
 	IncludeSignature bool
 	IncludeStamp     bool
+	LogoAssetID      string
+	SignatureAssetID string
+	StampAssetID     string
 }
 
 type RelationType string
@@ -131,6 +134,7 @@ type Document struct {
 	Lines                    []Line
 	TotalSnapshot            Totals
 	LineTotalSnapshots       []LineTotals
+	Assets                   document.DocumentAssets `json:"-"`
 	SourceQuotationID        string
 	SourceInvoiceID          string
 	SourceInvoiceNumber      string
@@ -286,6 +290,7 @@ func (d *Document) issue(actor party.Actor, expectedVersion uint64, number strin
 		TaxID: strings.TrimSpace(issuer.TaxID), Branch: strings.TrimSpace(issuer.Branch), Language: strings.TrimSpace(issuer.Language),
 		ContactEmail: strings.TrimSpace(issuer.ContactEmail), Website: strings.TrimSpace(issuer.Website),
 		IncludeSignature: issuer.IncludeSignature, IncludeStamp: issuer.IncludeStamp,
+		LogoAssetID: issuer.LogoAssetID, SignatureAssetID: issuer.SignatureAssetID, StampAssetID: issuer.StampAssetID,
 	}
 	if err := candidate.validateForIssue(); err != nil {
 		return err

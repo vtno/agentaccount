@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"agentaccount/accounting"
+	"agentaccount/document"
 	"agentaccount/expense"
 	"agentaccount/masterdata"
 	"agentaccount/party"
@@ -94,6 +95,10 @@ type pageData struct {
 	EditorLinePath         string
 	Company                companyJSON
 	CompanyInput           companyJSON
+	Attachments            []attachmentView
+	EvidenceEnabled        bool
+	CanUploadAttachments   bool
+	AttachmentUploadURL    string
 	Contacts               []contactJSON
 	ContactInput           contactInputJSON
 	MasterDataKind         string
@@ -261,6 +266,15 @@ func (s *Server) webExpense(w http.ResponseWriter, r *http.Request, current sess
 		s.webPaymentHistory(w, r, current, id)
 		return
 	}
+	if len(parts) == 2 && parts[1] == "attachments" && s.attachments != nil {
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", http.MethodPost)
+			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		s.webExpenseAttachmentUpload(w, r, current, id)
+		return
+	}
 	if len(parts) == 2 && parts[1] == "edit" {
 		switch r.Method {
 		case http.MethodGet:
@@ -352,11 +366,23 @@ func (s *Server) webDetail(w http.ResponseWriter, r *http.Request, current sessi
 			return
 		}
 	}
+	data := pageData{Actor: current.actor, CSRF: current.csrf, Expense: fromExpense(record, current.actor), Payable: payable, Audit: fromAudit(events), Error: message, Key: mustToken()}
+	if s.attachments != nil {
+		attachments, listErr := s.attachments.ListExpense(r.Context(), current.actor, id)
+		if listErr != nil {
+			s.webError(w, r, current, listErr)
+			return
+		}
+		data.EvidenceEnabled = true
+		data.Attachments = attachmentViews(attachments)
+		data.CanUploadAttachments = current.actor.CanPrepare() && record.Status == expense.StatusDraft
+		data.AttachmentUploadURL = "/expenses/" + url.PathEscape(id) + "/attachments"
+	}
 	status := http.StatusOK
 	if message != "" && !isHTMX(r) {
 		status = http.StatusConflict
 	}
-	s.render(w, status, "detail", pageData{Actor: current.actor, CSRF: current.csrf, Expense: fromExpense(record, current.actor), Payable: payable, Audit: fromAudit(events), Error: message, Key: mustToken()})
+	s.render(w, status, "detail", data)
 }
 
 func (s *Server) renderEditor(w http.ResponseWriter, r *http.Request, status int, current session, input draftJSON, record expenseJSON, validation error, totals *totalsJSON) {
@@ -420,8 +446,14 @@ func (s *Server) webError(w http.ResponseWriter, r *http.Request, current sessio
 	switch {
 	case errors.Is(err, accounting.ErrNotFound):
 		status = http.StatusNotFound
-	case errors.Is(err, expense.ErrPermission), errors.Is(err, purchase.ErrPermission), errors.Is(err, sales.ErrPermission):
+	case errors.Is(err, expense.ErrPermission), errors.Is(err, purchase.ErrPermission), errors.Is(err, sales.ErrPermission), errors.Is(err, party.ErrPermission), errors.Is(err, accounting.ErrPaymentPermission):
 		status = http.StatusForbidden
+	case errors.Is(err, expense.ErrInvalidTransition):
+		status = http.StatusConflict
+	case errors.Is(err, document.ErrInvalidMedia), errors.Is(err, errInvalidMultipart):
+		status = http.StatusBadRequest
+	case errors.Is(err, document.ErrFileTooLarge):
+		status = http.StatusRequestEntityTooLarge
 	}
 	section := ""
 	if strings.HasPrefix(r.URL.Path, "/purchases") {

@@ -129,6 +129,10 @@ func (s *Server) apiIncomingPayment(w http.ResponseWriter, r *http.Request, acto
 		return
 	}
 	id := parts[0]
+	if len(parts) == 2 && parts[1] == "attachments" && s.attachments != nil {
+		s.apiPaymentAttachments(w, r, actor, id, payment.DirectionIncoming)
+		return
+	}
 	if len(parts) == 1 && r.Method == http.MethodGet {
 		record, err := s.incomingPayments.Get(r.Context(), actor, id)
 		if err != nil {

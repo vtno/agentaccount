@@ -19,6 +19,7 @@ import (
 	"agentaccount/party"
 	"agentaccount/pdf"
 	"agentaccount/sqlite"
+	"agentaccount/storage"
 )
 
 type testClock struct{}
@@ -68,8 +69,14 @@ func testServerWithPurchases(t *testing.T) (http.Handler, *accounting.Purchases)
 	purchases := accounting.NewPurchases(store, testClock{}, ids)
 	sales := accounting.NewSales(store, testClock{}, ids)
 	renderer := pdf.NewRenderer()
-	purchasePDFs := accounting.NewPurchasePDFs(store, renderer)
-	salesPDFs := accounting.NewSalesPDFs(store, renderer)
+	files, err := storage.OpenLocal(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { files.Close() })
+	attachments := accounting.NewAttachments(store, files, testClock{}, ids)
+	purchasePDFs := accounting.NewPurchasePDFsWithAssets(store, renderer, attachments)
+	salesPDFs := accounting.NewSalesPDFsWithAssets(store, renderer, attachments)
 	settings := accounting.NewCompanySettings(store, testClock{}, ids)
 	contacts := party.NewContacts(store, testClock{}, ids)
 	items := masterdata.NewItems(store, testClock{}, ids)
@@ -77,7 +84,7 @@ func testServerWithPurchases(t *testing.T) (http.Handler, *accounting.Purchases)
 	categories := masterdata.NewCategories(store, testClock{}, ids)
 	paymentAccounts := masterdata.NewPaymentAccounts(store, testClock{}, ids)
 	server, err := httpapi.NewWithServices(httpapi.Services{
-		Expenses: expenses, Payments: payments, IncomingPayments: incomingPayments, Purchases: purchases, Sales: sales, PurchasePDFs: purchasePDFs, SalesPDFs: salesPDFs, Settings: settings, Contacts: contacts,
+		Expenses: expenses, Payments: payments, IncomingPayments: incomingPayments, Purchases: purchases, Sales: sales, PurchasePDFs: purchasePDFs, SalesPDFs: salesPDFs, Attachments: attachments, Settings: settings, Contacts: contacts,
 		Items: items, Projects: projects, Categories: categories, PaymentAccounts: paymentAccounts, Auth: auth,
 	})
 	if err != nil {

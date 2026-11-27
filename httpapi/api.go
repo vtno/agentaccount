@@ -49,6 +49,10 @@ func (s *Server) handleAPI(w http.ResponseWriter, r *http.Request) {
 		s.apiList(w, r, actor)
 	case path == "/reports/approved-expenses" && r.Method == http.MethodGet:
 		s.apiApprovedTotal(w, r, actor)
+	case strings.HasPrefix(path, "/attachments/") && s.attachments != nil:
+		s.apiAttachment(w, r, actor, strings.TrimPrefix(path, "/attachments/"))
+	case strings.HasPrefix(path, "/settings/company/assets") && s.attachments != nil:
+		s.apiCompanyAssets(w, r, actor, strings.TrimPrefix(path, "/settings/company/assets"))
 	case path == "/contacts" && s.contacts != nil:
 		s.apiContacts(w, r, actor)
 	case path == "/items" && s.items != nil:
@@ -163,6 +167,10 @@ func (s *Server) apiExpense(w http.ResponseWriter, r *http.Request, actor party.
 			w.Header().Set("Allow", "GET, PATCH")
 			writeError(w, r, http.StatusMethodNotAllowed, "method_not_allowed", "Method not allowed.", nil)
 		}
+		return
+	}
+	if len(parts) == 2 && parts[1] == "attachments" && s.attachments != nil {
+		s.apiExpenseAttachments(w, r, actor, id)
 		return
 	}
 	if len(parts) == 2 && parts[1] == "audit" && r.Method == http.MethodGet {
@@ -280,7 +288,14 @@ func (s *Server) apiApprovedTotal(w http.ResponseWriter, r *http.Request, actor 
 
 func (s *Server) writeServiceError(w http.ResponseWriter, r *http.Request, actor party.Actor, id string, err error) {
 	status, code := http.StatusInternalServerError, "internal_error"
+	var maxBytesError *http.MaxBytesError
 	switch {
+	case errors.Is(err, errInvalidMultipart):
+		status, code = http.StatusBadRequest, "invalid_multipart"
+	case errors.Is(err, document.ErrInvalidMedia):
+		status, code = http.StatusBadRequest, "invalid_media"
+	case errors.Is(err, document.ErrFileTooLarge), errors.As(err, &maxBytesError):
+		status, code = http.StatusRequestEntityTooLarge, "file_too_large"
 	case errors.Is(err, expense.ErrPermission), errors.Is(err, purchase.ErrPermission), errors.Is(err, sales.ErrPermission), errors.Is(err, party.ErrPermission), errors.Is(err, accounting.ErrPaymentPermission):
 		status, code = http.StatusForbidden, "permission_denied"
 	case errors.Is(err, expense.ErrInvalid), errors.Is(err, payment.ErrInvalid), errors.Is(err, purchase.ErrInvalid), errors.Is(err, sales.ErrInvalid), errors.Is(err, party.ErrInvalid):

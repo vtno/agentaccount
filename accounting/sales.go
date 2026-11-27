@@ -342,6 +342,7 @@ func salesIssuer(profile party.CompanyProfile) sales.IssuerSnapshot {
 		LegalName: profile.LegalName, Address: profile.Address, TaxID: profile.TaxID, Branch: profile.Branch,
 		Language: profile.OutputLanguage, ContactEmail: profile.ContactEmail, Website: profile.Website,
 		IncludeSignature: profile.IncludeSignature, IncludeStamp: profile.IncludeStamp,
+		LogoAssetID: profile.LogoAssetID, SignatureAssetID: profile.SignatureAssetID, StampAssetID: profile.StampAssetID,
 	}
 }
 
@@ -510,6 +511,7 @@ func MaterialSales(record sales.Document) MaterialState {
 			LegalName: record.Issuer.LegalName, Address: record.Issuer.Address, TaxID: record.Issuer.TaxID, Branch: record.Issuer.Branch,
 			OutputLanguage: record.Issuer.Language, ContactEmail: record.Issuer.ContactEmail, Website: record.Issuer.Website,
 			IncludeSignature: record.Issuer.IncludeSignature, IncludeStamp: record.Issuer.IncludeStamp,
+			LogoAssetID: record.Issuer.LogoAssetID, SignatureAssetID: record.Issuer.SignatureAssetID, StampAssetID: record.Issuer.StampAssetID,
 		}
 	}
 	adjustmentSign := 0

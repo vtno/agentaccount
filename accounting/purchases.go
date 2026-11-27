@@ -149,16 +149,21 @@ func (s *Purchases) Issue(ctx context.Context, actor party.Actor, id string, exp
 	if err != nil {
 		return purchase.Order{}, err
 	}
-	issuer := purchase.IssuerSnapshot{
-		LegalName: profile.LegalName, Address: profile.Address, TaxID: profile.TaxID, Branch: profile.Branch,
-		Language: profile.OutputLanguage, IncludeSignature: profile.IncludeSignature, IncludeStamp: profile.IncludeStamp,
-	}
+	issuer := purchaseIssuer(profile)
 	now := s.clock.Now()
 	event, err := s.purchaseAudit(actor, purchase.Order{ID: id, UpdatedAt: now}, "purchase.issue", MaterialState{}, MaterialState{}, idempotency.Key, reason)
 	if err != nil {
 		return purchase.Order{}, err
 	}
 	return s.store.IssuePurchase(ctx, actor, id, expectedVersion, number, issuer, now, event, idempotency)
+}
+
+func purchaseIssuer(profile party.CompanyProfile) purchase.IssuerSnapshot {
+	return purchase.IssuerSnapshot{
+		LegalName: profile.LegalName, Address: profile.Address, TaxID: profile.TaxID, Branch: profile.Branch,
+		Language: profile.OutputLanguage, IncludeSignature: profile.IncludeSignature, IncludeStamp: profile.IncludeStamp,
+		LogoAssetID: profile.LogoAssetID, SignatureAssetID: profile.SignatureAssetID, StampAssetID: profile.StampAssetID,
+	}
 }
 
 func (s *Purchases) Receive(ctx context.Context, actor party.Actor, id string, expectedVersion uint64, input purchase.ReceiptInput, idempotencyKey string) (ReceiveResult, error) {
@@ -306,6 +311,7 @@ func MaterialPurchase(record purchase.Order) MaterialState {
 		issuer = &MaterialIssuer{
 			LegalName: record.Issuer.LegalName, Address: record.Issuer.Address, TaxID: record.Issuer.TaxID, Branch: record.Issuer.Branch,
 			OutputLanguage: record.Issuer.Language, IncludeSignature: record.Issuer.IncludeSignature, IncludeStamp: record.Issuer.IncludeStamp,
+			LogoAssetID: record.Issuer.LogoAssetID, SignatureAssetID: record.Issuer.SignatureAssetID, StampAssetID: record.Issuer.StampAssetID,
 		}
 	}
 	return MaterialState{

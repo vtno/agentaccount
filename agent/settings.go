@@ -10,6 +10,9 @@ import (
 )
 
 func (c *CLI) settings(ctx context.Context, args []string) int {
+	if len(args) >= 1 && args[0] == "asset" {
+		return c.settingsAsset(ctx, args[1:])
+	}
 	if len(args) < 2 {
 		return c.usage()
 	}

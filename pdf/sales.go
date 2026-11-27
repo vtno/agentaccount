@@ -221,6 +221,7 @@ func (l *salesLayout) render() {
 
 func (l *salesLayout) heading() {
 	d := l.doc
+	l.image(l.document.Assets.Logo, margin, 10, 24, 16)
 	if label := salesStatusLabel(l.document.Status); label != "" {
 		d.SetXY(margin, 12)
 		d.SetFont("NotoSansThai", "B", 12)
@@ -600,12 +601,14 @@ func (l *salesLayout) signatures() {
 	l.ensureSpace(28)
 	y := d.GetY() + 5
 	if l.document.Issuer.IncludeSignature {
+		l.image(l.document.Assets.Signature, margin+17, y-4, 50, 14)
 		d.Line(margin+10, y+10, margin+75, y+10)
 		d.SetXY(margin+10, y+11)
 		d.SetFont("NotoSansThai", "", 8)
 		d.CellFormat(65, 5, "Authorized signature / date", "", 0, "C", false, 0, "")
 	}
 	if l.document.Issuer.IncludeStamp {
+		l.image(l.document.Assets.Stamp, 130, y-4, 50, 14)
 		d.Line(122, y+10, 187, y+10)
 		d.SetXY(122, y+11)
 		d.SetFont("NotoSansThai", "", 8)

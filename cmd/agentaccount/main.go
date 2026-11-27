@@ -15,11 +15,13 @@ import (
 
 	"agentaccount/accounting"
 	"agentaccount/agent"
+	"agentaccount/document"
 	"agentaccount/httpapi"
 	"agentaccount/masterdata"
 	"agentaccount/party"
 	"agentaccount/pdf"
 	"agentaccount/sqlite"
+	"agentaccount/storage"
 )
 
 type systemClock struct{}
@@ -42,7 +44,7 @@ func main() {
 
 func run(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: agentaccount serve [-addr 127.0.0.1:8080] [-db FILE] | expense|payment|payments|payable|purchase|sales|receipt|tax-invoice|credit-note|debit-note|settings|contacts|items|projects|categories|payment-accounts COMMAND [flags]")
+		fmt.Fprintln(os.Stderr, "usage: agentaccount serve [-addr 127.0.0.1:8080] [-db FILE] [-storage-dir DIR] | expense|payment|payments|payable|purchase|sales|receipt|tax-invoice|credit-note|debit-note|settings|attachment|contacts|items|projects|categories|payment-accounts COMMAND [flags]")
 		return 2
 	}
 	if args[0] == "serve" {
@@ -63,6 +65,10 @@ func run(args []string) int {
 }
 
 func newHandler(store *sqlite.Store, auth httpapi.Authenticator, clock accounting.Clock, ids accounting.IDGenerator) (http.Handler, error) {
+	return newHandlerWithFiles(store, auth, clock, ids, nil)
+}
+
+func newHandlerWithFiles(store *sqlite.Store, auth httpapi.Authenticator, clock accounting.Clock, ids accounting.IDGenerator, files document.FileStore) (http.Handler, error) {
 	expenses := accounting.NewExpensesWithPurchase(store, store, clock, ids)
 	payments := accounting.NewPayments(store, clock, ids)
 	incomingPayments := accounting.NewIncomingPayments(store, clock, ids)
@@ -71,6 +77,12 @@ func newHandler(store *sqlite.Store, auth httpapi.Authenticator, clock accountin
 	renderer := pdf.NewRenderer()
 	purchasePDFs := accounting.NewPurchasePDFs(store, renderer)
 	salesPDFs := accounting.NewSalesPDFs(store, renderer)
+	var attachments *accounting.Attachments
+	if files != nil {
+		attachments = accounting.NewAttachments(store, files, clock, ids)
+		purchasePDFs = accounting.NewPurchasePDFsWithAssets(store, renderer, attachments)
+		salesPDFs = accounting.NewSalesPDFsWithAssets(store, renderer, attachments)
+	}
 	settings := accounting.NewCompanySettings(store, clock, ids)
 	contacts := party.NewContacts(store, clock, ids)
 	items := masterdata.NewItems(store, clock, ids)
@@ -78,7 +90,7 @@ func newHandler(store *sqlite.Store, auth httpapi.Authenticator, clock accountin
 	categories := masterdata.NewCategories(store, clock, ids)
 	paymentAccounts := masterdata.NewPaymentAccounts(store, clock, ids)
 	handler, err := httpapi.NewWithServices(httpapi.Services{
-		Expenses: expenses, Payments: payments, IncomingPayments: incomingPayments, Purchases: purchases, Sales: sales, PurchasePDFs: purchasePDFs, SalesPDFs: salesPDFs, Settings: settings, Contacts: contacts,
+		Expenses: expenses, Payments: payments, IncomingPayments: incomingPayments, Purchases: purchases, Sales: sales, PurchasePDFs: purchasePDFs, SalesPDFs: salesPDFs, Attachments: attachments, Settings: settings, Contacts: contacts,
 		Items: items, Projects: projects, Categories: categories, PaymentAccounts: paymentAccounts, Auth: auth,
 	})
 	if err != nil {
@@ -92,8 +104,9 @@ func serve(args []string) int {
 	flags.SetOutput(os.Stderr)
 	address := flags.String("addr", "127.0.0.1:8080", "HTTP listen address (loopback by default)")
 	database := flags.String("db", "agentaccount.db", "SQLite database file")
+	storageDirectory := flags.String("storage-dir", "storage", "local private attachment directory")
 	flags.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: agentaccount serve [-addr 127.0.0.1:8080] [-db FILE]")
+		fmt.Fprintln(os.Stderr, "usage: agentaccount serve [-addr 127.0.0.1:8080] [-db FILE] [-storage-dir DIR]")
 		fmt.Fprintln(os.Stderr, "Local demo: sign in at /login as a fictional preparer or approver.")
 		fmt.Fprintln(os.Stderr, "CLI tokens: demo-preparer, demo-approver, or demo-owner in AGENTACCOUNT_TOKEN.")
 		fmt.Fprintln(os.Stderr, "Use real authentication and TLS before any non-local deployment.")
@@ -109,12 +122,18 @@ func serve(args []string) int {
 		return 1
 	}
 	defer store.Close()
+	files, err := storage.OpenLocal(*storageDirectory)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "open private storage:", err)
+		return 1
+	}
+	defer files.Close()
 	auth := httpapi.NewDemoAuth(map[string]party.Actor{
 		"demo-preparer": {UserID: "user-ploy-preparer", CompanyID: "company-demo-th", Role: party.RolePreparer},
 		"demo-approver": {UserID: "user-arthit-approver", CompanyID: "company-demo-th", Role: party.RoleApprover},
 		"demo-owner":    {UserID: "user-owner", CompanyID: "company-demo-th", Role: party.RoleOwner},
 	})
-	handler, err := newHandler(store, auth, systemClock{}, randomIDs{})
+	handler, err := newHandlerWithFiles(store, auth, systemClock{}, randomIDs{}, files)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "initialize web assets:", err)
 		return 1
