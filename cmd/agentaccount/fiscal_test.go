@@ -138,7 +138,7 @@ func TestRealFiscalCLIThroughHTTP(t *testing.T) {
 	code, _, stdout, stderr = run("prep", `{"source_invoice_id":`, "receipt", "create", "--input", "-", "--idempotency-key", "cli-fiscal-invalid")
 	requirePurchaseCLIError(t, code, 2, stdout, stderr, "invalid_json")
 	code, _, stdout, stderr = run("prep", "")
-	if code != 2 || stdout != "" || !strings.Contains(stderr, "sales|receipt|tax-invoice|settings") {
+	if code != 2 || stdout != "" || !strings.Contains(stderr, "sales|receipt|tax-invoice|credit-note|debit-note|settings") {
 		t.Fatalf("top-level fiscal usage = %d %s %s", code, stdout, stderr)
 	}
 }

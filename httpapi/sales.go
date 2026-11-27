@@ -84,50 +84,78 @@ type receiptPaymentJSON struct {
 	WithholdingReference string `json:"withholding_reference,omitempty"`
 }
 
+type adjustmentLineTotalsJSON struct {
+	Subtotal    string `json:"subtotal"`
+	Discount    string `json:"discount"`
+	TaxableBase string `json:"taxable_base"`
+	VAT         string `json:"vat"`
+	Gross       string `json:"gross"`
+}
+
+type adjustmentLineResultJSON struct {
+	LineNumber       int                       `json:"line_number"`
+	SourceLineNumber int                       `json:"source_line_number"`
+	OriginalLine     *lineJSON                 `json:"original_line,omitempty"`
+	OriginalTotals   *adjustmentLineTotalsJSON `json:"original_totals,omitempty"`
+	RevisedTotals    adjustmentLineTotalsJSON  `json:"revised_totals"`
+	DifferenceTotals adjustmentLineTotalsJSON  `json:"difference_totals"`
+}
+
 type salesDocumentJSON struct {
-	ID                    string               `json:"id"`
-	WebURL                string               `json:"web_url"`
-	CompanyID             string               `json:"company_id"`
-	Type                  string               `json:"type"`
-	Number                string               `json:"number"`
-	Version               uint64               `json:"version"`
-	Status                string               `json:"status"`
-	Issuer                salesIssuerJSON      `json:"issuer"`
-	Customer              customerJSON         `json:"customer"`
-	DocumentDate          string               `json:"document_date"`
-	DueDate               string               `json:"due_date"`
-	ProjectID             string               `json:"project_id"`
-	Reference             string               `json:"reference"`
-	Remarks               string               `json:"remarks"`
-	InternalNotes         string               `json:"internal_notes"`
-	WithholdingRate       string               `json:"withholding_rate"`
-	RoundingPolicy        string               `json:"rounding_policy"`
-	Lines                 []lineJSON           `json:"lines"`
-	Totals                totalsJSON           `json:"totals"`
-	SourceQuotationID     string               `json:"source_quotation_id"`
-	SourceInvoiceID       string               `json:"source_invoice_id,omitempty"`
-	SourceInvoiceNumber   string               `json:"source_invoice_number,omitempty"`
-	SourceInvoiceIssuedAt string               `json:"source_invoice_issued_at,omitempty"`
-	SourceInvoiceWebURL   string               `json:"source_invoice_web_url,omitempty"`
-	TaxDate               string               `json:"tax_date,omitempty"`
-	TaxTimingApprovedBy   string               `json:"tax_timing_approved_by,omitempty"`
-	PaymentAllocations    []receiptPaymentJSON `json:"payment_allocations,omitempty"`
-	ReceivedCash          string               `json:"received_cash,omitempty"`
-	ReceivedWithholding   string               `json:"received_withholding,omitempty"`
-	CreatedBy             string               `json:"created_by"`
-	CreatedAt             string               `json:"created_at"`
-	UpdatedAt             string               `json:"updated_at"`
-	IssuedBy              string               `json:"issued_by,omitempty"`
-	IssuedAt              string               `json:"issued_at,omitempty"`
-	AcceptedBy            string               `json:"accepted_by,omitempty"`
-	AcceptedAt            string               `json:"accepted_at,omitempty"`
-	RejectedBy            string               `json:"rejected_by,omitempty"`
-	RejectedAt            string               `json:"rejected_at,omitempty"`
-	RejectionReason       string               `json:"rejection_reason,omitempty"`
-	VoidedBy              string               `json:"voided_by,omitempty"`
-	VoidedAt              string               `json:"voided_at,omitempty"`
-	VoidReason            string               `json:"void_reason,omitempty"`
-	NextActions           []actionJSON         `json:"next_actions"`
+	ID                         string                     `json:"id"`
+	WebURL                     string                     `json:"web_url"`
+	CompanyID                  string                     `json:"company_id"`
+	Type                       string                     `json:"type"`
+	Number                     string                     `json:"number"`
+	Version                    uint64                     `json:"version"`
+	Status                     string                     `json:"status"`
+	Issuer                     salesIssuerJSON            `json:"issuer"`
+	Customer                   customerJSON               `json:"customer"`
+	DocumentDate               string                     `json:"document_date"`
+	DueDate                    string                     `json:"due_date"`
+	ProjectID                  string                     `json:"project_id"`
+	Reference                  string                     `json:"reference"`
+	Remarks                    string                     `json:"remarks"`
+	InternalNotes              string                     `json:"internal_notes"`
+	WithholdingRate            string                     `json:"withholding_rate"`
+	RoundingPolicy             string                     `json:"rounding_policy"`
+	Lines                      []lineJSON                 `json:"lines"`
+	Totals                     totalsJSON                 `json:"totals"`
+	SourceQuotationID          string                     `json:"source_quotation_id"`
+	SourceInvoiceID            string                     `json:"source_invoice_id,omitempty"`
+	SourceInvoiceNumber        string                     `json:"source_invoice_number,omitempty"`
+	SourceInvoiceIssuedAt      string                     `json:"source_invoice_issued_at,omitempty"`
+	SourceInvoiceWebURL        string                     `json:"source_invoice_web_url,omitempty"`
+	SourceDocumentID           string                     `json:"source_document_id,omitempty"`
+	SourceDocumentType         string                     `json:"source_document_type,omitempty"`
+	SourceDocumentNumber       string                     `json:"source_document_number,omitempty"`
+	SourceDocumentWebURL       string                     `json:"source_document_web_url,omitempty"`
+	AdjustmentReason           string                     `json:"adjustment_reason,omitempty"`
+	AdjustmentSign             *int                       `json:"adjustment_sign,omitempty"`
+	AdjustmentOriginalTotals   *totalsJSON                `json:"adjustment_original_totals,omitempty"`
+	AdjustmentRevisedTotals    *totalsJSON                `json:"adjustment_revised_totals,omitempty"`
+	AdjustmentDifferenceTotals *totalsJSON                `json:"adjustment_difference_totals,omitempty"`
+	AdjustmentSignedTotals     *totalsJSON                `json:"adjustment_signed_totals,omitempty"`
+	AdjustmentLines            []adjustmentLineResultJSON `json:"adjustment_lines,omitempty"`
+	TaxDate                    string                     `json:"tax_date,omitempty"`
+	TaxTimingApprovedBy        string                     `json:"tax_timing_approved_by,omitempty"`
+	PaymentAllocations         []receiptPaymentJSON       `json:"payment_allocations,omitempty"`
+	ReceivedCash               string                     `json:"received_cash,omitempty"`
+	ReceivedWithholding        string                     `json:"received_withholding,omitempty"`
+	CreatedBy                  string                     `json:"created_by"`
+	CreatedAt                  string                     `json:"created_at"`
+	UpdatedAt                  string                     `json:"updated_at"`
+	IssuedBy                   string                     `json:"issued_by,omitempty"`
+	IssuedAt                   string                     `json:"issued_at,omitempty"`
+	AcceptedBy                 string                     `json:"accepted_by,omitempty"`
+	AcceptedAt                 string                     `json:"accepted_at,omitempty"`
+	RejectedBy                 string                     `json:"rejected_by,omitempty"`
+	RejectedAt                 string                     `json:"rejected_at,omitempty"`
+	RejectionReason            string                     `json:"rejection_reason,omitempty"`
+	VoidedBy                   string                     `json:"voided_by,omitempty"`
+	VoidedAt                   string                     `json:"voided_at,omitempty"`
+	VoidReason                 string                     `json:"void_reason,omitempty"`
+	NextActions                []actionJSON               `json:"next_actions"`
 }
 
 func (s *Server) apiSales(w http.ResponseWriter, r *http.Request, actor party.Actor) {
@@ -430,44 +458,53 @@ func toSalesDraft(input salesDraftJSON) (sales.Draft, error) {
 		Lines: make([]sales.Line, 0, len(input.Lines)),
 	}
 	for i, inputLine := range input.Lines {
-		quantity := money.Decimal{}
-		if inputLine.Quantity != "" {
-			quantity, err = money.ParseDecimal(inputLine.Quantity)
-			if err != nil {
-				return sales.Draft{}, sales.NewValidationError(i, "quantity", err)
-			}
+		line, err := toSalesLine(i, inputLine)
+		if err != nil {
+			return sales.Draft{}, err
 		}
-		unitPrice := money.THB(0)
-		unitPriceSet := strings.TrimSpace(inputLine.UnitPrice) != ""
-		if unitPriceSet {
-			unitPrice, err = money.Parse(inputLine.UnitPrice)
-			if err != nil {
-				return sales.Draft{}, sales.NewValidationError(i, "unit_price", err)
-			}
-		}
-		discount := money.THB(0)
-		if inputLine.Discount != "" {
-			discount, err = money.Parse(inputLine.Discount)
-			if err != nil {
-				return sales.Draft{}, sales.NewValidationError(i, "discount", err)
-			}
-		}
-		vatRate := tax.Rate(0)
-		vatRateSet := strings.TrimSpace(inputLine.VATRate) != ""
-		if vatRateSet {
-			vatRate, err = tax.ParseRate(inputLine.VATRate)
-			if err != nil {
-				return sales.Draft{}, sales.NewValidationError(i, "vat_rate", err)
-			}
-		}
-		result.Lines = append(result.Lines, sales.Line{
-			Number: inputLine.Number, Description: inputLine.Description, CategoryCode: inputLine.CategoryCode,
-			CategoryName: inputLine.CategoryName, Quantity: quantity, Unit: inputLine.Unit, UnitPrice: unitPrice,
-			UnitPriceSet: unitPriceSet, Discount: discount, VATTreatment: tax.VATTreatment(inputLine.VATTreatment),
-			VATRate: vatRate, VATRateSet: vatRateSet,
-		})
+		result.Lines = append(result.Lines, line)
 	}
 	return result, nil
+}
+
+func toSalesLine(index int, input lineJSON) (sales.Line, error) {
+	var err error
+	quantity := money.Decimal{}
+	if input.Quantity != "" {
+		quantity, err = money.ParseDecimal(input.Quantity)
+		if err != nil {
+			return sales.Line{}, sales.NewValidationError(index, "quantity", err)
+		}
+	}
+	unitPrice := money.THB(0)
+	unitPriceSet := strings.TrimSpace(input.UnitPrice) != ""
+	if unitPriceSet {
+		unitPrice, err = money.Parse(input.UnitPrice)
+		if err != nil {
+			return sales.Line{}, sales.NewValidationError(index, "unit_price", err)
+		}
+	}
+	discount := money.THB(0)
+	if input.Discount != "" {
+		discount, err = money.Parse(input.Discount)
+		if err != nil {
+			return sales.Line{}, sales.NewValidationError(index, "discount", err)
+		}
+	}
+	vatRate := tax.Rate(0)
+	vatRateSet := strings.TrimSpace(input.VATRate) != ""
+	if vatRateSet {
+		vatRate, err = tax.ParseRate(input.VATRate)
+		if err != nil {
+			return sales.Line{}, sales.NewValidationError(index, "vat_rate", err)
+		}
+	}
+	return sales.Line{
+		Number: input.Number, Description: input.Description, CategoryCode: input.CategoryCode,
+		CategoryName: input.CategoryName, Quantity: quantity, Unit: input.Unit, UnitPrice: unitPrice,
+		UnitPriceSet: unitPriceSet, Discount: discount, VATTreatment: tax.VATTreatment(input.VATTreatment),
+		VATRate: vatRate, VATRateSet: vatRateSet,
+	}, nil
 }
 
 func parseSalesDate(field, value string) (time.Time, error) {
@@ -502,19 +539,7 @@ func fromSales(record sales.Document, actor party.Actor) salesDocumentJSON {
 	totals, _ := record.Totals()
 	lines := make([]lineJSON, len(record.Lines))
 	for i, line := range record.Lines {
-		unitPrice, vatRate := "", ""
-		if line.UnitPriceSet || line.UnitPrice != 0 {
-			unitPrice = line.UnitPrice.String()
-		}
-		if line.VATRateSet || line.VATRate != 0 {
-			vatRate = line.VATRate.String()
-		}
-		lines[i] = lineJSON{
-			Number: line.Number, Description: line.Description, CategoryCode: line.CategoryCode, CategoryName: line.CategoryName,
-			Quantity: line.Quantity.String(), Unit: line.Unit, UnitPrice: unitPrice, UnitPriceSet: unitPrice != "",
-			Discount: line.Discount.String(), VATTreatment: string(line.VATTreatment), VATRate: vatRate, VATRateSet: vatRate != "",
-			Subtotal: lineTotals[i].Subtotal.String(), TaxableBase: lineTotals[i].Base.String(), VAT: lineTotals[i].VAT.String(), Gross: lineTotals[i].Gross.String(),
-		}
+		lines[i] = fromSalesLine(line, lineTotals[i])
 	}
 	nextActions := []actionJSON{}
 	addAction := func(action, method, suffix string) {
@@ -571,9 +596,63 @@ func fromSales(record sales.Document, actor party.Actor) salesDocumentJSON {
 	if record.SourceInvoiceID != "" {
 		result.SourceInvoiceWebURL = "/sales/" + record.SourceInvoiceID
 	}
+	if record.IsAdjustment() {
+		original, revised, difference, _ := record.AdjustmentTotals()
+		signed, _ := record.SignedAdjustmentTotals()
+		sign, _ := record.Type.AdjustmentSign()
+		originalJSON, revisedJSON := fromTotals(original), fromTotals(revised)
+		differenceJSON, signedJSON := fromTotals(difference), fromTotals(signed)
+		result.SourceDocumentID = record.SourceDocumentID
+		result.SourceDocumentType = string(record.SourceDocumentType)
+		result.SourceDocumentNumber = record.SourceDocumentNumber
+		result.SourceDocumentWebURL = "/sales/" + record.SourceDocumentID
+		result.AdjustmentReason = record.AdjustmentReason
+		result.AdjustmentSign = &sign
+		result.AdjustmentOriginalTotals = &originalJSON
+		result.AdjustmentRevisedTotals = &revisedJSON
+		result.AdjustmentDifferenceTotals = &differenceJSON
+		result.AdjustmentSignedTotals = &signedJSON
+		result.AdjustmentLines = make([]adjustmentLineResultJSON, len(record.AdjustmentLines))
+		for i, line := range record.AdjustmentLines {
+			adjustmentLine := adjustmentLineResultJSON{
+				LineNumber: line.LineNumber, SourceLineNumber: line.SourceLineNumber,
+				RevisedTotals: fromAdjustmentLineTotals(line.RevisedTotals), DifferenceTotals: fromAdjustmentLineTotals(lineTotals[i]),
+			}
+			if line.SourceLineNumber > 0 {
+				originalLine := fromSalesLine(line.OriginalLine, line.OriginalTotals)
+				originalTotals := fromAdjustmentLineTotals(line.OriginalTotals)
+				adjustmentLine.OriginalLine = &originalLine
+				adjustmentLine.OriginalTotals = &originalTotals
+			}
+			result.AdjustmentLines[i] = adjustmentLine
+		}
+	}
 	if record.Type == sales.TypeReceipt {
 		result.ReceivedCash = record.ReceivedCash().String()
 		result.ReceivedWithholding = record.ReceivedWithholding().String()
 	}
 	return result
+}
+
+func fromSalesLine(line sales.Line, totals sales.LineTotals) lineJSON {
+	unitPrice, vatRate := "", ""
+	if line.UnitPriceSet || line.UnitPrice != 0 {
+		unitPrice = line.UnitPrice.String()
+	}
+	if line.VATRateSet || line.VATRate != 0 {
+		vatRate = line.VATRate.String()
+	}
+	return lineJSON{
+		Number: line.Number, Description: line.Description, CategoryCode: line.CategoryCode, CategoryName: line.CategoryName,
+		Quantity: line.Quantity.String(), Unit: line.Unit, UnitPrice: unitPrice, UnitPriceSet: unitPrice != "",
+		Discount: line.Discount.String(), VATTreatment: string(line.VATTreatment), VATRate: vatRate, VATRateSet: vatRate != "",
+		Subtotal: totals.Subtotal.String(), TaxableBase: totals.Base.String(), VAT: totals.VAT.String(), Gross: totals.Gross.String(),
+	}
+}
+
+func fromAdjustmentLineTotals(totals sales.LineTotals) adjustmentLineTotalsJSON {
+	return adjustmentLineTotalsJSON{
+		Subtotal: totals.Subtotal.String(), Discount: totals.Discount.String(), TaxableBase: totals.Base.String(),
+		VAT: totals.VAT.String(), Gross: totals.Gross.String(),
+	}
 }

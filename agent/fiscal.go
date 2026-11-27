@@ -70,10 +70,16 @@ func (c *CLI) fiscalAudit(ctx context.Context, id string, args []string) int {
 }
 
 func fiscalResource(kind string) (collection, documentType string) {
-	if kind == "tax-invoice" {
+	switch kind {
+	case "tax-invoice":
 		return "/api/v1/tax-invoices", "tax_invoice"
+	case "credit-note":
+		return "/api/v1/credit-notes", "credit_note"
+	case "debit-note":
+		return "/api/v1/debit-notes", "debit_note"
+	default:
+		return "/api/v1/receipts", "receipt"
 	}
-	return "/api/v1/receipts", "receipt"
 }
 
 func (c *CLI) fiscalList(ctx context.Context, kind string, args []string) int {

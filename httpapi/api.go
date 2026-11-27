@@ -71,6 +71,10 @@ func (s *Server) handleAPI(w http.ResponseWriter, r *http.Request) {
 		s.apiCreateFiscal(w, r, actor, sales.TypeReceipt)
 	case path == "/tax-invoices" && s.sales != nil:
 		s.apiCreateFiscal(w, r, actor, sales.TypeTaxInvoice)
+	case path == "/credit-notes" && s.sales != nil:
+		s.apiCreateAdjustment(w, r, actor, sales.TypeCreditNote)
+	case path == "/debit-notes" && s.sales != nil:
+		s.apiCreateAdjustment(w, r, actor, sales.TypeDebitNote)
 	case path == "/sales" && s.sales != nil:
 		s.apiSales(w, r, actor)
 	case strings.HasPrefix(path, "/sales/") && s.sales != nil:
