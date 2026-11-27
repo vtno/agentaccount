@@ -8,10 +8,13 @@ SET receipt_outstanding_cash_satang = (
             SELECT a.cash_satang FROM payment_allocations a
             JOIN payments p ON p.company_id = a.company_id AND p.id = a.payment_id
             WHERE a.company_id = invoice.company_id AND a.document_type = 'invoice' AND a.document_id = invoice.id AND p.direction = 'incoming'
+                AND a.allocated_at <= receipt.issued_at
             UNION ALL
             SELECT r.cash_satang FROM payment_reversal_allocations r
+            JOIN payment_reversals pr ON pr.company_id = r.company_id AND pr.id = r.reversal_id
             JOIN payments p ON p.company_id = r.company_id AND p.id = r.payment_id
             WHERE r.company_id = invoice.company_id AND r.document_id = invoice.id AND p.direction = 'incoming'
+                AND pr.reversed_at <= receipt.issued_at
         )
     ), 0)
     FROM sales_documents invoice
@@ -23,10 +26,13 @@ receipt_outstanding_withholding_satang = (
             SELECT a.confirmed_withholding_satang FROM payment_allocations a
             JOIN payments p ON p.company_id = a.company_id AND p.id = a.payment_id
             WHERE a.company_id = invoice.company_id AND a.document_type = 'invoice' AND a.document_id = invoice.id AND p.direction = 'incoming'
+                AND a.allocated_at <= receipt.issued_at
             UNION ALL
             SELECT r.confirmed_withholding_satang FROM payment_reversal_allocations r
+            JOIN payment_reversals pr ON pr.company_id = r.company_id AND pr.id = r.reversal_id
             JOIN payments p ON p.company_id = r.company_id AND p.id = r.payment_id
             WHERE r.company_id = invoice.company_id AND r.document_id = invoice.id AND p.direction = 'incoming'
+                AND pr.reversed_at <= receipt.issued_at
         )
     ), 0)
     FROM sales_documents invoice
