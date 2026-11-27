@@ -83,21 +83,25 @@ func TestPDFValidationAllowsPassiveObjectStreams(t *testing.T) {
 	}
 }
 
-func TestPDFValidationRejectsUnreadableObjectStreams(t *testing.T) {
-	for _, test := range []struct {
-		name   string
-		filter string
-		length string
-	}{
-		{name: "unsupported filter", filter: "/LZWDecode"},
-		{name: "indirect length", filter: "/FlateDecode", length: "5 0 R"},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			content := activePDFObjectStream(t, test.filter, test.length)
-			if err := document.ValidateContent("application/pdf", bytes.NewReader(content)); !errors.Is(err, document.ErrInvalidMedia) {
-				t.Fatalf("unreadable object stream error = %v", err)
-			}
-		})
+func TestPDFValidationResolvesObjectStreamIndirectLengths(t *testing.T) {
+	t.Run("passive", func(t *testing.T) {
+		content := pdfObjectStream(t, "/FlateDecode", "5 0 R", []byte("2 0 << /Title (Passive indirect object stream) >>"), false)
+		if err := document.ValidateContent("application/pdf", bytes.NewReader(content)); err != nil {
+			t.Fatalf("passive indirect object stream error = %v", err)
+		}
+	})
+	t.Run("active", func(t *testing.T) {
+		content := activePDFObjectStream(t, "/FlateDecode", "5 0 R")
+		if err := document.ValidateContent("application/pdf", bytes.NewReader(content)); !errors.Is(err, document.ErrInvalidMedia) {
+			t.Fatalf("active indirect object stream error = %v", err)
+		}
+	})
+}
+
+func TestPDFValidationRejectsUnsupportedObjectStreamFilters(t *testing.T) {
+	content := activePDFObjectStream(t, "/LZWDecode", "")
+	if err := document.ValidateContent("application/pdf", bytes.NewReader(content)); !errors.Is(err, document.ErrInvalidMedia) {
+		t.Fatalf("unsupported object stream error = %v", err)
 	}
 }
 
@@ -128,6 +132,44 @@ endobj
 	if err := document.ValidateContent("application/pdf", bytes.NewReader(content.Bytes())); err != nil {
 		t.Fatalf("passive PDF error = %v", err)
 	}
+}
+
+func TestPDFValidationResolvesIndirectStreamLengths(t *testing.T) {
+	payload := []byte("<metadata>before endstream\n/JavaScript\nafter</metadata>")
+	for _, test := range []struct {
+		name         string
+		lengthObject []byte
+	}{
+		{name: "plain integer", lengthObject: []byte(fmt.Sprint(len(payload)))},
+		{name: "signed integer with comment", lengthObject: []byte(fmt.Sprintf(" +%d %% length", len(payload)))},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			content := passiveIndirectLengthPDF(payload, test.lengthObject)
+			if err := document.ValidateContent("application/pdf", bytes.NewReader(content)); err != nil {
+				t.Fatalf("indirect-length metadata stream error = %v", err)
+			}
+		})
+	}
+	t.Run("malformed numeric object", func(t *testing.T) {
+		content := passiveIndirectLengthPDF(payload, []byte("not-a-number"))
+		if err := document.ValidateContent("application/pdf", bytes.NewReader(content)); !errors.Is(err, document.ErrInvalidMedia) {
+			t.Fatalf("malformed length object error = %v", err)
+		}
+	})
+}
+
+func passiveIndirectLengthPDF(payload, lengthObject []byte) []byte {
+	var stream bytes.Buffer
+	stream.WriteString("<< /Type /Metadata /Subtype /XML /Length 5 0 R >>\nstream\n")
+	stream.Write(payload)
+	stream.WriteString("\nendstream")
+	return completePDF(
+		[]byte("<< /Type /Catalog /Pages 2 0 R /Metadata 4 0 R >>"),
+		[]byte("<< /Type /Pages /Count 1 /Kids [3 0 R] >>"),
+		[]byte("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 1 1] /Resources << >> >>"),
+		stream.Bytes(),
+		lengthObject,
+	)
 }
 
 func completePDF(objects ...[]byte) []byte {

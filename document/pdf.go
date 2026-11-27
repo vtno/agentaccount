@@ -33,14 +33,23 @@ type pdfScanner struct {
 }
 
 type pdfStreamDictionary struct {
-	objectStream   bool
-	hasN           bool
-	hasFirst       bool
-	hasFilter      bool
-	filters        []string
-	hasDecodeParms bool
-	length         int64
-	directLength   bool
+	objectStream    bool
+	hasN            bool
+	hasFirst        bool
+	hasFilter       bool
+	filters         []string
+	hasDecodeParms  bool
+	length          int64
+	directLength    bool
+	indirectLength  bool
+	lengthReference pdfReference
+	widths          []int64
+	index           []int64
+	size            int64
+	previous        int64
+	hasPrevious     bool
+	xrefStream      int64
+	hasXRefStream   bool
 }
 
 func validatePDFObjects(content []byte, depth int) error {
@@ -48,6 +57,7 @@ func validatePDFObjects(content []byte, depth int) error {
 		return invalidPDF("object stream nesting is too deep")
 	}
 	scanner := pdfScanner{content: content}
+	lengths := pdfLengthResolver{content: content}
 	var dictionaryStack []int
 	var lastDictionary []byte
 	var previous pdfToken
@@ -90,7 +100,7 @@ func validatePDFObjects(content []byte, depth int) error {
 			if err != nil {
 				return invalidPDF(err.Error())
 			}
-			data, next, err := readPDFStream(content, start, dictionary, dictionary.objectStream)
+			data, next, err := readPDFStream(content, start, dictionary, &lengths)
 			if err != nil {
 				return invalidPDF(err.Error())
 			}
@@ -107,28 +117,36 @@ func validatePDFObjects(content []byte, depth int) error {
 }
 
 func validatePDFObjectStream(data []byte, dictionary pdfStreamDictionary, depth int) error {
+	decoded, err := decodePDFStream(data, dictionary)
+	if err != nil {
+		return invalidPDF(err.Error())
+	}
+	return validatePDFObjects(decoded, depth+1)
+}
+
+func decodePDFStream(data []byte, dictionary pdfStreamDictionary) ([]byte, error) {
 	if dictionary.hasDecodeParms {
-		return invalidPDF("object stream decode parameters are unsupported")
+		return nil, fmt.Errorf("stream decode parameters are unsupported")
 	}
 	if dictionary.hasFilter && (len(dictionary.filters) != 1 || dictionary.filters[0] != "FlateDecode") {
-		return invalidPDF("object stream filter is unsupported")
+		return nil, fmt.Errorf("stream filter is unsupported")
 	}
 	decoded := data
 	if dictionary.hasFilter {
 		reader, err := zlib.NewReader(bytes.NewReader(data))
 		if err != nil {
-			return invalidPDF("object stream cannot be inflated")
+			return nil, fmt.Errorf("stream cannot be inflated")
 		}
 		decoded, err = io.ReadAll(io.LimitReader(reader, EvidenceMaxBytes+1))
 		closeErr := reader.Close()
 		if err != nil || closeErr != nil {
-			return invalidPDF("object stream cannot be inflated")
+			return nil, fmt.Errorf("stream cannot be inflated")
 		}
 	}
 	if int64(len(decoded)) > EvidenceMaxBytes {
-		return invalidPDF("object stream is too large")
+		return nil, fmt.Errorf("decoded stream is too large")
 	}
-	return validatePDFObjects(decoded, depth+1)
+	return decoded, nil
 }
 
 func parsePDFStreamDictionary(content []byte) (pdfStreamDictionary, error) {
@@ -182,13 +200,45 @@ func parsePDFStreamDictionary(content []byte) (pdfStreamDictionary, error) {
 		case "DecodeParms":
 			dictionary.hasDecodeParms = len(value) != 1 || value[0].text != "null"
 		case "Length":
-			if len(value) == 1 && value[0].kind == pdfTokenWord {
-				length, err := strconv.ParseInt(value[0].text, 10, 64)
-				if err == nil && length >= 0 {
-					dictionary.length = length
-					dictionary.directLength = true
-				}
+			if length, ok := pdfIntegerValue(value); ok && length >= 0 {
+				dictionary.length = length
+				dictionary.directLength = true
+			} else if reference, ok := pdfReferenceValue(value); ok {
+				dictionary.indirectLength = true
+				dictionary.lengthReference = reference
 			}
+		case "W":
+			widths, ok := pdfIntegerArray(value)
+			if !ok {
+				return pdfStreamDictionary{}, fmt.Errorf("invalid xref widths")
+			}
+			dictionary.widths = widths
+		case "Index":
+			index, ok := pdfIntegerArray(value)
+			if !ok {
+				return pdfStreamDictionary{}, fmt.Errorf("invalid xref index")
+			}
+			dictionary.index = index
+		case "Size":
+			size, ok := pdfIntegerValue(value)
+			if !ok {
+				return pdfStreamDictionary{}, fmt.Errorf("invalid xref size")
+			}
+			dictionary.size = size
+		case "Prev":
+			previous, ok := pdfIntegerValue(value)
+			if !ok {
+				return pdfStreamDictionary{}, fmt.Errorf("invalid previous xref offset")
+			}
+			dictionary.previous = previous
+			dictionary.hasPrevious = true
+		case "XRefStm":
+			offset, ok := pdfIntegerValue(value)
+			if !ok {
+				return pdfStreamDictionary{}, fmt.Errorf("invalid hybrid xref offset")
+			}
+			dictionary.xrefStream = offset
+			dictionary.hasXRefStream = true
 		}
 		index = end
 	}
@@ -246,46 +296,33 @@ func pdfStreamDataStart(content []byte, offset int) (int, error) {
 	return offset, fmt.Errorf("stream keyword has no line ending")
 }
 
-func readPDFStream(content []byte, start int, dictionary pdfStreamDictionary, requireDirectLength bool) ([]byte, int, error) {
-	if dictionary.directLength {
-		if dictionary.length > int64(len(content)-start) {
-			return nil, start, fmt.Errorf("stream exceeds file")
+func readPDFStream(content []byte, start int, dictionary pdfStreamDictionary, lengths *pdfLengthResolver) ([]byte, int, error) {
+	length := dictionary.length
+	if dictionary.indirectLength {
+		resolved, err := lengths.resolve(dictionary.lengthReference)
+		if err != nil {
+			return nil, start, err
 		}
-		end := start + int(dictionary.length)
-		marker := end
-		for marker < len(content) && isPDFWhitespace(content[marker]) {
-			marker++
-		}
-		if !pdfKeywordAt(content, marker, "endstream") {
-			return nil, start, fmt.Errorf("stream length does not reach endstream")
-		}
-		return content[start:end], marker + len("endstream"), nil
+		length = resolved
+	} else if !dictionary.directLength {
+		return nil, start, fmt.Errorf("stream length is missing or invalid")
 	}
-	if requireDirectLength {
-		return nil, start, fmt.Errorf("object stream length is not direct")
+	return readPDFStreamLength(content, start, length)
+}
+
+func readPDFStreamLength(content []byte, start int, length int64) ([]byte, int, error) {
+	if length < 0 || length > int64(len(content)-start) {
+		return nil, start, fmt.Errorf("stream exceeds file")
 	}
-	search := start
-	for search < len(content) {
-		relative := bytes.Index(content[search:], []byte("endstream"))
-		if relative < 0 {
-			return nil, start, fmt.Errorf("stream has no end")
-		}
-		marker := search + relative
-		if pdfKeywordAt(content, marker, "endstream") {
-			dataEnd := marker
-			if dataEnd > start && content[dataEnd-1] == '\n' {
-				dataEnd--
-				if dataEnd > start && content[dataEnd-1] == '\r' {
-					dataEnd--
-				}
-			} else if dataEnd > start && content[dataEnd-1] == '\r' {
-				dataEnd--
-			}
-			return content[start:dataEnd], marker + len("endstream"), nil
-		}
-		search = marker + len("endstream")
+	end := start + int(length)
+	marker := end
+	for marker < len(content) && isPDFWhitespace(content[marker]) {
+		marker++
 	}
-	return nil, start, fmt.Errorf("stream has no end")
+	if !pdfKeywordAt(content, marker, "endstream") {
+		return nil, start, fmt.Errorf("stream length does not reach endstream")
+	}
+	return content[start:end], marker + len("endstream"), nil
 }
 
 func pdfKeywordAt(content []byte, offset int, keyword string) bool {
@@ -412,6 +449,41 @@ func pdfHexDigit(value byte) (byte, bool) {
 	default:
 		return 0, false
 	}
+}
+
+func pdfIntegerValue(tokens []pdfToken) (int64, bool) {
+	if len(tokens) != 1 || tokens[0].kind != pdfTokenWord {
+		return 0, false
+	}
+	value, err := strconv.ParseInt(tokens[0].text, 10, 64)
+	return value, err == nil
+}
+
+func pdfReferenceValue(tokens []pdfToken) (pdfReference, bool) {
+	if len(tokens) != 3 || tokens[0].kind != pdfTokenWord || tokens[1].kind != pdfTokenWord || tokens[2].text != "R" {
+		return pdfReference{}, false
+	}
+	number, numberErr := strconv.ParseInt(tokens[0].text, 10, 64)
+	generation, generationErr := strconv.ParseInt(tokens[1].text, 10, 64)
+	if numberErr != nil || generationErr != nil || number < 0 || generation < 0 {
+		return pdfReference{}, false
+	}
+	return pdfReference{number: number, generation: generation}, true
+}
+
+func pdfIntegerArray(tokens []pdfToken) ([]int64, bool) {
+	if len(tokens) < 2 || tokens[0].kind != pdfTokenArrayOpen || tokens[len(tokens)-1].kind != pdfTokenArrayClose {
+		return nil, false
+	}
+	values := make([]int64, 0, len(tokens)-2)
+	for _, token := range tokens[1 : len(tokens)-1] {
+		value, err := strconv.ParseInt(token.text, 10, 64)
+		if token.kind != pdfTokenWord || err != nil {
+			return nil, false
+		}
+		values = append(values, value)
+	}
+	return values, true
 }
 
 func isPDFInteger(value string) bool {
