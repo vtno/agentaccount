@@ -11,6 +11,7 @@ import (
 	"agentaccount/accounting"
 	"agentaccount/document"
 	"agentaccount/party"
+	"agentaccount/payment"
 	"agentaccount/sales"
 )
 
@@ -40,7 +41,21 @@ func (s *Store) IssueSale(ctx context.Context, actor party.Actor, id string, exp
 			return sales.Document{}, err
 		}
 	}
-	if err := record.Issue(actor, expectedVersion, number, issuer, now); err != nil {
+	if record.Type == sales.TypeReceipt {
+		target, err := incomingPaymentTarget(ctx, tx, record.CompanyID, record.SourceInvoiceID)
+		if err != nil {
+			return sales.Document{}, err
+		}
+		balance, err := payment.Settlement(target)
+		if err != nil {
+			return sales.Document{}, err
+		}
+		snapshot := sales.ReceiptBalanceSnapshot{OutstandingCash: balance.OutstandingCash, OutstandingWithholding: balance.OutstandingWithholding}
+		err = record.IssueReceipt(actor, expectedVersion, number, issuer, snapshot, now)
+	} else {
+		err = record.Issue(actor, expectedVersion, number, issuer, now)
+	}
+	if err != nil {
 		return sales.Document{}, err
 	}
 	event.CompanyID = record.CompanyID
@@ -73,12 +88,18 @@ func (s *Store) updateSaleTx(ctx context.Context, tx *sql.Tx, record sales.Docum
 	if err != nil {
 		return sales.Document{}, false, err
 	}
+	var receiptOutstandingCash, receiptOutstandingWithholding any
+	if record.ReceiptBalance != nil {
+		receiptOutstandingCash = record.ReceiptBalance.OutstandingCash.Satang()
+		receiptOutstandingWithholding = record.ReceiptBalance.OutstandingWithholding.Satang()
+	}
 	result, err := tx.ExecContext(ctx, `UPDATE sales_documents SET version = ?, customer_id = ?, customer_legal_name = ?, customer_tax_id = ?,
 		customer_branch = ?, customer_address = ?, customer_email = ?, customer_phone = ?, document_date = ?, due_date = ?, project_id = ?,
 		reference = ?, remarks = ?, internal_notes = ?, withholding_rate_bp = ?, subtotal_satang = ?, discount_satang = ?, taxable_base_satang = ?,
 		vat_satang = ?, gross_satang = ?, withholding_satang = ?, net_satang = ?, updated_at = ?, status = ?, number = ?,
 		issuer_legal_name = ?, issuer_address = ?, issuer_tax_id = ?, issuer_branch = ?, issuer_language = ?, issuer_contact_email = ?, issuer_website = ?, issuer_include_signature = ?, issuer_include_stamp = ?,
-		issued_by = ?, issued_at = ?, accepted_by = ?, accepted_at = ?, rejected_by = ?, rejected_at = ?, rejection_reason = ?, voided_by = ?, voided_at = ?, void_reason = ?
+		issued_by = ?, issued_at = ?, accepted_by = ?, accepted_at = ?, rejected_by = ?, rejected_at = ?, rejection_reason = ?, voided_by = ?, voided_at = ?, void_reason = ?,
+		receipt_outstanding_cash_satang = ?, receipt_outstanding_withholding_satang = ?
 		WHERE company_id = ? AND id = ? AND version = ?`, record.Version,
 		record.Customer.CustomerID, record.Customer.LegalName, record.Customer.TaxID, record.Customer.Branch, record.Customer.Address,
 		record.Customer.Email, record.Customer.Phone, dateString(record.DocumentDate), dateString(record.DueDate), record.ProjectID,
@@ -88,7 +109,7 @@ func (s *Store) updateSaleTx(ctx context.Context, tx *sql.Tx, record sales.Docum
 		record.Issuer.LegalName, record.Issuer.Address, record.Issuer.TaxID, record.Issuer.Branch, record.Issuer.Language,
 		record.Issuer.ContactEmail, record.Issuer.Website, record.Issuer.IncludeSignature, record.Issuer.IncludeStamp, record.IssuedBy, nullableTimeString(record.IssuedAt),
 		record.AcceptedBy, nullableTimeString(record.AcceptedAt), record.RejectedBy, nullableTimeString(record.RejectedAt), record.RejectionReason,
-		record.VoidedBy, nullableTimeString(record.VoidedAt), record.VoidReason,
+		record.VoidedBy, nullableTimeString(record.VoidedAt), record.VoidReason, receiptOutstandingCash, receiptOutstandingWithholding,
 		record.CompanyID, record.ID, expectedVersion)
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE constraint failed") {

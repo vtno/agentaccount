@@ -18,12 +18,17 @@ type SalesPDF struct {
 	Filename string
 }
 
+type SalesPDFStore interface {
+	Sale(ctx context.Context, companyID, id string) (sales.Document, error)
+	CompanyProfile(ctx context.Context, companyID string) (party.CompanyProfile, error)
+}
+
 type SalesPDFs struct {
-	store    SalesStore
+	store    SalesPDFStore
 	renderer SalesPDFRenderer
 }
 
-func NewSalesPDFs(store SalesStore, renderer SalesPDFRenderer) *SalesPDFs {
+func NewSalesPDFs(store SalesPDFStore, renderer SalesPDFRenderer) *SalesPDFs {
 	return &SalesPDFs{store: store, renderer: renderer}
 }
 

@@ -29,7 +29,7 @@ func TestSalesRendererAllDocumentTypesAndFrozenText(t *testing.T) {
 	}{
 		{"quotation", quotation, []string{"QUOTATION", "QT-2026-0001", "ต้นฉบับ", "ORIGINAL"}},
 		{"invoice", invoice, []string{"INVOICE", "INV-2026-0001", "132.09", "one hundred thirty-two baht and nine satang"}},
-		{"receipt", receipt, []string{"RECEIPT", "INV-2026-0001", "2026-11-20", "bank_transfer", "PAY-REF-1", "50.00", "3.00", "WHT-REF-1"}},
+		{"receipt", receipt, []string{"RECEIPT", "INV-2026-0001", "2026-11-20", "bank_transfer", "PAY-REF-1", "50.00", "3.00", "WHT-REF-1", "OUTSTANDING CASH AT ISSUE", "58.39", "OUTSTANDING WITHHOLDING AT ISSUE", "0.70", "OUTSTANDING TOTAL AT ISSUE", "59.09"}},
 		{"tax invoice", taxInvoice, []string{"TAX INVOICE", "INV-2026-0001", "2026-11-21"}},
 		{"credit note", creditNote, []string{"CREDIT NOTE", "INV-2026-0001", "Price correction", "Original", "Revised", "Signed impact", "-10.00", "-10.70", "121.39", "minus ten baht and seventy satang"}},
 		{"debit note", debitNote, []string{"DEBIT NOTE", "INV-2026-0001", "Price correction", "10.70", "142.79", "ten baht and seventy satang"}},
@@ -140,19 +140,7 @@ func TestSalesRendererCopyStatusDraftAndFrozenTotals(t *testing.T) {
 }
 
 func TestSalesRendererMultipageWrappingAndPaymentLayout(t *testing.T) {
-	draft := saleDraft(t, sales.TypeInvoice)
-	draft.Lines = nil
-	for i := 1; i <= 42; i++ {
-		line := completeSaleLine(i, "Synthetic service "+strconv.Itoa(i)+"\nรายละเอียดบริการ "+strings.Repeat("LongUnbrokenEnglishAndไทย", 2), money.THB(int64(10000+i)))
-		draft.Lines = append(draft.Lines, line)
-	}
-	draft.Customer.Address = "99 ถนนสมมุติ\nแขวงทดสอบ เขตตัวอย่าง กรุงเทพฯ " + strings.Repeat("AddressWithoutBreaks", 4)
-	draft.Issuer.IncludeSignature = true
-	draft.Issuer.IncludeStamp = true
-	if err := draft.Issue(saleActor(), 1, "INV-LONG-1", draft.Issuer, saleDate(2026, 11, 22)); err != nil {
-		t.Fatal(err)
-	}
-	issued := draft
+	issued := longMultipageSale(t)
 	issued.InternalNotes = "do not print this internal note"
 	data, err := pdf.NewRenderer().RenderSales(issued, false)
 	if err != nil {
@@ -189,6 +177,30 @@ func TestSalesRendererRejectsInvalidTypeAndMissingSnapshots(t *testing.T) {
 	if _, err := pdf.NewRenderer().RenderSales(document, false); err == nil {
 		t.Fatal("issued document with missing line snapshots rendered")
 	}
+	receipt := issuedReceipt(t, issuedSale(t, sales.TypeInvoice))
+	receipt.ReceiptBalance = nil
+	if _, err := pdf.NewRenderer().RenderSales(receipt, false); err == nil {
+		t.Fatal("issued receipt with missing balance snapshot rendered")
+	}
+}
+
+func longMultipageSale(t *testing.T) sales.Document {
+	t.Helper()
+	draft := saleDraft(t, sales.TypeInvoice)
+	draft.Lines = nil
+	for i := 1; i <= 42; i++ {
+		line := completeSaleLine(i, "Synthetic service "+strconv.Itoa(i)+"\nรายละเอียดบริการ "+strings.Repeat("LongUnbrokenEnglishAndไทย", 2), money.THB(int64(10000+i)))
+		draft.Lines = append(draft.Lines, line)
+	}
+	draft.Customer.LegalName = "บริษัท " + strings.Repeat("ลูกค้าสมมุติชื่อยาว", 5) + " จำกัด / " + strings.Repeat("SyntheticLongCustomerName", 3)
+	draft.Customer.Address = "99 ถนนสมมุติ\nแขวงทดสอบ เขตตัวอย่าง กรุงเทพฯ " + strings.Repeat("AddressWithoutBreaks", 4)
+	draft.Issuer.LegalName = "Example Synthetic Issuer / " + strings.Repeat("ผู้ออกเอกสารสมมุติชื่อยาว", 4)
+	draft.Issuer.IncludeSignature = true
+	draft.Issuer.IncludeStamp = true
+	if err := draft.Issue(saleActor(), 1, "INV-LONG-1", draft.Issuer, saleDate(2026, 11, 22)); err != nil {
+		t.Fatal(err)
+	}
+	return draft
 }
 
 func saleActor() party.Actor {
@@ -250,7 +262,8 @@ func issuedReceipt(t *testing.T, invoice sales.Document) sales.Document {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := document.Issue(saleActor(), 1, "REC-2026-0001", saleIssuer(), saleDate(2026, 11, 20)); err != nil {
+	balance := sales.ReceiptBalanceSnapshot{OutstandingCash: money.THB(5839), OutstandingWithholding: money.THB(70)}
+	if err := document.IssueReceipt(saleActor(), 1, "REC-2026-0001", saleIssuer(), balance, saleDate(2026, 11, 20)); err != nil {
 		t.Fatal(err)
 	}
 	return document

@@ -42,6 +42,23 @@ func TestReceiptCopiesInvoiceAndExactAllocationSnapshots(t *testing.T) {
 	if receipt.SourceInvoiceNumber != "INV-1" || receipt.ReceivedCash() != money.THB(10000) || receipt.ReceivedWithholding() != money.THB(700) || receipt.TotalSnapshot.Gross != 0 {
 		t.Fatalf("receipt = %+v", receipt)
 	}
+	issuer := sales.IssuerSnapshot{LegalName: "Issuer", Address: "Address", TaxID: "0105550000000", Branch: "00000", Language: "en"}
+	if err := receipt.Issue(actor, 1, "REC-1", issuer, time.Date(2026, 11, 22, 10, 0, 0, 0, time.UTC)); !errors.Is(err, sales.ErrInvalid) {
+		t.Fatalf("receipt issue without balance snapshot = %v", err)
+	}
+	balance := sales.ReceiptBalanceSnapshot{OutstandingCash: money.THB(1), OutstandingWithholding: money.THB(2)}
+	if err := receipt.IssueReceipt(actor, 1, "REC-1", issuer, balance, time.Date(2026, 11, 22, 10, 0, 0, 0, time.UTC)); err != nil {
+		t.Fatal(err)
+	}
+	total, err := receipt.ReceiptBalance.OutstandingTotal()
+	if err != nil || total != money.THB(3) || *receipt.ReceiptBalance != balance {
+		t.Fatalf("receipt balance = %+v, total %v, %v", receipt.ReceiptBalance, total, err)
+	}
+	clone := receipt.Clone()
+	clone.ReceiptBalance.OutstandingCash = money.THB(99)
+	if receipt.ReceiptBalance.OutstandingCash != money.THB(1) {
+		t.Fatal("receipt balance snapshot was not cloned")
+	}
 	approver := actor
 	approver.Role = party.RoleApprover
 	if _, err := sales.NewReceipt("receipt-approver", approver, sales.ReceiptDraft{SourceInvoiceID: source.ID, AllocationIDs: []string{"allocation-1"}, DocumentDate: time.Date(2026, 11, 22, 0, 0, 0, 0, time.UTC)}, source, payments, time.Now()); !errors.Is(err, sales.ErrPermission) {

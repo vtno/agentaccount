@@ -146,6 +146,7 @@ type Document struct {
 	TaxDate                  time.Time
 	TaxTimingApprovedBy      string
 	PaymentSnapshots         []PaymentSnapshot
+	ReceiptBalance           *ReceiptBalanceSnapshot
 	CreatedBy                string
 	CreatedAt                time.Time
 	UpdatedAt                time.Time
@@ -258,6 +259,14 @@ func (d *Document) apply(input Draft) error {
 }
 
 func (d *Document) Issue(actor party.Actor, expectedVersion uint64, number string, issuer IssuerSnapshot, now time.Time) error {
+	return d.issue(actor, expectedVersion, number, issuer, nil, now)
+}
+
+func (d *Document) IssueReceipt(actor party.Actor, expectedVersion uint64, number string, issuer IssuerSnapshot, balance ReceiptBalanceSnapshot, now time.Time) error {
+	return d.issue(actor, expectedVersion, number, issuer, &balance, now)
+}
+
+func (d *Document) issue(actor party.Actor, expectedVersion uint64, number string, issuer IssuerSnapshot, receiptBalance *ReceiptBalanceSnapshot, now time.Time) error {
 	if !actor.CanPrepare() || actor.CompanyID != d.CompanyID {
 		return ErrPermission
 	}
@@ -280,6 +289,22 @@ func (d *Document) Issue(actor party.Actor, expectedVersion uint64, number strin
 	}
 	if err := candidate.validateForIssue(); err != nil {
 		return err
+	}
+	if candidate.Type == TypeReceipt && receiptBalance == nil {
+		return validationError(-1, "outstanding_balance", "receipt issuance requires an authoritative invoice balance snapshot")
+	}
+	if candidate.Type != TypeReceipt && receiptBalance != nil {
+		return validationError(-1, "type", "outstanding balance snapshots are only valid for receipts")
+	}
+	if receiptBalance != nil {
+		if receiptBalance.OutstandingCash < 0 || receiptBalance.OutstandingWithholding < 0 {
+			return validationError(-1, "outstanding_balance", "outstanding amounts cannot be negative")
+		}
+		if _, err := receiptBalance.OutstandingTotal(); err != nil {
+			return NewValidationError(-1, "outstanding_balance", err)
+		}
+		snapshot := *receiptBalance
+		candidate.ReceiptBalance = &snapshot
 	}
 	var totals Totals
 	var lineTotals []LineTotals
@@ -479,6 +504,10 @@ func (d Document) Clone() Document {
 	d.Lines = append([]Line(nil), d.Lines...)
 	d.LineTotalSnapshots = append([]LineTotals(nil), d.LineTotalSnapshots...)
 	d.PaymentSnapshots = append([]PaymentSnapshot(nil), d.PaymentSnapshots...)
+	if d.ReceiptBalance != nil {
+		balance := *d.ReceiptBalance
+		d.ReceiptBalance = &balance
+	}
 	d.AdjustmentLines = append([]AdjustmentLine(nil), d.AdjustmentLines...)
 	return d
 }

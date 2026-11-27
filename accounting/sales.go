@@ -522,6 +522,11 @@ func MaterialSales(record sales.Document) MaterialState {
 		adjustmentRevised = materialSalesTotals(revised)
 		adjustmentSigned = materialSalesTotals(signed)
 	}
+	var receiptBalance *sales.ReceiptBalanceSnapshot
+	if record.ReceiptBalance != nil {
+		snapshot := *record.ReceiptBalance
+		receiptBalance = &snapshot
+	}
 	return MaterialState{
 		Status: expense.Status(record.Status), DocumentType: string(record.Type), Version: record.Version,
 		DocumentNumber: record.Number, Issuer: issuer, IssuedAt: issuedAt, SubmittedBy: record.IssuedBy,
@@ -532,8 +537,8 @@ func MaterialSales(record sales.Document) MaterialState {
 		AdjustmentReason: record.AdjustmentReason, AdjustmentSign: adjustmentSign,
 		AdjustmentOriginalTotals: adjustmentOriginal, AdjustmentRevisedTotals: adjustmentRevised, AdjustmentSignedTotals: adjustmentSigned,
 		AdjustmentLines: adjustmentLines, TaxDate: taxDate, TaxTimingApprovedBy: record.TaxTimingApprovedBy,
-		PaymentSnapshots: append([]sales.PaymentSnapshot(nil), record.PaymentSnapshots...),
-		RejectedBy:       record.RejectedBy, RejectionReason: record.RejectionReason,
+		PaymentSnapshots: append([]sales.PaymentSnapshot(nil), record.PaymentSnapshots...), ReceiptBalance: receiptBalance,
+		RejectedBy: record.RejectedBy, RejectionReason: record.RejectionReason,
 		DocumentDate: documentDate, DueDate: dueDate, Project: record.ProjectID, Reference: record.Reference,
 		Remarks: record.Remarks, InternalNotes: internalNotes, WithholdingRate: record.WithholdingRate.String(),
 		RoundingPolicy: record.RoundingPolicy, Lines: lines, CreatedBy: record.CreatedBy,

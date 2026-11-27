@@ -29,6 +29,15 @@ func (r *Renderer) RenderSales(document sales.Document, copy bool) ([]byte, erro
 		return nil, err
 	}
 	layout := &salesLayout{document: document, totals: totals, lineTotals: lineTotals, copy: copy, title: title}
+	if document.Type == sales.TypeReceipt && document.Status != sales.StatusDraft {
+		if document.ReceiptBalance == nil {
+			return nil, fmt.Errorf("sales receipt %s has no invoice balance snapshot", document.ID)
+		}
+		layout.receiptOutstandingTotal, err = document.ReceiptBalance.OutstandingTotal()
+		if err != nil {
+			return nil, fmt.Errorf("calculate receipt outstanding total: %w", err)
+		}
+	}
 	if document.IsAdjustment() {
 		layout.adjustmentSign, _ = document.Type.AdjustmentSign()
 		layout.original, layout.revised, layout.difference, err = document.AdjustmentTotals()
@@ -134,16 +143,17 @@ func salesDocumentNumber(document sales.Document) string {
 
 type salesLayout struct {
 	*pageLayout
-	document       sales.Document
-	totals         sales.Totals
-	lineTotals     []sales.LineTotals
-	original       sales.Totals
-	revised        sales.Totals
-	difference     sales.Totals
-	signed         sales.Totals
-	adjustmentSign int
-	copy           bool
-	title          string
+	document                sales.Document
+	totals                  sales.Totals
+	lineTotals              []sales.LineTotals
+	original                sales.Totals
+	revised                 sales.Totals
+	difference              sales.Totals
+	signed                  sales.Totals
+	adjustmentSign          int
+	receiptOutstandingTotal money.Money
+	copy                    bool
+	title                   string
 }
 
 func (l *salesLayout) header() {
@@ -484,8 +494,18 @@ func (l *salesLayout) summary() {
 		rows := []summaryRow{{"Subtotal", l.totals.Subtotal, false}, {"Discount", l.totals.Discount, false}, {"Taxable base", l.totals.TaxableBase, false}, {"VAT", l.totals.VAT, false}, {"Gross total", l.totals.Gross, true}, {"Expected withholding (" + l.document.WithholdingRate.String() + "%)", l.totals.Withholding, false}, {"EXPECTED NET (not cash received)", l.totals.Net, true}}
 		if l.document.Type == sales.TypeReceipt {
 			rows = append(rows, summaryRow{"ACTUAL CASH RECEIVED", l.document.ReceivedCash(), true}, summaryRow{"CONFIRMED WITHHOLDING", l.document.ReceivedWithholding(), false})
+			if l.document.ReceiptBalance != nil {
+				rows = append(rows,
+					summaryRow{"OUTSTANDING CASH AT ISSUE", l.document.ReceiptBalance.OutstandingCash, false},
+					summaryRow{"OUTSTANDING WITHHOLDING AT ISSUE", l.document.ReceiptBalance.OutstandingWithholding, false},
+					summaryRow{"OUTSTANDING TOTAL AT ISSUE", l.receiptOutstandingTotal, true},
+				)
+			}
 		}
 		l.totalRows(rows)
+		if l.document.Type == sales.TypeReceipt && l.document.ReceiptBalance == nil {
+			l.labeledBlock("Outstanding balance / ยอดคงเหลือ", "Snapshotted from the authoritative invoice balance when the receipt is issued")
+		}
 	}
 	wordsValue := l.totals.Gross
 	if l.document.IsAdjustment() {

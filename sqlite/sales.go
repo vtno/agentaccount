@@ -326,10 +326,12 @@ func readSale(ctx context.Context, q querier, companyID, id string) (sales.Docum
 		number, issuer_legal_name, issuer_address, issuer_tax_id, issuer_branch, issuer_language, issuer_contact_email, issuer_website, issuer_include_signature, issuer_include_stamp,
 		issued_by, issued_at, accepted_by, accepted_at, rejected_by, rejected_at, rejection_reason, voided_by, voided_at, void_reason, source_quotation_id,
 		source_invoice_id, source_invoice_number, source_invoice_issued_at, tax_date, tax_timing_approved_by,
-		subtotal_satang, discount_satang, taxable_base_satang, vat_satang, gross_satang, withholding_satang, net_satang FROM sales_documents WHERE company_id = ? AND id = ?`, companyID, id)
+		subtotal_satang, discount_satang, taxable_base_satang, vat_satang, gross_satang, withholding_satang, net_satang,
+		receipt_outstanding_cash_satang, receipt_outstanding_withholding_satang FROM sales_documents WHERE company_id = ? AND id = ?`, companyID, id)
 	var record sales.Document
 	var documentType, status, documentDate, dueDate, taxDate, createdAt, updatedAt string
 	var issuedAt, acceptedAt, rejectedAt, voidedAt, sourceInvoiceIssuedAt sql.NullString
+	var receiptOutstandingCash, receiptOutstandingWithholding sql.NullInt64
 	var withholdingRate int64
 	err := row.Scan(&record.ID, &record.CompanyID, &documentType, &record.Version, &status,
 		&record.Customer.CustomerID, &record.Customer.LegalName, &record.Customer.TaxID, &record.Customer.Branch, &record.Customer.Address,
@@ -340,7 +342,8 @@ func readSale(ctx context.Context, q querier, companyID, id string) (sales.Docum
 		&record.RejectedBy, &rejectedAt, &record.RejectionReason, &record.VoidedBy, &voidedAt, &record.VoidReason, &record.SourceQuotationID,
 		&record.SourceInvoiceID, &record.SourceInvoiceNumber, &sourceInvoiceIssuedAt, &taxDate, &record.TaxTimingApprovedBy,
 		&record.TotalSnapshot.Subtotal, &record.TotalSnapshot.Discount, &record.TotalSnapshot.TaxableBase, &record.TotalSnapshot.VAT,
-		&record.TotalSnapshot.Gross, &record.TotalSnapshot.Withholding, &record.TotalSnapshot.Net)
+		&record.TotalSnapshot.Gross, &record.TotalSnapshot.Withholding, &record.TotalSnapshot.Net,
+		&receiptOutstandingCash, &receiptOutstandingWithholding)
 	if errors.Is(err, sql.ErrNoRows) {
 		return sales.Document{}, accounting.ErrNotFound
 	}
@@ -348,6 +351,14 @@ func readSale(ctx context.Context, q querier, companyID, id string) (sales.Docum
 		return sales.Document{}, fmt.Errorf("read sales document: %w", err)
 	}
 	record.Type, record.Status, record.WithholdingRate = sales.Type(documentType), sales.Status(status), tax.Rate(withholdingRate)
+	if receiptOutstandingCash.Valid != receiptOutstandingWithholding.Valid {
+		return sales.Document{}, fmt.Errorf("read sales document: incomplete receipt balance snapshot")
+	}
+	if receiptOutstandingCash.Valid {
+		record.ReceiptBalance = &sales.ReceiptBalanceSnapshot{
+			OutstandingCash: money.THB(receiptOutstandingCash.Int64), OutstandingWithholding: money.THB(receiptOutstandingWithholding.Int64),
+		}
+	}
 	if record.DocumentDate, err = parseSaleDate(documentDate); err != nil {
 		return sales.Document{}, err
 	}

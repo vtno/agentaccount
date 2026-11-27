@@ -42,7 +42,8 @@ func TestSalesFiscalDocumentsPersistSnapshotsNumberingReplayAndVoid(t *testing.T
 		t.Fatalf("receipt create replay = %+v, %v", replayed, err)
 	}
 	receipt, err = service.Issue(ctx, preparer, receipt.ID, 1, "", "", "fiscal-receipt-issue")
-	if err != nil || receipt.Number != "RC-202611-0001" || receipt.TotalSnapshot != invoice.TotalSnapshot {
+	if err != nil || receipt.Number != "RC-202611-0001" || receipt.TotalSnapshot != invoice.TotalSnapshot ||
+		receipt.ReceiptBalance == nil || *receipt.ReceiptBalance != (sales.ReceiptBalanceSnapshot{OutstandingCash: 203000, OutstandingWithholding: 6000}) {
 		t.Fatalf("issued receipt = %+v, %v", receipt, err)
 	}
 	loaded, err := service.Get(ctx, preparer, receipt.ID)
@@ -66,7 +67,7 @@ func TestSalesFiscalDocumentsPersistSnapshotsNumberingReplayAndVoid(t *testing.T
 		t.Fatalf("issued tax invoice = %+v, %v", taxInvoice, err)
 	}
 	voided, err := service.Void(ctx, approver, receipt.ID, 2, "Incorrect receipt", "fiscal-receipt-void")
-	if err != nil || voided.Status != sales.StatusVoid || !reflect.DeepEqual(voided.PaymentSnapshots, receipt.PaymentSnapshots) || voided.SourceInvoiceID != invoice.ID {
+	if err != nil || voided.Status != sales.StatusVoid || !reflect.DeepEqual(voided.PaymentSnapshots, receipt.PaymentSnapshots) || !reflect.DeepEqual(voided.ReceiptBalance, receipt.ReceiptBalance) || voided.SourceInvoiceID != invoice.ID {
 		t.Fatalf("void receipt = %+v, %v", voided, err)
 	}
 	history, err := payments.History(ctx, approver, invoice.ID)
@@ -240,8 +241,13 @@ func TestReceiptUsesRemainingAllocationAmountsAfterPartialReversal(t *testing.T)
 		receipt.PaymentSnapshots[1].Cash != 500 || receipt.ReceivedCash() != 1100 || receipt.ReceivedWithholding() != 5000 {
 		t.Fatalf("partially reversed receipt snapshots = %+v", receipt.PaymentSnapshots)
 	}
-	if _, err := service.Issue(ctx, preparer, receipt.ID, 1, "", "", "partial-receipt-issue"); err != nil {
-		t.Fatal(err)
+	issued, err := service.Issue(ctx, preparer, receipt.ID, 1, "", "", "partial-receipt-issue")
+	if err != nil || issued.ReceiptBalance == nil || *issued.ReceiptBalance != (sales.ReceiptBalanceSnapshot{OutstandingCash: 206900, OutstandingWithholding: 1000}) {
+		t.Fatalf("partially reversed issued balance = %+v, %v", issued.ReceiptBalance, err)
+	}
+	loaded, err := service.Get(ctx, preparer, receipt.ID)
+	if err != nil || !reflect.DeepEqual(loaded.ReceiptBalance, issued.ReceiptBalance) {
+		t.Fatalf("partially reversed balance round trip = %+v, %v", loaded.ReceiptBalance, err)
 	}
 	if _, err := service.CreateReceipt(ctx, preparer, sales.ReceiptDraft{
 		SourceInvoiceID: otherInvoice.ID, AllocationIDs: []string{other.ID}, DocumentDate: testTime,

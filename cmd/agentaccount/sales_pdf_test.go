@@ -104,7 +104,7 @@ func TestRealSalesAndFiscalPDFCLIThroughHTTPAndSQLite(t *testing.T) {
 	}{
 		{"sales", "quotation", "QUOTATION", quotation, nil},
 		{"sales", "invoice", "INVOICE", invoice, []string{"1,160.00"}},
-		{"receipt", "receipt", "RECEIPT", receipt, []string{"CLI-PDF-PAYMENT", "CLI-PDF-WHT", "100.00", "10.00"}},
+		{"receipt", "receipt", "RECEIPT", receipt, []string{"CLI-PDF-PAYMENT", "CLI-PDF-WHT", "100.00", "10.00", "OUTSTANDING CASH AT ISSUE", "1,027.30", "OUTSTANDING WITHHOLDING AT ISSUE", "22.70", "OUTSTANDING TOTAL AT ISSUE", "1,050.00"}},
 		{"tax-invoice", "tax-invoice", "TAX INVOICE", taxInvoice, []string{"INV-CLI-PDF-001"}},
 		{"credit-note", "credit-note", "CREDIT NOTE", adjustments[0], []string{"-267.50", "Returned service"}},
 		{"debit-note", "debit-note", "DEBIT NOTE", adjustments[1], []string{"173.75", "Additional work"}},

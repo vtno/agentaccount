@@ -8,6 +8,15 @@ import (
 	"agentaccount/party"
 )
 
+type ReceiptBalanceSnapshot struct {
+	OutstandingCash        money.Money
+	OutstandingWithholding money.Money
+}
+
+func (s ReceiptBalanceSnapshot) OutstandingTotal() (money.Money, error) {
+	return s.OutstandingCash.Add(s.OutstandingWithholding)
+}
+
 type PaymentSnapshot struct {
 	AllocationID         string
 	PaymentID            string

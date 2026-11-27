@@ -85,7 +85,12 @@ func TestRealReceiptPDFUsesActualPaymentSnapshots(t *testing.T) {
 	if response.Code != http.StatusCreated {
 		t.Fatalf("payment = %d %s", response.Code, response.Body.String())
 	}
-	allocationID := paymentFrom(t, body)["allocations"].([]any)[0].(map[string]any)["id"].(string)
+	firstPayment := paymentFrom(t, body)
+	allocationID := firstPayment["allocations"].([]any)[0].(map[string]any)["id"].(string)
+	response, _ = apiRequest(t, handler, http.MethodPost, "/api/v1/payments/incoming", "approver-token", "receipt-pdf-payment-unselected", incomingPaymentFixture(invoiceID, "200.00", "5.00"))
+	if response.Code != http.StatusCreated {
+		t.Fatalf("unselected payment = %d %s", response.Code, response.Body.String())
+	}
 	response, body = apiRequest(t, handler, http.MethodPost, "/api/v1/receipts", "preparer-token", "receipt-pdf-create", receiptInput(invoiceID, allocationID))
 	if response.Code != http.StatusCreated {
 		t.Fatalf("receipt = %d %s", response.Code, response.Body.String())
@@ -98,13 +103,34 @@ func TestRealReceiptPDFUsesActualPaymentSnapshots(t *testing.T) {
 	}
 	pdfResponse := rawPurchasePDFRequest(t, handler, http.MethodGet, "/api/v1/sales/"+id+"/pdf", "demo-unknown", nil)
 	text := salesHTTPPDFText(t, pdfResponse.Body.Bytes())
-	for _, expected := range []string{"REC-PDF-001", invoice["number"].(string), "2026-11-15", "bank_transfer", "CUSTOMER-TRANSFER-001", "WHT-CERT-001", "100.00", "10.00", "ACTUAL CASH RECEIVED"} {
+	for _, expected := range []string{
+		"REC-PDF-001", invoice["number"].(string), "2026-11-15", "bank_transfer", "CUSTOMER-TRANSFER-001", "WHT-CERT-001", "100.00", "10.00", "ACTUAL CASH RECEIVED",
+		"OUTSTANDING CASH AT ISSUE", "827.30", "OUTSTANDING WITHHOLDING AT ISSUE", "17.70", "OUTSTANDING TOTAL AT ISSUE", "845.00",
+	} {
 		if !strings.Contains(text, expected) {
 			t.Errorf("receipt PDF missing %q:\n%s", expected, text)
 		}
 	}
-	if strings.Contains(text, "OUTSTANDING") || strings.Contains(text, "Outstanding") {
-		t.Fatalf("receipt PDF fabricated an outstanding balance:\n%s", text)
+
+	response, _ = apiRequest(t, handler, http.MethodPost, "/api/v1/payments/incoming", "approver-token", "receipt-pdf-payment-after-issue", incomingPaymentFixture(invoiceID, "300.00", "0.00"))
+	if response.Code != http.StatusCreated {
+		t.Fatalf("post-issue payment = %d %s", response.Code, response.Body.String())
+	}
+	response, _ = apiRequest(t, handler, http.MethodPost, "/api/v1/payments/incoming/"+firstPayment["id"].(string)+"/reverse", "approver-token", "receipt-pdf-reverse", `{"reason":"Reverse selected payment after receipt issue"}`)
+	if response.Code != http.StatusOK {
+		t.Fatalf("post-issue reversal = %d %s", response.Code, response.Body.String())
+	}
+	response, body = apiRequest(t, handler, http.MethodGet, "/api/v1/invoices/"+invoiceID+"/balance", "approver-token", "", "")
+	if response.Code != http.StatusOK {
+		t.Fatalf("current invoice balance = %d %s", response.Code, response.Body.String())
+	}
+	balance := body["balance"].(map[string]any)
+	if balance["outstanding_cash"] != "627.30" || balance["outstanding_withholding"] != "27.70" {
+		t.Fatalf("mutable balance after later history = %d %+v", response.Code, balance)
+	}
+	stableResponse := rawPurchasePDFRequest(t, handler, http.MethodGet, "/api/v1/sales/"+id+"/pdf", "demo-unknown", nil)
+	if stableResponse.Code != http.StatusOK || !bytes.Equal(stableResponse.Body.Bytes(), pdfResponse.Body.Bytes()) {
+		t.Fatal("issued receipt PDF changed after subsequent payment and reversal")
 	}
 }
 

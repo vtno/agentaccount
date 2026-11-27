@@ -11,6 +11,27 @@ import (
 	"agentaccount/sales"
 )
 
+type fakeSalesPDFStore struct {
+	records      map[string]sales.Document
+	profile      party.CompanyProfile
+	profileCalls int
+}
+
+func (s *fakeSalesPDFStore) Sale(_ context.Context, companyID, id string) (sales.Document, error) {
+	record, ok := s.records[companyID+"/"+id]
+	if !ok {
+		return sales.Document{}, accounting.ErrNotFound
+	}
+	return record.Clone(), nil
+}
+
+func (s *fakeSalesPDFStore) CompanyProfile(_ context.Context, companyID string) (party.CompanyProfile, error) {
+	s.profileCalls++
+	profile := s.profile
+	profile.CompanyID = companyID
+	return profile, nil
+}
+
 type fakeSalesPDFRenderer struct {
 	document sales.Document
 	copy     bool
@@ -28,7 +49,7 @@ func TestSalesPDFsAuthorizationAndFrozenSnapshots(t *testing.T) {
 	actor := party.Actor{UserID: "reader", CompanyID: "company-1", Role: party.Role("viewer")}
 	draft := sales.Document{ID: "sale-1", CompanyID: actor.CompanyID, Type: sales.TypeInvoice, Status: sales.StatusDraft, Issuer: sales.IssuerSnapshot{LegalName: "Old draft issuer"}}
 	issued := sales.Document{ID: "sale-2", CompanyID: actor.CompanyID, Type: sales.TypeReceipt, Number: "REC/2026/1", Status: sales.StatusIssued, Issuer: sales.IssuerSnapshot{LegalName: "Frozen issuer"}}
-	store := &fakeSalesStore{
+	store := &fakeSalesPDFStore{
 		records: map[string]sales.Document{"company-1/sale-1": draft, "company-1/sale-2": issued},
 		profile: party.CompanyProfile{LegalName: "Current profile", OutputLanguage: "th"},
 	}
@@ -82,7 +103,7 @@ func TestSalesPDFsFilenamesAndRendererError(t *testing.T) {
 	for _, test := range types {
 		t.Run(string(test.typeID), func(t *testing.T) {
 			record := sales.Document{ID: "id", CompanyID: actor.CompanyID, Type: test.typeID, Number: " № / " + strings.Repeat("x", 130), Status: sales.StatusIssued}
-			store := &fakeSalesStore{records: map[string]sales.Document{"company-1/id": record}}
+			store := &fakeSalesPDFStore{records: map[string]sales.Document{"company-1/id": record}}
 			result, err := accounting.NewSalesPDFs(store, &fakeSalesPDFRenderer{}).Render(context.Background(), actor, record.ID, false)
 			if err != nil {
 				t.Fatal(err)
@@ -98,7 +119,7 @@ func TestSalesPDFsFilenamesAndRendererError(t *testing.T) {
 	}
 
 	record := sales.Document{ID: "id", CompanyID: actor.CompanyID, Type: sales.TypeInvoice, Status: sales.StatusIssued}
-	store := &fakeSalesStore{records: map[string]sales.Document{"company-1/id": record}}
+	store := &fakeSalesPDFStore{records: map[string]sales.Document{"company-1/id": record}}
 	rendererFailure := errors.New("synthetic renderer failure")
 	if _, err := accounting.NewSalesPDFs(store, &fakeSalesPDFRenderer{err: rendererFailure}).Render(context.Background(), actor, record.ID, false); !errors.Is(err, rendererFailure) {
 		t.Fatalf("renderer error = %v", err)

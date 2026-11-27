@@ -17,7 +17,6 @@ type fakeSalesStore struct {
 	records         map[string]sales.Document
 	replays         map[string]sales.Document
 	profile         party.CompanyProfile
-	profileCalls    int
 	receiptPayments []sales.PaymentSnapshot
 	issuedSales     accounting.IssuedSalesReport
 	events          []accounting.AuditEvent
@@ -51,7 +50,6 @@ func (s *fakeSalesStore) AuditEvents(_ context.Context, _, _ string) ([]accounti
 }
 
 func (s *fakeSalesStore) CompanyProfile(_ context.Context, companyID string) (party.CompanyProfile, error) {
-	s.profileCalls++
 	profile := s.profile
 	profile.CompanyID = companyID
 	return profile, nil
