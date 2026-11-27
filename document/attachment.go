@@ -127,10 +127,8 @@ func ValidateContent(mediaType string, source io.Reader) error {
 		if !bytes.HasPrefix(content, []byte("%PDF-")) || !bytes.Contains(content, []byte("%%EOF")) {
 			return fmt.Errorf("%w: invalid PDF", ErrInvalidMedia)
 		}
-		for _, active := range [][]byte{[]byte("/JavaScript"), []byte("/JS"), []byte("/Launch"), []byte("/EmbeddedFile")} {
-			if bytes.Contains(content, active) {
-				return fmt.Errorf("%w: active PDF content", ErrInvalidMedia)
-			}
+		if err := validatePDFObjects(content, 0); err != nil {
+			return err
 		}
 		return nil
 	default:

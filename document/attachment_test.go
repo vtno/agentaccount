@@ -2,7 +2,10 @@ package document_test
 
 import (
 	"bytes"
+	"compress/zlib"
+	"encoding/binary"
 	"errors"
+	"fmt"
 	"image"
 	"image/png"
 	"testing"
@@ -46,6 +49,181 @@ func TestPDFValidationRejectsActiveAndIncompleteContent(t *testing.T) {
 			t.Fatalf("content %q error = %v", content, err)
 		}
 	}
+}
+
+func TestPDFValidationRejectsEscapedActiveNames(t *testing.T) {
+	content := completePDF(
+		[]byte("<< /Type /Catalog /Pages 3 0 R /OpenAction 2 0 R >>"),
+		[]byte("<< /S /Java#53cript /J#53 (app.alert('blocked')) >>"),
+		[]byte("<< /Type /Pages /Count 1 /Kids [4 0 R] >>"),
+		[]byte("<< /Type /Page /Parent 3 0 R /MediaBox [0 0 1 1] /Resources << >> >>"),
+	)
+	if err := document.ValidateContent("application/pdf", bytes.NewReader(content)); !errors.Is(err, document.ErrInvalidMedia) {
+		t.Fatalf("escaped OpenAction error = %v", err)
+	}
+	for _, name := range []string{"JavaScript", "JS", "J#53", "Launch", "EmbeddedFile", "Laun#63h", "Embedded#46ile"} {
+		content := []byte("%PDF-1.4\n1 0 obj\n<< /Type /Catalog /" + name + " true >>\nendobj\n%%EOF\n")
+		if err := document.ValidateContent("application/pdf", bytes.NewReader(content)); !errors.Is(err, document.ErrInvalidMedia) {
+			t.Fatalf("active name %q error = %v", name, err)
+		}
+	}
+}
+
+func TestPDFValidationRejectsActiveNamesInObjectStreams(t *testing.T) {
+	content := activePDFObjectStream(t, "/Flate#44ecode", "")
+	if err := document.ValidateContent("application/pdf", bytes.NewReader(content)); !errors.Is(err, document.ErrInvalidMedia) {
+		t.Fatalf("compressed escaped OpenAction error = %v", err)
+	}
+}
+
+func TestPDFValidationAllowsPassiveObjectStreams(t *testing.T) {
+	content := pdfObjectStream(t, "/FlateDecode", "", []byte("2 0 << /Title (Passive object stream) >>"), false)
+	if err := document.ValidateContent("application/pdf", bytes.NewReader(content)); err != nil {
+		t.Fatalf("passive object stream error = %v", err)
+	}
+}
+
+func TestPDFValidationRejectsUnreadableObjectStreams(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		filter string
+		length string
+	}{
+		{name: "unsupported filter", filter: "/LZWDecode"},
+		{name: "indirect length", filter: "/FlateDecode", length: "5 0 R"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			content := activePDFObjectStream(t, test.filter, test.length)
+			if err := document.ValidateContent("application/pdf", bytes.NewReader(content)); !errors.Is(err, document.ErrInvalidMedia) {
+				t.Fatalf("unreadable object stream error = %v", err)
+			}
+		})
+	}
+}
+
+func TestPDFValidationAllowsPassiveStringsCommentsAndStreams(t *testing.T) {
+	streamData := []byte("/JavaScript /JS /Launch /EmbeddedFile\x00\xff")
+	var compressed bytes.Buffer
+	writer := zlib.NewWriter(&compressed)
+	if _, err := writer.Write(streamData); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var content bytes.Buffer
+	content.WriteString(`%PDF-1.4
+% /JavaScript in a comment is passive.
+1 0 obj
+<< /Type /Catalog >>
+endobj
+2 0 obj
+<< /Title (Documentation mentions /JavaScript, /J#53, /Launch, and /EmbeddedFile.) >>
+endobj
+3 0 obj
+`)
+	fmt.Fprintf(&content, "<< /Length %d /Filter /FlateDecode >>\nstream\n", compressed.Len())
+	content.Write(compressed.Bytes())
+	content.WriteString("\nendstream\nendobj\ntrailer\n<< /Root 1 0 R /Info 2 0 R >>\n%%EOF\n")
+	if err := document.ValidateContent("application/pdf", bytes.NewReader(content.Bytes())); err != nil {
+		t.Fatalf("passive PDF error = %v", err)
+	}
+}
+
+func completePDF(objects ...[]byte) []byte {
+	var content bytes.Buffer
+	content.WriteString("%PDF-1.4\n")
+	offsets := make([]int, len(objects))
+	for index, object := range objects {
+		offsets[index] = content.Len()
+		fmt.Fprintf(&content, "%d 0 obj\n", index+1)
+		content.Write(object)
+		content.WriteString("\nendobj\n")
+	}
+	xrefOffset := content.Len()
+	fmt.Fprintf(&content, "xref\n0 %d\n0000000000 65535 f \n", len(objects)+1)
+	for _, offset := range offsets {
+		fmt.Fprintf(&content, "%010d 00000 n \n", offset)
+	}
+	fmt.Fprintf(&content, "trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", len(objects)+1, xrefOffset)
+	return content.Bytes()
+}
+
+func activePDFObjectStream(t *testing.T, filter, length string) []byte {
+	t.Helper()
+	return pdfObjectStream(t, filter, length, []byte("2 0 << /S /Java#53cript /J#53 (app.alert('blocked')) >>"), true)
+}
+
+func pdfObjectStream(t *testing.T, filter, length string, objects []byte, openAction bool) []byte {
+	t.Helper()
+	var compressed bytes.Buffer
+	writer := zlib.NewWriter(&compressed)
+	if _, err := writer.Write(objects); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if length == "" {
+		length = fmt.Sprint(compressed.Len())
+	}
+	var content bytes.Buffer
+	content.WriteString("%PDF-1.5\n")
+	offsets := map[int]int{}
+	writeObject := func(number int, writeBody func()) {
+		offsets[number] = content.Len()
+		fmt.Fprintf(&content, "%d 0 obj\n", number)
+		writeBody()
+		content.WriteString("\nendobj\n")
+	}
+	writeObject(1, func() {
+		content.WriteString("<< /Type /Catalog /Pages 6 0 R")
+		if openAction {
+			content.WriteString(" /OpenAction 2 0 R")
+		}
+		content.WriteString(" >>")
+	})
+	writeObject(3, func() {
+		fmt.Fprintf(&content, "<< /Type /Obj#53tm /N 1 /First 4 /Length %s /Filter %s >>\nstream\n", length, filter)
+		content.Write(compressed.Bytes())
+		content.WriteString("\nendstream")
+	})
+	size := 8
+	if length == "5 0 R" {
+		writeObject(5, func() {
+			fmt.Fprint(&content, compressed.Len())
+		})
+	}
+	writeObject(6, func() {
+		content.WriteString("<< /Type /Pages /Count 1 /Kids [7 0 R] >>")
+	})
+	writeObject(7, func() {
+		content.WriteString("<< /Type /Page /Parent 6 0 R /MediaBox [0 0 1 1] /Resources << >> >>")
+	})
+	offsets[4] = content.Len()
+	xref := make([]byte, size*7)
+	setXRefEntry(xref, 0, 0, 0, 65535)
+	setXRefEntry(xref, 1, 1, uint32(offsets[1]), 0)
+	setXRefEntry(xref, 2, 2, 3, 0)
+	setXRefEntry(xref, 3, 1, uint32(offsets[3]), 0)
+	setXRefEntry(xref, 4, 1, uint32(offsets[4]), 0)
+	if length == "5 0 R" {
+		setXRefEntry(xref, 5, 1, uint32(offsets[5]), 0)
+	}
+	setXRefEntry(xref, 6, 1, uint32(offsets[6]), 0)
+	setXRefEntry(xref, 7, 1, uint32(offsets[7]), 0)
+	fmt.Fprintf(&content, "4 0 obj\n<< /Type /XRef /Size %d /Root 1 0 R /W [1 4 2] /Length %d >>\nstream\n", size, len(xref))
+	content.Write(xref)
+	content.WriteString("\nendstream\nendobj\n")
+	fmt.Fprintf(&content, "startxref\n%d\n%%%%EOF\n", offsets[4])
+	return content.Bytes()
+}
+
+func setXRefEntry(content []byte, index int, kind byte, field2 uint32, field3 uint16) {
+	entry := content[index*7 : (index+1)*7]
+	entry[0] = kind
+	binary.BigEndian.PutUint32(entry[1:5], field2)
+	binary.BigEndian.PutUint16(entry[5:7], field3)
 }
 
 func TestAssetKinds(t *testing.T) {

@@ -22,6 +22,8 @@ var (
 
 var safeKey = regexp.MustCompile(`^[A-Za-z0-9_-]{8,160}$`)
 
+var _ document.FileStore = (*Local)(nil)
+
 type Local struct {
 	root *os.Root
 }

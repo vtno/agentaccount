@@ -13,6 +13,8 @@ import (
 	"agentaccount/payment"
 )
 
+var _ accounting.AttachmentStore = (*Store)(nil)
+
 func (s *Store) Attachment(ctx context.Context, companyID, id string) (document.Attachment, error) {
 	return readAttachment(ctx, s.db, companyID, id)
 }
