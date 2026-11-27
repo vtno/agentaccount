@@ -68,7 +68,9 @@ func newHandler(store *sqlite.Store, auth httpapi.Authenticator, clock accountin
 	incomingPayments := accounting.NewIncomingPayments(store, clock, ids)
 	purchases := accounting.NewPurchases(store, clock, ids)
 	sales := accounting.NewSales(store, clock, ids)
-	purchasePDFs := accounting.NewPurchasePDFs(store, pdf.NewRenderer())
+	renderer := pdf.NewRenderer()
+	purchasePDFs := accounting.NewPurchasePDFs(store, renderer)
+	salesPDFs := accounting.NewSalesPDFs(store, renderer)
 	settings := accounting.NewCompanySettings(store, clock, ids)
 	contacts := party.NewContacts(store, clock, ids)
 	items := masterdata.NewItems(store, clock, ids)
@@ -76,7 +78,7 @@ func newHandler(store *sqlite.Store, auth httpapi.Authenticator, clock accountin
 	categories := masterdata.NewCategories(store, clock, ids)
 	paymentAccounts := masterdata.NewPaymentAccounts(store, clock, ids)
 	handler, err := httpapi.NewWithServices(httpapi.Services{
-		Expenses: expenses, Payments: payments, IncomingPayments: incomingPayments, Purchases: purchases, Sales: sales, PurchasePDFs: purchasePDFs, Settings: settings, Contacts: contacts,
+		Expenses: expenses, Payments: payments, IncomingPayments: incomingPayments, Purchases: purchases, Sales: sales, PurchasePDFs: purchasePDFs, SalesPDFs: salesPDFs, Settings: settings, Contacts: contacts,
 		Items: items, Projects: projects, Categories: categories, PaymentAccounts: paymentAccounts, Auth: auth,
 	})
 	if err != nil {

@@ -47,6 +47,10 @@ func purchasePDFFilename(order purchase.Order) string {
 	if order.Status == purchase.StatusDraft {
 		number = "draft-" + order.ID
 	}
+	return "purchase-order-" + safePDFName(number) + ".pdf"
+}
+
+func safePDFName(number string) string {
 	number = strings.Map(func(r rune) rune {
 		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_' || r == '.' {
 			return r
@@ -60,5 +64,5 @@ func purchasePDFFilename(order purchase.Order) string {
 	if len(number) > 120 {
 		number = number[:120]
 	}
-	return "purchase-order-" + number + ".pdf"
+	return number
 }

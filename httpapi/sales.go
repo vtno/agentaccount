@@ -214,6 +214,15 @@ func (s *Server) apiSale(w http.ResponseWriter, r *http.Request, actor party.Act
 		return
 	}
 	id := parts[0]
+	if len(parts) == 2 && parts[1] == "pdf" && s.salesPDFs != nil {
+		if r.Method != http.MethodGet {
+			w.Header().Set("Allow", http.MethodGet)
+			writeError(w, r, http.StatusMethodNotAllowed, "method_not_allowed", "Method not allowed.", nil)
+			return
+		}
+		s.apiSalesPDF(w, r, actor, id)
+		return
+	}
 	if len(parts) == 1 {
 		switch r.Method {
 		case http.MethodGet:

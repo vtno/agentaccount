@@ -20,9 +20,12 @@ func (c *CLI) sales(ctx context.Context, args []string) int {
 		return c.salesEdit(ctx, command, "", args[1:])
 	case "list":
 		return c.salesList(ctx, args[1:])
-	case "get":
+	case "get", "pdf":
 		if len(args) < 2 {
 			return c.usage()
+		}
+		if command == "pdf" {
+			return c.salesPDF(ctx, args[1], args[2:])
 		}
 		return c.salesGet(ctx, args[1], args[2:])
 	case "update":

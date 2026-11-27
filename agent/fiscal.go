@@ -19,7 +19,7 @@ func (c *CLI) fiscal(ctx context.Context, kind string, args []string) int {
 		return c.fiscalCreate(ctx, kind, args[1:])
 	case "list":
 		return c.fiscalList(ctx, kind, args[1:])
-	case "get", "audit", "issue", "void":
+	case "get", "audit", "issue", "void", "pdf":
 		if len(args) < 2 {
 			return c.usage()
 		}
@@ -28,6 +28,9 @@ func (c *CLI) fiscal(ctx context.Context, kind string, args []string) int {
 		}
 		if command == "audit" {
 			return c.fiscalAudit(ctx, args[1], args[2:])
+		}
+		if command == "pdf" {
+			return c.salesPDF(ctx, args[1], args[2:])
 		}
 		return c.salesAction(ctx, command, args[1], args[2:])
 	default:

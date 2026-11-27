@@ -68,7 +68,7 @@ func (r *Renderer) Render(order purchase.Order) ([]byte, error) {
 	doc.AddUTF8FontFromBytes("NotoSansThai", "B", bytes.Clone(boldFont))
 	doc.AliasNbPages("{nb}")
 
-	layout := purchaseLayout{doc: doc, order: order, totals: totals, lineTotals: lineTotals}
+	layout := purchaseLayout{pageLayout: &pageLayout{doc: doc}, order: order, totals: totals, lineTotals: lineTotals}
 	doc.SetHeaderFunc(layout.header)
 	doc.SetFooterFunc(layout.footer)
 	layout.render()
@@ -87,7 +87,7 @@ func (r *Renderer) Render(order purchase.Order) ([]byte, error) {
 }
 
 type purchaseLayout struct {
-	doc        *fpdf.Fpdf
+	*pageLayout
 	order      purchase.Order
 	totals     purchase.Totals
 	lineTotals []purchase.LineTotals
@@ -427,46 +427,6 @@ func (l *purchaseLayout) continuationPage() {
 func (l *purchaseLayout) ensureSpace(height float64) {
 	if l.doc.GetY()+height > bodyBottom {
 		l.continuationPage()
-	}
-}
-
-func (l *purchaseLayout) wrap(value string, width float64, style string, size float64) []string {
-	l.doc.SetFont("NotoSansThai", style, size)
-	paragraphs := strings.Split(strings.ReplaceAll(value, "\r\n", "\n"), "\n")
-	var result []string
-	for _, paragraph := range paragraphs {
-		if paragraph == "" {
-			result = append(result, "")
-			continue
-		}
-		line := ""
-		for _, r := range paragraph {
-			candidate := line + string(r)
-			if line != "" && l.doc.GetStringWidth(candidate) > width {
-				result = append(result, strings.TrimRight(line, " "))
-				line = string(r)
-				if r == ' ' {
-					line = ""
-				}
-			} else {
-				line = candidate
-			}
-		}
-		result = append(result, line)
-	}
-	return result
-}
-
-func (l *purchaseLayout) textAt(x, y float64, lines []string, width, height float64) {
-	l.alignedTextAt(x, y, lines, width, height, "L")
-}
-
-func (l *purchaseLayout) alignedTextAt(x, y float64, lines []string, width, height float64, align string) {
-	d := l.doc
-	for _, line := range lines {
-		d.SetXY(x, y)
-		d.CellFormat(width, height, tr(line), "", 0, align, false, 0, "")
-		y += height
 	}
 }
 

@@ -151,6 +151,15 @@ func (s *Server) webSale(w http.ResponseWriter, r *http.Request, current session
 		return
 	}
 	id := parts[0]
+	if len(parts) == 2 && parts[1] == "pdf" && s.salesPDFs != nil {
+		if r.Method != http.MethodGet {
+			w.Header().Set("Allow", http.MethodGet)
+			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		s.webSalesPDF(w, r, current, id)
+		return
+	}
 	if len(parts) == 2 {
 		if parts[1] == "payments" && r.Method == http.MethodGet && s.incomingPayments != nil {
 			s.webIncomingPaymentHistory(w, r, current, id)
