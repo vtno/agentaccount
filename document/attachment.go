@@ -15,8 +15,10 @@ import (
 )
 
 const (
-	EvidenceMaxBytes int64 = 10 << 20
-	AssetMaxBytes    int64 = 2 << 20
+	EvidenceMaxBytes  int64 = 10 << 20
+	AssetMaxBytes     int64 = 2 << 20
+	maxImageDimension int   = 16384
+	maxImagePixels    int64 = 40_000_000
 )
 
 var (
@@ -114,20 +116,37 @@ func DetectMediaType(prefix []byte, asset bool) (string, error) {
 func ValidateContent(mediaType string, source io.Reader) error {
 	switch mediaType {
 	case "image/png", "image/jpeg":
-		_, format, err := image.Decode(source)
+		content, err := io.ReadAll(io.LimitReader(source, EvidenceMaxBytes+1))
+		if err != nil {
+			return err
+		}
+		if int64(len(content)) > EvidenceMaxBytes {
+			return ErrFileTooLarge
+		}
+		config, format, err := image.DecodeConfig(bytes.NewReader(content))
 		if err != nil || (mediaType == "image/png" && format != "png") || (mediaType == "image/jpeg" && format != "jpeg") {
+			return fmt.Errorf("%w: invalid image", ErrInvalidMedia)
+		}
+		if config.Width <= 0 || config.Height <= 0 || config.Width > maxImageDimension || config.Height > maxImageDimension ||
+			int64(config.Width)*int64(config.Height) > maxImagePixels {
+			return fmt.Errorf("%w: image dimensions exceed limit", ErrInvalidMedia)
+		}
+		if _, _, err := image.Decode(bytes.NewReader(content)); err != nil {
 			return fmt.Errorf("%w: invalid image", ErrInvalidMedia)
 		}
 		return nil
 	case "application/pdf":
-		content, err := io.ReadAll(source)
+		content, err := io.ReadAll(io.LimitReader(source, EvidenceMaxBytes+1))
 		if err != nil {
 			return err
+		}
+		if int64(len(content)) > EvidenceMaxBytes {
+			return ErrFileTooLarge
 		}
 		if !bytes.HasPrefix(content, []byte("%PDF-")) || !bytes.Contains(content, []byte("%%EOF")) {
 			return fmt.Errorf("%w: invalid PDF", ErrInvalidMedia)
 		}
-		if err := validatePDFObjects(content, 0); err != nil {
+		if err := validatePDFObjects(content, 0, &pdfValidationBudget{}); err != nil {
 			return err
 		}
 		return nil

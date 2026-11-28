@@ -208,7 +208,7 @@ func (r *pdfLengthResolver) readStreamXRef(offset int64) (pdfXRefLinks, error) {
 		return pdfXRefLinks{}, err
 	}
 	keyword, ok, err := scanner.next()
-	if err != nil || !ok || keyword.text != "stream" {
+	if err != nil || !ok || keyword.kind != pdfTokenWord || keyword.text != "stream" {
 		return pdfXRefLinks{}, fmt.Errorf("xref stream data is missing")
 	}
 	start, err := pdfStreamDataStart(r.content, keyword.end)
@@ -352,7 +352,7 @@ func (r *pdfLengthResolver) readLengthObject(reference pdfReference, offset int6
 		}
 	}
 	keyword, ok, err := scanner.next()
-	if err != nil || !ok || keyword.text != "obj" {
+	if err != nil || !ok || keyword.kind != pdfTokenWord || keyword.text != "obj" {
 		return 0, fmt.Errorf("length object header is invalid")
 	}
 	valueToken, ok, err := scanner.next()
@@ -364,7 +364,7 @@ func (r *pdfLengthResolver) readLengthObject(reference pdfReference, offset int6
 		return 0, fmt.Errorf("length object is not a nonnegative integer")
 	}
 	end, ok, err := scanner.next()
-	if err != nil || !ok || end.text != "endobj" {
+	if err != nil || !ok || end.kind != pdfTokenWord || end.text != "endobj" {
 		return 0, fmt.Errorf("length object has trailing content")
 	}
 	return length, nil

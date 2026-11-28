@@ -221,12 +221,16 @@ func (l *salesLayout) render() {
 
 func (l *salesLayout) heading() {
 	d := l.doc
-	l.image(l.document.Assets.Logo, margin, 10, 24, 16)
+	hasLogo := l.image(l.document.Assets.Logo, margin, 10, 24, 16)
 	if label := salesStatusLabel(l.document.Status); label != "" {
-		d.SetXY(margin, 12)
+		x, width := margin, 75.0
+		if hasLogo {
+			x, width = margin+27, 50.0
+		}
+		d.SetXY(x, 12)
 		d.SetFont("NotoSansThai", "B", 12)
 		d.SetTextColor(190, 35, 35)
-		d.CellFormat(75, 7, label, "", 0, "L", false, 0, "")
+		d.CellFormat(width, 7, label, "", 0, "L", false, 0, "")
 		d.SetTextColor(35, 42, 52)
 	}
 	d.SetXY(margin, 11)

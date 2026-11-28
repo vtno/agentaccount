@@ -89,8 +89,7 @@ func (s *attachmentStoreFake) SavePaymentAttachment(_ context.Context, record do
 		return document.Attachment{}, s.saveErr
 	}
 	stored := s.payments[record.CompanyID+"/"+record.OwnerID]
-	zeroCashSupplierSettlement := direction == payment.DirectionOutgoing && stored.Kind == payment.KindWithholdingSettlement && stored.Direction == ""
-	if stored.Direction != direction && !zeroCashSupplierSettlement {
+	if !accounting.PaymentDirectionMatches(stored, direction) {
 		return document.Attachment{}, accounting.ErrNotFound
 	}
 	s.records[record.CompanyID+"/"+record.ID] = record

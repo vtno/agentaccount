@@ -142,9 +142,9 @@ func TestAttachmentCLIDownloadValidatesAndWritesPrivateFile(t *testing.T) {
 	if err := json.Unmarshal([]byte(stdout.String()), &metadata); err != nil {
 		t.Fatal(err)
 	}
-	if len(metadata) != 6 || metadata["attachment_id"] != "att/1" || metadata["filename"] != "supplier evidence.png" ||
+	if len(metadata) != 7 || metadata["attachment_id"] != "att/1" || metadata["filename"] != "supplier evidence.png" ||
 		metadata["path"] != destination || metadata["media_type"] != "image/png" || metadata["bytes"] != float64(len(picture)) ||
-		metadata["sha256"] != fmt.Sprintf("%x", sha256.Sum256(picture)) {
+		metadata["sha256"] != fmt.Sprintf("%x", sha256.Sum256(picture)) || metadata["web_url"] != "/attachments/att%2F1" {
 		t.Fatalf("metadata = %+v", metadata)
 	}
 

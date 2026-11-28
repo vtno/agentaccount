@@ -66,13 +66,16 @@ func (s *Attachments) UploadPayment(ctx context.Context, actor party.Actor, paym
 	if err != nil {
 		return document.Attachment{}, err
 	}
-	if !paymentDirectionMatches(record, direction) {
+	if !PaymentDirectionMatches(record, direction) {
 		return document.Attachment{}, ErrNotFound
 	}
 	return s.upload(ctx, actor, document.OwnerPayment, record.ID, document.PurposePaymentEvidence, "", direction, filename, content, document.EvidenceMaxBytes, expense.Expense{}, &record, party.CompanyProfile{})
 }
 
-func paymentDirectionMatches(record payment.Payment, direction payment.Direction) bool {
+func PaymentDirectionMatches(record payment.Payment, direction payment.Direction) bool {
+	if direction != payment.DirectionIncoming && direction != payment.DirectionOutgoing {
+		return false
+	}
 	zeroCashSupplierSettlement := direction == payment.DirectionOutgoing && record.Kind == payment.KindWithholdingSettlement && record.Direction == ""
 	return record.Direction == direction || zeroCashSupplierSettlement
 }
@@ -208,7 +211,7 @@ func (s *Attachments) ListPayment(ctx context.Context, actor party.Actor, paymen
 	if err != nil {
 		return nil, err
 	}
-	if !paymentDirectionMatches(record, direction) {
+	if !PaymentDirectionMatches(record, direction) {
 		return nil, ErrNotFound
 	}
 	return s.store.ListAttachments(ctx, actor.CompanyID, document.OwnerPayment, paymentID)

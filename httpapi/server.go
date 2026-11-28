@@ -160,15 +160,21 @@ func (s *Server) web(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/login?next="+r.URL.RequestURI(), http.StatusSeeOther)
 		return
 	}
+	path := strings.TrimSuffix(r.URL.Path, "/")
 	if r.Method == http.MethodPost && strings.HasPrefix(strings.ToLower(r.Header.Get("Content-Type")), "multipart/form-data") {
-		r.Body = http.MaxBytesReader(w, r.Body, document.EvidenceMaxBytes+(1<<20))
+		limit, allowed := webMultipartMaxBytes(path)
+		if !allowed {
+			s.webError(w, r, current, errInvalidMultipart)
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, limit)
 		if err := r.ParseMultipartForm(64 << 10); err != nil {
-			status := http.StatusBadRequest
 			var maxBytesError *http.MaxBytesError
 			if errors.As(err, &maxBytesError) {
-				status = http.StatusRequestEntityTooLarge
+				s.webError(w, r, current, document.ErrFileTooLarge)
+				return
 			}
-			http.Error(w, "The upload form is invalid or too large.", status)
+			s.webError(w, r, current, errInvalidMultipart)
 			return
 		}
 		if r.MultipartForm != nil {
@@ -179,7 +185,6 @@ func (s *Server) web(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "The form expired. Return to the record and try again.", http.StatusForbidden)
 		return
 	}
-	path := strings.TrimSuffix(r.URL.Path, "/")
 	switch {
 	case strings.HasPrefix(path, "/attachments/") && r.Method == http.MethodGet && s.attachments != nil:
 		s.webAttachment(w, r, current, strings.TrimPrefix(path, "/attachments/"))
@@ -280,4 +285,14 @@ func (s *Server) web(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+func webMultipartMaxBytes(path string) (int64, bool) {
+	if strings.HasPrefix(path, "/settings/company/assets/") {
+		return document.AssetMaxBytes + (64 << 10), true
+	}
+	if strings.HasSuffix(path, "/attachments") && (strings.HasPrefix(path, "/expenses/") || strings.HasPrefix(path, "/payments/")) {
+		return document.EvidenceMaxBytes + (64 << 10), true
+	}
+	return 0, false
 }

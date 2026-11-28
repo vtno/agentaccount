@@ -19,31 +19,41 @@ import (
 var errInvalidMultipart = errors.New("a multipart file field named file is required")
 
 type attachmentJSON struct {
-	ID         string `json:"id"`
-	CompanyID  string `json:"company_id"`
-	OwnerType  string `json:"owner_type"`
-	OwnerID    string `json:"owner_id"`
-	Purpose    string `json:"purpose"`
-	AssetKind  string `json:"asset_kind,omitempty"`
-	Filename   string `json:"filename"`
-	MediaType  string `json:"media_type"`
-	ByteSize   int64  `json:"byte_size"`
-	SHA256     string `json:"sha256"`
-	UploadedBy string `json:"uploaded_by"`
-	CreatedAt  string `json:"created_at"`
-	UpdatedAt  string `json:"updated_at"`
-	Status     string `json:"status"`
-	ScanStatus string `json:"scan_status"`
-	ContentURL string `json:"content_url"`
+	ID          string       `json:"id"`
+	CompanyID   string       `json:"company_id"`
+	OwnerType   string       `json:"owner_type"`
+	OwnerID     string       `json:"owner_id"`
+	Purpose     string       `json:"purpose"`
+	AssetKind   string       `json:"asset_kind,omitempty"`
+	Filename    string       `json:"filename"`
+	MediaType   string       `json:"media_type"`
+	ByteSize    int64        `json:"byte_size"`
+	SHA256      string       `json:"sha256"`
+	UploadedBy  string       `json:"uploaded_by"`
+	CreatedAt   string       `json:"created_at"`
+	UpdatedAt   string       `json:"updated_at"`
+	Status      string       `json:"status"`
+	ScanStatus  string       `json:"scan_status"`
+	ContentURL  string       `json:"content_url"`
+	WebURL      string       `json:"web_url"`
+	NextActions []actionJSON `json:"next_actions"`
 }
 
 func fromAttachment(record document.Attachment) attachmentJSON {
+	escapedID := url.PathEscape(record.ID)
+	contentURL := "/api/v1/attachments/" + escapedID + "/content"
 	return attachmentJSON{
 		ID: record.ID, CompanyID: record.CompanyID, OwnerType: string(record.OwnerType), OwnerID: record.OwnerID,
 		Purpose: string(record.Purpose), AssetKind: string(record.AssetKind), Filename: record.Filename,
 		MediaType: record.MediaType, ByteSize: record.ByteSize, SHA256: record.SHA256, UploadedBy: record.UploadedBy,
 		CreatedAt: record.CreatedAt.UTC().Format(time.RFC3339Nano), UpdatedAt: record.UpdatedAt.UTC().Format(time.RFC3339Nano),
-		Status: record.Status, ScanStatus: record.ScanStatus, ContentURL: "/api/v1/attachments/" + url.PathEscape(record.ID) + "/content",
+		Status: record.Status, ScanStatus: record.ScanStatus, ContentURL: contentURL,
+		WebURL: "/attachments/" + escapedID,
+		NextActions: []actionJSON{{
+			Action: "download_attachment",
+			Method: http.MethodGet,
+			Href:   contentURL,
+		}},
 	}
 }
 
@@ -160,15 +170,15 @@ func (s *Server) apiAttachment(w http.ResponseWriter, r *http.Request, actor par
 		writeJSON(w, http.StatusOK, map[string]any{"attachment": fromAttachment(record)})
 		return
 	}
-	s.writeAttachmentContent(w, r, actor, id, r.URL.Query().Get("inline") == "true")
-}
-
-func (s *Server) writeAttachmentContent(w http.ResponseWriter, r *http.Request, actor party.Actor, id string, inline bool) {
 	record, file, err := s.attachments.Open(r.Context(), actor, id)
 	if err != nil {
 		s.writeServiceError(w, r, actor, "", err)
 		return
 	}
+	streamAttachmentContent(w, record, file, r.URL.Query().Get("inline") == "true")
+}
+
+func streamAttachmentContent(w http.ResponseWriter, record document.Attachment, file io.ReadCloser, inline bool) {
 	defer file.Close()
 	disposition := "attachment"
 	if inline {
@@ -188,7 +198,7 @@ func (s *Server) writeAttachmentContent(w http.ResponseWriter, r *http.Request, 
 }
 
 func (s *Server) uploadMultipart(w http.ResponseWriter, r *http.Request, maxBytes int64, upload func(string, io.Reader) (document.Attachment, error)) (document.Attachment, error) {
-	r.Body = http.MaxBytesReader(w, r.Body, maxBytes+(1<<20))
+	r.Body = http.MaxBytesReader(w, r.Body, maxBytes+(64<<10))
 	reader, err := r.MultipartReader()
 	if err != nil {
 		return document.Attachment{}, fmt.Errorf("%w: %v", errInvalidMultipart, err)
@@ -320,5 +330,10 @@ func (s *Server) webAttachment(w http.ResponseWriter, r *http.Request, current s
 		http.NotFound(w, r)
 		return
 	}
-	s.writeAttachmentContent(w, r, current.actor, id, r.URL.Query().Get("download") != "true")
+	record, file, err := s.attachments.Open(r.Context(), current.actor, id)
+	if err != nil {
+		s.webError(w, r, current, err)
+		return
+	}
+	streamAttachmentContent(w, record, file, r.URL.Query().Get("download") != "true")
 }

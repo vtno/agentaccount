@@ -7,6 +7,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"agentaccount/document"
 )
 
 func webMultipartRequest(t *testing.T, handler http.Handler, path string, cookie *http.Cookie, csrf, filename string, content []byte) *httptest.ResponseRecorder {
@@ -67,7 +69,8 @@ func TestWebExpenseEvidenceUploadListContentAndCSRF(t *testing.T) {
 	record := body["attachments"].([]any)[0].(map[string]any)
 	id := record["id"].(string)
 	page = webRequest(t, handler, http.MethodGet, "/expenses/"+expenseID, cookie, nil)
-	if !strings.Contains(page.Body.String(), "browser.png") || !strings.Contains(page.Body.String(), `data-attachment-id="`+id+`"`) {
+	if !strings.Contains(page.Body.String(), "browser.png") || !strings.Contains(page.Body.String(), `data-attachment-id="`+id+`"`) ||
+		!strings.Contains(page.Body.String(), "Attachment: "+id+" · image/png") {
 		t.Fatalf("evidence detail = %s", page.Body.String())
 	}
 	content := webRequest(t, handler, http.MethodGet, "/attachments/"+id, cookie, nil)
@@ -79,8 +82,9 @@ func TestWebExpenseEvidenceUploadListContentAndCSRF(t *testing.T) {
 		t.Fatalf("browser download disposition = %q", content.Header().Get("Content-Disposition"))
 	}
 	other := loginWeb(t, handler, "other-token")
-	if response := webRequest(t, handler, http.MethodGet, "/attachments/"+id, other, nil); response.Code != http.StatusNotFound {
-		t.Fatalf("cross-company browser content = %d", response.Code)
+	if response := webRequest(t, handler, http.MethodGet, "/attachments/"+id, other, nil); response.Code != http.StatusNotFound ||
+		!strings.HasPrefix(response.Header().Get("Content-Type"), "text/html") {
+		t.Fatalf("cross-company browser content = %d %q %s", response.Code, response.Header().Get("Content-Type"), response.Body.String())
 	}
 	if response := webRequest(t, handler, http.MethodGet, "/attachments/"+id, nil, nil); response.Code != http.StatusSeeOther {
 		t.Fatalf("anonymous browser content = %d", response.Code)
@@ -174,5 +178,15 @@ func TestWebCompanyAssetsOwnerControlsAndContent(t *testing.T) {
 	content := webRequest(t, handler, http.MethodGet, "/attachments/"+id, preparer, nil)
 	if content.Code != http.StatusOK || !bytes.Equal(content.Body.Bytes(), picture) {
 		t.Fatalf("company asset content = %d, %d bytes", content.Code, content.Body.Len())
+	}
+	oversized := make([]byte, document.AssetMaxBytes+(128<<10))
+	copy(oversized, picture)
+	oversizeResp := webMultipartRequest(t, handler, "/settings/company/assets/logo", owner, extractCSRF(t, page.Body.String()), "oversized.png", oversized)
+	if oversizeResp.Code != http.StatusRequestEntityTooLarge || !strings.HasPrefix(oversizeResp.Header().Get("Content-Type"), "text/html") {
+		t.Fatalf("oversized browser asset = %d %q %s", oversizeResp.Code, oversizeResp.Header().Get("Content-Type"), oversizeResp.Body.String())
+	}
+	nonUploadResp := webMultipartRequest(t, handler, "/settings/company", owner, extractCSRF(t, page.Body.String()), "wrong-route.png", picture)
+	if nonUploadResp.Code != http.StatusBadRequest || !strings.HasPrefix(nonUploadResp.Header().Get("Content-Type"), "text/html") {
+		t.Fatalf("non-upload multipart = %d %q %s", nonUploadResp.Code, nonUploadResp.Header().Get("Content-Type"), nonUploadResp.Body.String())
 	}
 }

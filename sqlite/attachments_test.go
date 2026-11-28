@@ -285,3 +285,91 @@ func TestIssuedPurchaseAndSalesFreezeOnlySnapshotAssetIDs(t *testing.T) {
 		}
 	})
 }
+
+func TestAttachmentAuditRebuildsTransactionalBeforeAfter(t *testing.T) {
+	ctx := context.Background()
+	store := openTestStore(t)
+
+	draft := makeExpense(t, "exp-tx-audit", testPreparer)
+	createRecord(t, store, draft, accounting.Idempotency{})
+	expRecord := document.Attachment{
+		ID: "att-tx-exp", CompanyID: draft.CompanyID, OwnerType: document.OwnerExpense, OwnerID: draft.ID,
+		Purpose: document.PurposeSupplierDocument, StorageKey: "key-exp", Filename: "bill.png",
+		MediaType: "image/png", ByteSize: 10, SHA256: strings.Repeat("a", 64), UploadedBy: testPreparer.UserID,
+		CreatedAt: testTime, UpdatedAt: testTime, Status: "available", ScanStatus: "not_scanned",
+	}
+	if _, err := store.SaveExpenseAttachment(ctx, expRecord, accounting.AuditEvent{
+		ID: "audit-tx-exp", CompanyID: draft.CompanyID, AggregateType: "expense", AggregateID: draft.ID,
+		Action: "expense.attachment_upload", ActorUserID: testPreparer.UserID,
+		Before: accounting.MaterialState{Status: "stale-status"}, After: accounting.MaterialState{Status: "stale-after"}, OccurredAt: testTime,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	expEvents, err := store.AuditEvents(ctx, draft.CompanyID, draft.ID)
+	if err != nil || len(expEvents) != 2 {
+		t.Fatalf("expense events = %+v, %v", expEvents, err)
+	}
+	lastExp := expEvents[len(expEvents)-1]
+	if lastExp.Before.Status != expense.StatusDraft || lastExp.After.Attachment == nil || lastExp.After.Attachment.ID != expRecord.ID {
+		t.Fatalf("expense transactional audit = %+v", lastExp)
+	}
+
+	payExpense := approvedPaymentExpense(t, store, "exp-tx-pay", "company-a", "3")
+	payRecord := recordCash(t, newPaymentService(store), supplierPaymentInput(payExpense.ID, 1000, 0), "tx-pay-audit")
+	payAtt := document.Attachment{
+		ID: "att-tx-pay", CompanyID: payRecord.CompanyID, OwnerType: document.OwnerPayment, OwnerID: payRecord.ID,
+		Purpose: document.PurposePaymentEvidence, StorageKey: "key-pay", Filename: "slip.png",
+		MediaType: "image/png", ByteSize: 20, SHA256: strings.Repeat("b", 64), UploadedBy: testApprover.UserID,
+		CreatedAt: testTime, UpdatedAt: testTime, Status: "available", ScanStatus: "not_scanned",
+	}
+	if _, err := store.SavePaymentAttachment(ctx, payAtt, payment.DirectionOutgoing, accounting.PaymentAuditEvent{
+		ID: "audit-tx-pay", CompanyID: payRecord.CompanyID, AggregateID: payRecord.ID,
+		Action: "payment.attachment_upload", ActorUserID: testApprover.UserID,
+		Before: accounting.PaymentMaterial{Reference: "stale"}, After: accounting.PaymentMaterial{Reference: "stale"}, OccurredAt: testTime,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var payBefore, payAfter string
+	if err := store.db.QueryRowContext(ctx, `SELECT before_json, after_json FROM audit_events WHERE id = ?`, "audit-tx-pay").Scan(&payBefore, &payAfter); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(payBefore, payRecord.Reference) || !strings.Contains(payAfter, payAtt.ID) || strings.Contains(payBefore, `"stale"`) {
+		t.Fatalf("payment transactional audit before=%s after=%s", payBefore, payAfter)
+	}
+
+	firstAsset := document.Attachment{
+		ID: "att-tx-logo-1", CompanyID: "company-a", OwnerType: document.OwnerCompany, OwnerID: "company-a",
+		Purpose: document.PurposeCompanyAsset, AssetKind: document.AssetLogo, StorageKey: "key-logo-1", Filename: "logo1.png",
+		MediaType: "image/png", ByteSize: 11, SHA256: strings.Repeat("c", 64), UploadedBy: "owner",
+		CreatedAt: testTime, UpdatedAt: testTime, Status: "available", ScanStatus: "not_scanned",
+	}
+	if _, err := store.ReplaceCompanyAsset(ctx, firstAsset, accounting.AuditEvent{
+		ID: "audit-tx-logo-1", CompanyID: "company-a", AggregateType: "company_profile", AggregateID: "company-a",
+		Action: "company_asset.replace", ActorUserID: "owner", OccurredAt: testTime,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	secondAsset := document.Attachment{
+		ID: "att-tx-logo-2", CompanyID: "company-a", OwnerType: document.OwnerCompany, OwnerID: "company-a",
+		Purpose: document.PurposeCompanyAsset, AssetKind: document.AssetLogo, StorageKey: "key-logo-2", Filename: "logo2.png",
+		MediaType: "image/png", ByteSize: 12, SHA256: strings.Repeat("d", 64), UploadedBy: "owner",
+		CreatedAt: testTime, UpdatedAt: testTime, Status: "available", ScanStatus: "not_scanned",
+	}
+	if _, err := store.ReplaceCompanyAsset(ctx, secondAsset, accounting.AuditEvent{
+		ID: "audit-tx-logo-2", CompanyID: "company-a", AggregateType: "company_profile", AggregateID: "company-a",
+		Action: "company_asset.replace", ActorUserID: "owner",
+		Before: accounting.MaterialCompany(party.CompanyProfile{CompanyID: "company-a"}), OccurredAt: testTime,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	assetEvents, err := store.AuditEvents(ctx, "company-a", "company-a")
+	if err != nil || len(assetEvents) < 2 {
+		t.Fatalf("asset events = %+v, %v", assetEvents, err)
+	}
+	lastAsset := assetEvents[len(assetEvents)-1]
+	if lastAsset.Before.CompanyProfile == nil || lastAsset.Before.CompanyProfile.LogoAssetID != firstAsset.ID ||
+		lastAsset.After.CompanyProfile == nil || lastAsset.After.CompanyProfile.LogoAssetID != secondAsset.ID ||
+		lastAsset.After.Attachment == nil || lastAsset.After.Attachment.ID != secondAsset.ID {
+		t.Fatalf("asset transactional audit = %+v", lastAsset)
+	}
+}

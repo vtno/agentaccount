@@ -101,8 +101,13 @@ func TestHTTPExpenseAttachmentsLifecycleAuthorizationAndContent(t *testing.T) {
 	id := record["id"].(string)
 	if record["owner_type"] != "expense" || record["owner_id"] != expenseID || record["purpose"] != "supplier_document" ||
 		record["filename"] != "supplier.png" || record["media_type"] != "image/png" || record["byte_size"] != float64(len(picture)) ||
-		record["sha256"] != fmt.Sprintf("%x", sha256.Sum256(picture)) || record["uploaded_by"] != "user-preparer" {
+		record["sha256"] != fmt.Sprintf("%x", sha256.Sum256(picture)) || record["uploaded_by"] != "user-preparer" ||
+		record["web_url"] != "/attachments/"+id || record["content_url"] != "/api/v1/attachments/"+id+"/content" {
 		t.Fatalf("PNG metadata = %+v", record)
+	}
+	actions, ok := record["next_actions"].([]any)
+	if !ok || len(actions) != 1 || actions[0].(map[string]any)["action"] != "download_attachment" {
+		t.Fatalf("next_actions = %+v", record["next_actions"])
 	}
 
 	pdf := []byte("%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n")

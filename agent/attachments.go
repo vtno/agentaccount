@@ -300,7 +300,11 @@ func (c *CLI) attachmentDownload(ctx context.Context, id string, args []string) 
 		MediaType    string `json:"media_type"`
 		Bytes        int    `json:"bytes"`
 		SHA256       string `json:"sha256"`
-	}{AttachmentID: id, Filename: filename, Path: *path, MediaType: mediaType, Bytes: len(data), SHA256: fmt.Sprintf("%x", sha256.Sum256(data))}
+		WebURL       string `json:"web_url"`
+	}{
+		AttachmentID: id, Filename: filename, Path: *path, MediaType: mediaType,
+		Bytes: len(data), SHA256: fmt.Sprintf("%x", sha256.Sum256(data)), WebURL: "/attachments/" + url.PathEscape(id),
+	}
 	if err := json.NewEncoder(c.Stdout).Encode(metadata); err != nil {
 		fmt.Fprintln(c.Stderr, "write output:", err)
 		return 1

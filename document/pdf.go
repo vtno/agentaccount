@@ -53,9 +53,23 @@ type pdfStreamDictionary struct {
 	hasXRefStream   bool
 }
 
-func validatePDFObjects(content []byte, depth int) error {
-	if depth > 4 {
+const (
+	maxPDFObjectStreamDepth = 4
+	maxPDFObjectStreams     = 64
+	maxPDFObjectStreamBytes = EvidenceMaxBytes
+)
+
+type pdfValidationBudget struct {
+	objectStreams     int
+	objectStreamBytes int64
+}
+
+func validatePDFObjects(content []byte, depth int, budget *pdfValidationBudget) error {
+	if depth > maxPDFObjectStreamDepth {
 		return invalidPDF("object stream nesting is too deep")
+	}
+	if budget == nil {
+		budget = &pdfValidationBudget{}
 	}
 	scanner := pdfScanner{content: content}
 	lengths := pdfLengthResolver{content: content}
@@ -74,7 +88,7 @@ func validatePDFObjects(content []byte, depth int) error {
 		switch token.kind {
 		case pdfTokenName:
 			switch token.text {
-			case "JavaScript", "JS", "Launch", "EmbeddedFile":
+			case "JavaScript", "JS", "Launch", "EmbeddedFile", "EmbeddedFiles", "EF", "SubmitForm", "ImportData", "GoToR", "GoToE":
 				return fmt.Errorf("%w: active PDF content", ErrInvalidMedia)
 			}
 		case pdfTokenDictionaryOpen:
@@ -106,7 +120,7 @@ func validatePDFObjects(content []byte, depth int) error {
 				return invalidPDF(err.Error())
 			}
 			if dictionary.objectStream {
-				if err := validatePDFObjectStream(data, dictionary, depth); err != nil {
+				if err := validatePDFObjectStream(data, dictionary, depth, budget); err != nil {
 					return err
 				}
 			}
@@ -117,12 +131,18 @@ func validatePDFObjects(content []byte, depth int) error {
 	}
 }
 
-func validatePDFObjectStream(data []byte, dictionary pdfStreamDictionary, depth int) error {
-	decoded, err := decodePDFStream(data, dictionary)
+func validatePDFObjectStream(data []byte, dictionary pdfStreamDictionary, depth int, budget *pdfValidationBudget) error {
+	if budget.objectStreams >= maxPDFObjectStreams {
+		return invalidPDF("too many object streams")
+	}
+	budget.objectStreams++
+	remaining := maxPDFObjectStreamBytes - budget.objectStreamBytes
+	decoded, err := decodePDFStreamLimit(data, dictionary, remaining)
 	if err != nil {
 		return invalidPDF(err.Error())
 	}
-	return validatePDFObjects(decoded, depth+1)
+	budget.objectStreamBytes += int64(len(decoded))
+	return validatePDFObjects(decoded, depth+1, budget)
 }
 
 var errPDFStreamTooLarge = errors.New("decoded stream is too large")

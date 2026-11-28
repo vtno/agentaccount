@@ -115,6 +115,30 @@ func TestPDFXRefRejectsExcessSectionChain(t *testing.T) {
 	requirePDFXRefResourceLimit(t, err)
 }
 
+func TestPDFXRefRejectsNameTokensWhereKeywordsAreRequired(t *testing.T) {
+	t.Run("xref stream keyword", func(t *testing.T) {
+		content := []byte("1 0 obj\n<< /Type /XRef /Size 1 /W [1 0 0] /Length 1 >>\n/stream\n\x00\nendstream\nendobj\n")
+		resolver := testPDFLengthResolver(content)
+		if _, err := resolver.readStreamXRef(0); err == nil {
+			t.Fatal("accepted /stream name as stream keyword")
+		}
+	})
+	t.Run("length obj keyword", func(t *testing.T) {
+		content := []byte("5 0 /obj\n10\nendobj\n")
+		resolver := testPDFLengthResolver(content)
+		if _, err := resolver.readLengthObject(pdfReference{number: 5, generation: 0}, 0); err == nil {
+			t.Fatal("accepted /obj name as obj keyword")
+		}
+	})
+	t.Run("length endobj keyword", func(t *testing.T) {
+		content := []byte("5 0 obj\n10\n/endobj\n")
+		resolver := testPDFLengthResolver(content)
+		if _, err := resolver.readLengthObject(pdfReference{number: 5, generation: 0}, 0); err == nil {
+			t.Fatal("accepted /endobj name as endobj keyword")
+		}
+	})
+}
+
 func testPDFLengthResolver(content []byte) *pdfLengthResolver {
 	return &pdfLengthResolver{content: content, offsets: map[pdfReference]int64{}}
 }

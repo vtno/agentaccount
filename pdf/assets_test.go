@@ -5,6 +5,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"strings"
 	"testing"
 
 	"agentaccount/document"
@@ -57,5 +58,21 @@ func TestSalesRendererEmbedsProvidedAssets(t *testing.T) {
 	}
 	if inspection := inspectPDF(t, data); inspection.pages != 1 {
 		t.Fatalf("pages = %d", inspection.pages)
+	}
+}
+
+func TestSalesDraftRendererWithLogoKeepsDraftLabel(t *testing.T) {
+	record := saleDraft(t, sales.TypeInvoice)
+	record.Assets = document.DocumentAssets{Logo: pdfAssetPNG(t)}
+	data, err := pdf.NewRenderer().RenderSales(record, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(data, []byte("/Subtype /Image")) {
+		t.Fatal("draft sales PDF contains no embedded logo")
+	}
+	inspection := inspectPDF(t, data)
+	if inspection.pages != 1 || !strings.Contains(inspection.text, "DRAFT") {
+		t.Fatalf("draft sales PDF inspection = %+v", inspection)
 	}
 }

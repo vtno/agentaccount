@@ -6,8 +6,10 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"image"
 	"image/png"
+	"strings"
 	"testing"
 
 	"agentaccount/document"
@@ -61,11 +63,24 @@ func TestPDFValidationRejectsEscapedActiveNames(t *testing.T) {
 	if err := document.ValidateContent("application/pdf", bytes.NewReader(content)); !errors.Is(err, document.ErrInvalidMedia) {
 		t.Fatalf("escaped OpenAction error = %v", err)
 	}
-	for _, name := range []string{"JavaScript", "JS", "J#53", "Launch", "EmbeddedFile", "Laun#63h", "Embedded#46ile"} {
+	for _, name := range []string{
+		"JavaScript", "JS", "J#53", "Launch", "EmbeddedFile", "Laun#63h", "Embedded#46ile",
+		"EmbeddedFiles", "EF", "SubmitForm", "ImportData", "GoToR", "GoToE",
+	} {
 		content := []byte("%PDF-1.4\n1 0 obj\n<< /Type /Catalog /" + name + " true >>\nendobj\n%%EOF\n")
 		if err := document.ValidateContent("application/pdf", bytes.NewReader(content)); !errors.Is(err, document.ErrInvalidMedia) {
 			t.Fatalf("active name %q error = %v", name, err)
 		}
+	}
+	embeddedBypass := completePDF(
+		[]byte("<< /Type /Catalog /Pages 2 0 R /Names << /EmbeddedFiles 4 0 R >> >>"),
+		[]byte("<< /Type /Pages /Count 1 /Kids [3 0 R] >>"),
+		[]byte("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 1 1] /Resources << >> >>"),
+		[]byte("<< /Names [(payload.exe) << /EF << /F 5 0 R >> >>] >>"),
+		[]byte("<< /Length 4 >>\nstream\nMZ!!\nendstream"),
+	)
+	if err := document.ValidateContent("application/pdf", bytes.NewReader(embeddedBypass)); !errors.Is(err, document.ErrInvalidMedia) {
+		t.Fatalf("embedded file bypass error = %v", err)
 	}
 }
 
@@ -266,6 +281,65 @@ func setXRefEntry(content []byte, index int, kind byte, field2 uint32, field3 ui
 	entry[0] = kind
 	binary.BigEndian.PutUint32(entry[1:5], field2)
 	binary.BigEndian.PutUint16(entry[5:7], field3)
+}
+
+func TestPDFValidationRejectsExcessObjectStreamAggregateBytesAndCount(t *testing.T) {
+	t.Run("aggregate decoded bytes", func(t *testing.T) {
+		halfPlusOne := bytes.Repeat([]byte(" "), int(document.EvidenceMaxBytes/2+1))
+		var compressed bytes.Buffer
+		writer := zlib.NewWriter(&compressed)
+		if _, err := writer.Write(halfPlusOne); err != nil {
+			t.Fatal(err)
+		}
+		if err := writer.Close(); err != nil {
+			t.Fatal(err)
+		}
+		streamObj := fmt.Sprintf("<< /Type /ObjStm /N 0 /First 0 /Length %d /Filter /FlateDecode >>\nstream\n%s\nendstream", compressed.Len(), compressed.String())
+		content := completePDF(
+			[]byte("<< /Type /Catalog >>"),
+			[]byte(streamObj),
+			[]byte(streamObj),
+		)
+		if err := document.ValidateContent("application/pdf", bytes.NewReader(content)); !errors.Is(err, document.ErrInvalidMedia) {
+			t.Fatalf("aggregate ObjStm bytes error = %v", err)
+		}
+	})
+	t.Run("object stream count", func(t *testing.T) {
+		var compressed bytes.Buffer
+		writer := zlib.NewWriter(&compressed)
+		if _, err := writer.Write([]byte("<< /Title (ok) >>")); err != nil {
+			t.Fatal(err)
+		}
+		if err := writer.Close(); err != nil {
+			t.Fatal(err)
+		}
+		streamObj := []byte(fmt.Sprintf("<< /Type /ObjStm /N 1 /First 0 /Length %d /Filter /FlateDecode >>\nstream\n%s\nendstream", compressed.Len(), compressed.String()))
+		objects := make([][]byte, 66)
+		objects[0] = []byte("<< /Type /Catalog >>")
+		for i := 1; i < len(objects); i++ {
+			objects[i] = streamObj
+		}
+		content := completePDF(objects...)
+		if err := document.ValidateContent("application/pdf", bytes.NewReader(content)); !errors.Is(err, document.ErrInvalidMedia) {
+			t.Fatalf("excess ObjStm count error = %v", err)
+		}
+	})
+}
+
+func TestImageValidationRejectsOversizedDimensionsBeforeDecoding(t *testing.T) {
+	var valid bytes.Buffer
+	if err := png.Encode(&valid, image.NewRGBA(image.Rect(0, 0, 1, 1))); err != nil {
+		t.Fatal(err)
+	}
+	ihdrBomb := bytes.Clone(valid.Bytes())
+	binary.BigEndian.PutUint32(ihdrBomb[16:20], 20000)
+	binary.BigEndian.PutUint32(ihdrBomb[20:24], 20000)
+	checksum := crc32.ChecksumIEEE(ihdrBomb[12:29])
+	binary.BigEndian.PutUint32(ihdrBomb[29:33], checksum)
+	err := document.ValidateContent("image/png", bytes.NewReader(ihdrBomb))
+	if !errors.Is(err, document.ErrInvalidMedia) || !strings.Contains(err.Error(), "dimensions") {
+		t.Fatalf("oversized PNG dimensions error = %v", err)
+	}
 }
 
 func TestAssetKinds(t *testing.T) {

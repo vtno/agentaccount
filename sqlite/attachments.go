@@ -83,20 +83,22 @@ func (s *Store) SaveExpenseAttachment(ctx context.Context, record document.Attac
 		return document.Attachment{}, err
 	}
 	defer tx.Rollback()
-	var status expense.Status
-	err = tx.QueryRowContext(ctx, `SELECT status FROM expenses WHERE company_id = ? AND id = ?`, record.CompanyID, record.OwnerID).Scan(&status)
-	if errors.Is(err, sql.ErrNoRows) {
-		return document.Attachment{}, accounting.ErrNotFound
-	}
+	current, err := readExpense(ctx, tx, record.CompanyID, record.OwnerID)
 	if err != nil {
 		return document.Attachment{}, err
 	}
-	if status != expense.StatusDraft {
+	if current.Status != expense.StatusDraft {
 		return document.Attachment{}, expense.ErrInvalidTransition
 	}
 	if err := insertAttachmentTx(ctx, tx, record); err != nil {
 		return document.Attachment{}, err
 	}
+	material := accounting.MaterialForAttachment(record)
+	before := accounting.Material(current)
+	after := before
+	after.Attachment = &material
+	event.Before = before
+	event.After = after
 	if err := auditTx(ctx, tx, event); err != nil {
 		return document.Attachment{}, err
 	}
@@ -115,22 +117,22 @@ func (s *Store) SavePaymentAttachment(ctx context.Context, record document.Attac
 		return document.Attachment{}, err
 	}
 	defer tx.Rollback()
-	var storedDirection payment.Direction
-	var kind payment.Kind
-	err = tx.QueryRowContext(ctx, `SELECT direction, kind FROM payments WHERE company_id = ? AND id = ?`, record.CompanyID, record.OwnerID).Scan(&storedDirection, &kind)
-	if errors.Is(err, sql.ErrNoRows) {
-		return document.Attachment{}, accounting.ErrNotFound
-	}
+	current, err := readPayment(ctx, tx, record.CompanyID, record.OwnerID)
 	if err != nil {
 		return document.Attachment{}, err
 	}
-	zeroCashSupplierSettlement := direction == payment.DirectionOutgoing && kind == payment.KindWithholdingSettlement && storedDirection == ""
-	if storedDirection != direction && !zeroCashSupplierSettlement {
+	if !accounting.PaymentDirectionMatches(current, direction) {
 		return document.Attachment{}, accounting.ErrNotFound
 	}
 	if err := insertAttachmentTx(ctx, tx, record); err != nil {
 		return document.Attachment{}, err
 	}
+	material := accounting.MaterialForAttachment(record)
+	before := accounting.PaymentMaterialFor(current)
+	after := before
+	after.Attachment = &material
+	event.Before = before
+	event.After = after
 	if err := paymentAuditTx(ctx, tx, event); err != nil {
 		return document.Attachment{}, err
 	}
@@ -149,11 +151,7 @@ func (s *Store) ReplaceCompanyAsset(ctx context.Context, record document.Attachm
 		return document.Attachment{}, err
 	}
 	defer tx.Rollback()
-	var exists int
-	err = tx.QueryRowContext(ctx, `SELECT 1 FROM company_profiles WHERE company_id = ?`, record.CompanyID).Scan(&exists)
-	if errors.Is(err, sql.ErrNoRows) {
-		return document.Attachment{}, accounting.ErrNotFound
-	}
+	current, err := readCompanyProfile(ctx, tx, record.CompanyID)
 	if err != nil {
 		return document.Attachment{}, err
 	}
@@ -165,6 +163,21 @@ func (s *Store) ReplaceCompanyAsset(ctx context.Context, record document.Attachm
 		record.CompanyID, record.AssetKind, record.ID, timeString(record.UpdatedAt)); err != nil {
 		return document.Attachment{}, err
 	}
+	updated := current
+	switch record.AssetKind {
+	case document.AssetLogo:
+		updated.LogoAssetID = record.ID
+	case document.AssetSignature:
+		updated.SignatureAssetID = record.ID
+	case document.AssetStamp:
+		updated.StampAssetID = record.ID
+	}
+	material := accounting.MaterialForAttachment(record)
+	before := accounting.MaterialCompany(current)
+	after := accounting.MaterialCompany(updated)
+	after.Attachment = &material
+	event.Before = before
+	event.After = after
 	if err := auditTx(ctx, tx, event); err != nil {
 		return document.Attachment{}, err
 	}
