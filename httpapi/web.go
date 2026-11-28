@@ -83,6 +83,11 @@ type pageData struct {
 	FiscalType             string
 	FiscalInvoice          salesDocumentJSON
 	ReceiptAllocations     []receiptAllocationOption
+	AdjustmentInput        adjustmentForm
+	AdjustmentType         string
+	AdjustmentCollection   string
+	AdjustmentSource       salesDocumentJSON
+	AdjustmentPreview      *salesDocumentJSON
 	SalesRelations         []salesRelationView
 	SalesAudit             []auditJSON
 	SalesAction            string

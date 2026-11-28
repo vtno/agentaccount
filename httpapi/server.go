@@ -234,6 +234,18 @@ func (s *Server) web(w http.ResponseWriter, r *http.Request) {
 		s.webFiscalNew(w, r, current, sales.TypeTaxInvoice)
 	case path == "/tax-invoices" && r.Method == http.MethodPost && s.sales != nil:
 		s.webFiscalCreate(w, r, current, sales.TypeTaxInvoice)
+	case (path == "/credit-notes/new" || path == "/debit-notes/new") && r.Method == http.MethodGet && s.sales != nil:
+		s.webAdjustmentNew(w, r, current, adjustmentTypeForPath(path))
+	case (path == "/credit-notes" || path == "/debit-notes") && r.Method == http.MethodPost && s.sales != nil:
+		s.webAdjustmentCreate(w, r, current, adjustmentTypeForPath(path))
+	case (path == "/credit-notes/source" || path == "/debit-notes/source") && r.Method == http.MethodPost && s.sales != nil:
+		s.webAdjustmentSource(w, r, current, adjustmentTypeForPath(path))
+	case (path == "/credit-notes/preview" || path == "/debit-notes/preview") && r.Method == http.MethodPost && s.sales != nil:
+		s.webAdjustmentPreview(w, r, current, adjustmentTypeForPath(path))
+	case (path == "/credit-notes/lines/add" || path == "/debit-notes/lines/add") && r.Method == http.MethodPost && s.sales != nil:
+		s.webAdjustmentLineChange(w, r, current, adjustmentTypeForPath(path), false)
+	case (path == "/credit-notes/lines/remove" || path == "/debit-notes/lines/remove") && r.Method == http.MethodPost && s.sales != nil:
+		s.webAdjustmentLineChange(w, r, current, adjustmentTypeForPath(path), true)
 	case path == "/sales" && r.Method == http.MethodGet && s.sales != nil:
 		s.webSales(w, r, current)
 	case path == "/sales/new" && r.Method == http.MethodGet && s.sales != nil:
