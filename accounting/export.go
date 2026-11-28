@@ -557,10 +557,10 @@ func (s *AccountingExports) Create(ctx context.Context, actor party.Actor, input
 	}
 	key := makeIdempotency(actor.CompanyID, idempotencyKey, "accounting.export.create", filter)
 	if replay, ok, err := s.jobs.FindExportJob(ctx, actor.CompanyID, key); err != nil || ok {
-		if err == nil {
-			replay.Expired = !now.Before(replay.ExpiresAt)
+		if err != nil {
+			return replay, err
 		}
-		return replay, err
+		return s.resumeExport(ctx, actor, replay, key, now)
 	}
 	id, err := s.ids.NewID()
 	if err != nil {
@@ -580,22 +580,48 @@ func (s *AccountingExports) Create(ctx context.Context, actor party.Actor, input
 		return job, err
 	}
 	if job.ID != id {
-		job.Expired = !now.Before(job.ExpiresAt)
+		return s.resumeExport(ctx, actor, job, key, now)
+	}
+	return s.generateExport(ctx, actor, job, key, now)
+}
+
+func (s *AccountingExports) resumeExport(ctx context.Context, actor party.Actor, job ExportJob, key Idempotency, now time.Time) (ExportJob, error) {
+	job.Expired = !now.Before(job.ExpiresAt)
+	switch job.Status {
+	case ExportQueued:
+		return s.generateExport(ctx, actor, job, key, now)
+	case ExportRunning:
+		failed := failedExportJob(job, now)
+		event, err := s.exportAudit(actor, failed, "export.failed", "generation interrupted", key.Key, failed.UpdatedAt)
+		if err == nil {
+			err = s.jobs.FailExportJob(ctx, failed, event)
+		}
+		if errors.Is(err, ErrConflict) {
+			return s.currentExportJob(ctx, job.CompanyID, job.ID, now)
+		}
+		return failed, err
+	default:
 		return job, nil
 	}
+}
+
+func (s *AccountingExports) generateExport(ctx context.Context, actor party.Actor, job ExportJob, key Idempotency, generatedAt time.Time) (ExportJob, error) {
 	started := job
 	started.Status, started.UpdatedAt = ExportRunning, s.clock.Now().UTC()
-	event, err = s.exportAudit(actor, started, "export.generate_started", "", key.Key, started.UpdatedAt)
+	event, err := s.exportAudit(actor, started, "export.generate_started", "", key.Key, started.UpdatedAt)
 	if err == nil {
 		err = s.jobs.StartExportJob(ctx, started, event)
+	}
+	if errors.Is(err, ErrConflict) {
+		return s.currentExportJob(ctx, job.CompanyID, job.ID, generatedAt)
 	}
 	if err != nil {
 		return job, err
 	}
 	job = started
-	data, err := s.reader.ReadExport(ctx, actor.CompanyID, filter)
+	data, err := s.reader.ReadExport(ctx, actor.CompanyID, job.Filter)
 	if err == nil {
-		data.Metadata.GeneratedAt = now
+		data.Metadata.GeneratedAt = generatedAt
 		err = data.Validate()
 	}
 	var workbook []byte
@@ -605,28 +631,47 @@ func (s *AccountingExports) Create(ctx context.Context, actor party.Actor, input
 	if err == nil {
 		checksum := sha256.Sum256(workbook)
 		job.Status, job.UpdatedAt = ExportSucceeded, s.clock.Now().UTC()
-		job.GeneratedAt, job.SourceTimestamp, job.SourceRevision = now, data.Metadata.SourceTimestamp, data.Metadata.SourceRevision
+		job.GeneratedAt, job.SourceTimestamp, job.SourceRevision = generatedAt, data.Metadata.SourceTimestamp, data.Metadata.SourceRevision
 		job.RowCounts, job.Summary = data.RowCounts(), data.Summary
-		job.ChecksumSHA256, job.ContentURL = hex.EncodeToString(checksum[:]), "/api/v1/exports/"+id+"/content"
+		job.ChecksumSHA256, job.ContentURL = hex.EncodeToString(checksum[:]), "/api/v1/exports/"+job.ID+"/content"
 		event, err = s.exportAudit(actor, job, "export.generated", "", key.Key, job.UpdatedAt)
 		if err == nil {
 			err = s.jobs.CompleteExportJob(ctx, job, workbook, event)
 		}
 	}
-	if err != nil {
-		job.Status, job.UpdatedAt, job.Error = ExportFailed, s.clock.Now().UTC(), "Workbook generation failed. Review the export filters and try again."
-		job.ChecksumSHA256, job.RowCounts, job.Summary = "", nil, nil
-		job.SourceRevision, job.SourceTimestamp, job.GeneratedAt, job.ContentURL = "", time.Time{}, time.Time{}, ""
-		failureEvent, auditErr := s.exportAudit(actor, job, "export.failed", "generation failed", key.Key, job.UpdatedAt)
-		if auditErr == nil {
-			auditErr = s.jobs.FailExportJob(ctx, job, failureEvent)
-		}
-		if auditErr != nil {
-			err = errors.Join(err, auditErr)
-		}
-		return job, err
+	if err == nil {
+		return job, nil
 	}
-	return job, nil
+	job = failedExportJob(job, s.clock.Now().UTC())
+	failureEvent, auditErr := s.exportAudit(actor, job, "export.failed", "generation failed", key.Key, job.UpdatedAt)
+	persistenceCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if auditErr == nil {
+		auditErr = s.jobs.FailExportJob(persistenceCtx, job, failureEvent)
+	}
+	if errors.Is(auditErr, ErrConflict) {
+		current, loadErr := s.currentExportJob(persistenceCtx, job.CompanyID, job.ID, generatedAt)
+		return current, errors.Join(err, loadErr)
+	}
+	if auditErr != nil {
+		err = errors.Join(err, auditErr)
+	}
+	return job, err
+}
+
+func failedExportJob(job ExportJob, now time.Time) ExportJob {
+	job.Status, job.UpdatedAt, job.Error = ExportFailed, now, "Workbook generation failed. Review the export filters and try again."
+	job.ChecksumSHA256, job.RowCounts, job.Summary = "", nil, nil
+	job.SourceRevision, job.SourceTimestamp, job.GeneratedAt, job.ContentURL = "", time.Time{}, time.Time{}, ""
+	return job
+}
+
+func (s *AccountingExports) currentExportJob(ctx context.Context, companyID, id string, now time.Time) (ExportJob, error) {
+	job, err := s.jobs.ExportJob(ctx, companyID, id)
+	if err == nil {
+		job.Expired = !now.Before(job.ExpiresAt)
+	}
+	return job, err
 }
 
 func (s *AccountingExports) Get(ctx context.Context, actor party.Actor, id string) (ExportJob, error) {

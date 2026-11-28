@@ -245,6 +245,50 @@ func TestHTTPExportExpiryRemovesDownloadActionAndReturnsGone(t *testing.T) {
 	}
 }
 
+func TestWebAccountantExportHTMXPreviewValidationAndCreate(t *testing.T) {
+	handler := testServer(t)
+	owner := loginWeb(t, handler, "demo-owner")
+	page := webRequest(t, handler, http.MethodGet, "/exports", owner, nil)
+	form := url.Values{
+		"csrf": {extractCSRF(t, page.Body.String())}, "idempotency_key": {"htmx-export-create"},
+		"period_start": {"2026-11-01"}, "period_end": {"2026-11-30"}, "date_basis": {"document_date"},
+		"time_zone": {"Asia/Bangkok"}, "schema_version": {"1.0"}, "granularity": {"document_and_lines"},
+		"document_types": {"expense", "invoice", "credit_note", "debit_note"}, "statuses": {"approved", "issued"},
+	}
+	invalid := url.Values{}
+	for key, values := range form {
+		invalid[key] = append([]string(nil), values...)
+	}
+	invalid.Set("include_internal_notes", "true")
+	response := webRequest(t, handler, http.MethodPost, "/exports/preview", owner, invalid)
+	if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), "confirm_internal_notes") {
+		t.Fatalf("native validation = %d %s", response.Code, response.Body.String())
+	}
+	htmxHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Header.Set("HX-Request", "true")
+		handler.ServeHTTP(w, r)
+	})
+	response = webRequest(t, htmxHandler, http.MethodPost, "/exports/preview", owner, invalid)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "confirm_internal_notes") || !strings.Contains(response.Body.String(), `id="export-workflow"`) {
+		t.Fatalf("htmx validation = %d %s", response.Code, response.Body.String())
+	}
+	invalid.Set("csrf", "invalid")
+	response = webRequest(t, htmxHandler, http.MethodPost, "/exports/preview", owner, invalid)
+	if response.Code != http.StatusForbidden || response.Body.String() != "The form expired. Return to the record and try again.\n" {
+		t.Fatalf("htmx CSRF = %d %q", response.Code, response.Body.String())
+	}
+	response = webRequest(t, htmxHandler, http.MethodPost, "/exports", owner, form)
+	if response.Code != http.StatusOK || !strings.HasPrefix(response.Header().Get("HX-Push-Url"), "/exports/") ||
+		!strings.Contains(response.Body.String(), `id="download-xlsx"`) || strings.Contains(response.Body.String(), `id="export-builder"`) {
+		t.Fatalf("htmx create = %d push %q %s", response.Code, response.Header().Get("HX-Push-Url"), response.Body.String())
+	}
+	form.Set("idempotency_key", "native-export-create")
+	response = webRequest(t, handler, http.MethodPost, "/exports", owner, form)
+	if response.Code != http.StatusSeeOther || !strings.HasPrefix(response.Header().Get("Location"), "/exports/") {
+		t.Fatalf("native create = %d location %q", response.Code, response.Header().Get("Location"))
+	}
+}
+
 func TestWebAccountantExportCSRFAndRoleStatus(t *testing.T) {
 	handler := testServer(t)
 	owner := loginWeb(t, handler, "demo-owner")

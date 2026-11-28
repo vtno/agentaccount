@@ -42,9 +42,13 @@ func (r exportTestReader) ReadExport(_ context.Context, companyID string, filter
 type exportTestRenderer struct {
 	content []byte
 	err     error
+	render  func(context.Context, accounting.ExportData) ([]byte, error)
 }
 
-func (r exportTestRenderer) Render(_ context.Context, data accounting.ExportData) ([]byte, error) {
+func (r exportTestRenderer) Render(ctx context.Context, data accounting.ExportData) ([]byte, error) {
+	if r.render != nil {
+		return r.render(ctx, data)
+	}
 	if err := data.Validate(); err != nil {
 		return nil, err
 	}
@@ -58,6 +62,7 @@ type exportTestJobs struct {
 	content      []byte
 	startErr     error
 	completeErr  error
+	failErr      error
 	createReplay *accounting.ExportJob
 }
 
@@ -98,6 +103,10 @@ func (s *exportTestJobs) StartExportJob(_ context.Context, job accounting.Export
 	if s.startErr != nil {
 		return s.startErr
 	}
+	current := s.jobs[job.CompanyID+"/"+job.ID]
+	if current.Status != accounting.ExportQueued {
+		return accounting.ErrConflict
+	}
 	s.jobs[job.CompanyID+"/"+job.ID] = job
 	s.events = append(s.events, event)
 	return nil
@@ -106,12 +115,26 @@ func (s *exportTestJobs) CompleteExportJob(_ context.Context, job accounting.Exp
 	if s.completeErr != nil {
 		return s.completeErr
 	}
+	current := s.jobs[job.CompanyID+"/"+job.ID]
+	if current.Status != accounting.ExportRunning {
+		return accounting.ErrConflict
+	}
 	s.jobs[job.CompanyID+"/"+job.ID] = job
 	s.content = append([]byte(nil), workbook...)
 	s.events = append(s.events, event)
 	return nil
 }
-func (s *exportTestJobs) FailExportJob(_ context.Context, job accounting.ExportJob, event accounting.AuditEvent) error {
+func (s *exportTestJobs) FailExportJob(ctx context.Context, job accounting.ExportJob, event accounting.AuditEvent) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if s.failErr != nil {
+		return s.failErr
+	}
+	current := s.jobs[job.CompanyID+"/"+job.ID]
+	if current.Status != accounting.ExportQueued && current.Status != accounting.ExportRunning {
+		return accounting.ErrConflict
+	}
 	s.jobs[job.CompanyID+"/"+job.ID] = job
 	s.events = append(s.events, event)
 	return nil
@@ -215,6 +238,98 @@ func TestAccountingExportCreateReturnsConcurrentIdempotentReplay(t *testing.T) {
 	}
 	if len(jobs.events) != 0 {
 		t.Fatalf("concurrent replay generated events: %+v", jobs.events)
+	}
+}
+
+func TestAccountingExportQueuedReplayResumesExactlyOnce(t *testing.T) {
+	clock := &exportTestClock{now: time.Date(2026, 11, 15, 10, 0, 0, 0, time.UTC)}
+	jobs := newExportTestJobs()
+	jobs.startErr = errors.New("start unavailable")
+	renders := 0
+	renderer := exportTestRenderer{render: func(_ context.Context, data accounting.ExportData) ([]byte, error) {
+		renders++
+		return []byte("recovered-xlsx"), data.Validate()
+	}}
+	service := accounting.NewAccountingExports(exportTestReader{data: validExportData()}, renderer, jobs, clock, &sequenceIDs{})
+	owner := party.Actor{UserID: "owner", CompanyID: "company-a", Role: party.RoleOwner}
+	filter := validExportData().Filter
+	queued, err := service.Create(context.Background(), owner, filter, "queued-recovery")
+	if err == nil || queued.Status != accounting.ExportQueued || len(jobs.events) != 1 {
+		t.Fatalf("initial queued job = %+v, events %+v, %v", queued, jobs.events, err)
+	}
+	jobs.startErr = nil
+	recovered, err := service.Create(context.Background(), owner, filter, "queued-recovery")
+	if err != nil || recovered.ID != queued.ID || recovered.Status != accounting.ExportSucceeded {
+		t.Fatalf("recovered queued job = %+v, %v", recovered, err)
+	}
+	if renders != 1 || string(jobs.content) != "recovered-xlsx" || len(jobs.events) != 3 {
+		t.Fatalf("recovery side effects = renders %d, content %q, events %+v", renders, jobs.content, jobs.events)
+	}
+	for i, action := range []string{"export.create", "export.generate_started", "export.generated"} {
+		if jobs.events[i].Action != action {
+			t.Fatalf("recovery event %d = %q", i, jobs.events[i].Action)
+		}
+	}
+	if _, err := service.Create(context.Background(), owner, filter, "queued-recovery"); err != nil || renders != 1 || len(jobs.events) != 3 {
+		t.Fatalf("successful replay repeated side effects: renders %d, events %+v, %v", renders, jobs.events, err)
+	}
+}
+
+func TestAccountingExportRunningReplayTerminallyFailsWithoutRerendering(t *testing.T) {
+	clock := &exportTestClock{now: time.Date(2026, 11, 15, 10, 0, 0, 0, time.UTC)}
+	jobs := newExportTestJobs()
+	jobs.failErr = errors.New("failure persistence unavailable")
+	renders := 0
+	renderer := exportTestRenderer{render: func(_ context.Context, data accounting.ExportData) ([]byte, error) {
+		renders++
+		return nil, errors.New("interrupted")
+	}}
+	service := accounting.NewAccountingExports(exportTestReader{data: validExportData()}, renderer, jobs, clock, &sequenceIDs{})
+	owner := party.Actor{UserID: "owner", CompanyID: "company-a", Role: party.RoleOwner}
+	filter := validExportData().Filter
+	running, err := service.Create(context.Background(), owner, filter, "running-recovery")
+	if err == nil || running.Status != accounting.ExportFailed || len(jobs.events) != 2 {
+		t.Fatalf("unpersisted failure = %+v, events %+v, %v", running, jobs.events, err)
+	}
+	stored, err := jobs.ExportJob(context.Background(), owner.CompanyID, running.ID)
+	if err != nil || stored.Status != accounting.ExportRunning {
+		t.Fatalf("stored interrupted job = %+v, %v", stored, err)
+	}
+	jobs.failErr = nil
+	renderer.render = func(_ context.Context, _ accounting.ExportData) ([]byte, error) {
+		renders++
+		return []byte("must-not-render"), nil
+	}
+	service = accounting.NewAccountingExports(exportTestReader{data: validExportData()}, renderer, jobs, clock, &sequenceIDs{})
+	recovered, err := service.Create(context.Background(), owner, filter, "running-recovery")
+	if err != nil || recovered.ID != running.ID || recovered.Status != accounting.ExportFailed {
+		t.Fatalf("recovered running job = %+v, %v", recovered, err)
+	}
+	if renders != 1 || len(jobs.content) != 0 || len(jobs.events) != 3 || jobs.events[2].Action != "export.failed" {
+		t.Fatalf("running recovery side effects = renders %d, content %q, events %+v", renders, jobs.content, jobs.events)
+	}
+	if _, err := service.Create(context.Background(), owner, filter, "running-recovery"); err != nil || len(jobs.events) != 3 {
+		t.Fatalf("terminal replay wrote events: %+v, %v", jobs.events, err)
+	}
+}
+
+func TestAccountingExportCancellationPersistsFailureWithoutCancelledContext(t *testing.T) {
+	clock := &exportTestClock{now: time.Date(2026, 11, 15, 10, 0, 0, 0, time.UTC)}
+	jobs := newExportTestJobs()
+	ctx, cancel := context.WithCancel(context.Background())
+	renderer := exportTestRenderer{render: func(ctx context.Context, _ accounting.ExportData) ([]byte, error) {
+		cancel()
+		return nil, ctx.Err()
+	}}
+	service := accounting.NewAccountingExports(exportTestReader{data: validExportData()}, renderer, jobs, clock, &sequenceIDs{})
+	owner := party.Actor{UserID: "owner", CompanyID: "company-a", Role: party.RoleOwner}
+	job, err := service.Create(ctx, owner, validExportData().Filter, "cancelled-export")
+	if !errors.Is(err, context.Canceled) || job.Status != accounting.ExportFailed {
+		t.Fatalf("cancelled create = %+v, %v", job, err)
+	}
+	stored, getErr := jobs.ExportJob(context.Background(), owner.CompanyID, job.ID)
+	if getErr != nil || stored.Status != accounting.ExportFailed || len(jobs.events) != 3 || jobs.events[2].Action != "export.failed" {
+		t.Fatalf("persisted cancellation = %+v, events %+v, %v", stored, jobs.events, getErr)
 	}
 }
 

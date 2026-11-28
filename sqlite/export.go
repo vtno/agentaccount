@@ -64,6 +64,27 @@ func (s *Store) ReadExport(ctx context.Context, companyID string, filter account
 		return data, err
 	}
 	data.Tax = append(data.Tax, salesTax...)
+	documentDates := map[string]string{}
+	for _, row := range data.Expenses {
+		documentDates["expense/"+row.DocumentID] = row.DocumentDate
+	}
+	for _, row := range data.Sales {
+		documentDates[row.DocumentType+"/"+row.DocumentID] = row.IssueDate
+	}
+	sort.SliceStable(data.Tax, func(i, j int) bool {
+		left, right := data.Tax[i], data.Tax[j]
+		leftDate, rightDate := documentDates[left.DocumentType+"/"+left.DocumentID], documentDates[right.DocumentType+"/"+right.DocumentID]
+		if leftDate != rightDate {
+			return leftDate < rightDate
+		}
+		if left.DocumentNumber != right.DocumentNumber {
+			return left.DocumentNumber < right.DocumentNumber
+		}
+		if left.DocumentID != right.DocumentID {
+			return left.DocumentID < right.DocumentID
+		}
+		return left.ComponentNumber < right.ComponentNumber
+	})
 	if data.Payments, err = readExportPayments(ctx, tx, companyID, filter, accounting.MaxExportRows); err != nil {
 		return data, err
 	}
@@ -325,8 +346,32 @@ func readExportSales(ctx context.Context, tx *sql.Tx, companyID string, filter a
 	if err := rows.Close(); err != nil {
 		return nil, nil, err
 	}
-	lineRows, err := tx.QueryContext(ctx, `SELECT d.id, d.number, d.type, d.tax_date, d.customer_tax_id, d.customer_branch,
-		l.line_number, l.vat_treatment, l.vat_rate_bp, l.base_satang, l.vat_satang
+	lineRows, err := tx.QueryContext(ctx, `SELECT d.id, d.number, d.type,
+		COALESCE((SELECT ti.number FROM sales_adjustments a
+			JOIN sales_documents ti ON ti.company_id = a.company_id AND ti.id = a.source_document_id
+				AND ti.type = 'tax_invoice' AND ti.status = 'issued'
+			WHERE a.company_id = d.company_id AND a.adjustment_id = d.id AND a.source_document_type = 'tax_invoice'),
+		(SELECT ti.number FROM sales_document_relations r
+			JOIN sales_documents ti ON ti.company_id = r.company_id AND ti.id = r.source_document_id
+				AND ti.type = 'tax_invoice' AND ti.status = 'issued'
+			WHERE r.company_id = d.company_id AND r.relation_type = 'references'
+				AND r.target_document_id = CASE WHEN d.type = 'invoice' THEN d.id ELSE
+					(SELECT a.source_document_id FROM sales_adjustments a
+						WHERE a.company_id = d.company_id AND a.adjustment_id = d.id AND a.source_document_type = 'invoice') END
+			ORDER BY ti.document_date, ti.number, ti.id LIMIT 1), ''),
+		COALESCE((SELECT CASE WHEN ti.tax_date <> '' THEN ti.tax_date ELSE ti.document_date END FROM sales_adjustments a
+			JOIN sales_documents ti ON ti.company_id = a.company_id AND ti.id = a.source_document_id
+				AND ti.type = 'tax_invoice' AND ti.status = 'issued'
+			WHERE a.company_id = d.company_id AND a.adjustment_id = d.id AND a.source_document_type = 'tax_invoice'),
+		(SELECT CASE WHEN ti.tax_date <> '' THEN ti.tax_date ELSE ti.document_date END FROM sales_document_relations r
+			JOIN sales_documents ti ON ti.company_id = r.company_id AND ti.id = r.source_document_id
+				AND ti.type = 'tax_invoice' AND ti.status = 'issued'
+			WHERE r.company_id = d.company_id AND r.relation_type = 'references'
+				AND r.target_document_id = CASE WHEN d.type = 'invoice' THEN d.id ELSE
+					(SELECT a.source_document_id FROM sales_adjustments a
+						WHERE a.company_id = d.company_id AND a.adjustment_id = d.id AND a.source_document_type = 'invoice') END
+			ORDER BY ti.document_date, ti.number, ti.id LIMIT 1), ''),
+		d.customer_tax_id, d.customer_branch, l.line_number, l.vat_treatment, l.vat_rate_bp, l.base_satang, l.vat_satang
 		FROM sales_document_lines l JOIN sales_documents d ON d.company_id = l.company_id AND d.id = l.sales_document_id
 		WHERE `+where+` ORDER BY d.document_date, d.number, d.id, l.line_number LIMIT ?`, append(args, accounting.MaxExportRows+1)...)
 	if err != nil {
@@ -340,16 +385,12 @@ func readExportSales(ctx context.Context, tx *sql.Tx, companyID string, filter a
 	}
 	for lineRows.Next() {
 		var tax accounting.ExportTax
-		if err := lineRows.Scan(&tax.DocumentID, &tax.DocumentNumber, &tax.DocumentType, &tax.TaxInvoiceDate,
+		if err := lineRows.Scan(&tax.DocumentID, &tax.DocumentNumber, &tax.DocumentType, &tax.TaxInvoiceNumber, &tax.TaxInvoiceDate,
 			&tax.CounterpartyTaxID, &tax.CounterpartyBranch, &tax.ComponentNumber, &tax.TaxTreatment,
 			&tax.VATRateBasisPoints, &tax.TaxableBaseSatang, &tax.VATSatang); err != nil {
 			return nil, nil, err
 		}
 		sale := saleByID[tax.DocumentID]
-		tax.TaxInvoiceNumber, tax.TaxInvoiceDate = sale.DocumentNumber, sale.TaxDate
-		if tax.TaxInvoiceDate == "" {
-			tax.TaxInvoiceDate = sale.IssueDate
-		}
 		if sale.AdjustmentSign < 0 {
 			tax.TaxableBaseSatang, tax.VATSatang = -tax.TaxableBaseSatang, -tax.VATSatang
 		}

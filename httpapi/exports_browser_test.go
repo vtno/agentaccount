@@ -2,12 +2,21 @@ package httpapi_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
+
+	"agentaccount/accounting"
+	"agentaccount/httpapi"
+	"agentaccount/party"
+	"agentaccount/sqlite"
+	"agentaccount/xlsxexport"
 
 	cdpbrowser "github.com/chromedp/cdproto/browser"
 	"github.com/chromedp/chromedp"
@@ -28,7 +37,11 @@ func TestRealBrowserAccountantExportWorkflowCSRFAndRoleDenial(t *testing.T) {
 	handler := testServer(t)
 	approveExpenseForExport(t, handler)
 	previewStatuses := make(chan int, 1)
+	createRequests := make(chan string, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.Method == http.MethodPost && request.URL.Path == "/exports" {
+			createRequests <- request.Header.Get("HX-Request")
+		}
 		if request.Method != http.MethodPost || request.URL.Path != "/exports/preview" {
 			handler.ServeHTTP(writer, request)
 			return
@@ -78,7 +91,19 @@ func TestRealBrowserAccountantExportWorkflowCSRFAndRoleDenial(t *testing.T) {
 	if expenseCount != "1" {
 		t.Fatalf("browser ExpenseReport count = %q", expenseCount)
 	}
+	run(chromedp.Poll(`document.querySelectorAll('.htmx-request').length === 0`, nil))
 	run(chromedp.Click("#create-export"), chromedp.WaitVisible("#export-result"), chromedp.WaitVisible("#download-xlsx"))
+	run(chromedp.ActionFunc(func(ctx context.Context) error {
+		select {
+		case htmx := <-createRequests:
+			if htmx != "true" {
+				return fmt.Errorf("create HX-Request = %q", htmx)
+			}
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}))
 	var jobURL, resultText, auditText string
 	run(chromedp.Location(&jobURL), chromedp.Text("#export-result", &resultText), chromedp.Text(".audit", &auditText))
 	if !strings.Contains(jobURL, "/exports/") || !strings.Contains(resultText, "Schema: 1.0") || !strings.Contains(resultText, "Source revision:") || !strings.Contains(resultText, "Expires:") || !strings.Contains(resultText, "SHA-256:") {
@@ -156,4 +181,75 @@ func TestRealBrowserAccountantExportWorkflowCSRFAndRoleDenial(t *testing.T) {
 	run(chromedp.Navigate(server.URL+"/expenses"), chromedp.WaitVisible(".nav-footer button[type=submit]"), chromedp.Click(".nav-footer button[type=submit]"), chromedp.WaitVisible("#identity"))
 	login("demo-preparer")
 	run(chromedp.Navigate(server.URL+"/exports"), chromedp.Poll(`document.body.innerText.includes('An owner or accountant role is required')`, nil))
+}
+
+type interruptedExportJobs struct{ *sqlite.Store }
+
+func (interruptedExportJobs) StartExportJob(context.Context, accounting.ExportJob, accounting.AuditEvent) error {
+	return errors.New("synthetic interrupted worker")
+}
+
+func TestRealBrowserAccountantExportPendingJobUpdatesWithoutRefresh(t *testing.T) {
+	ctx := context.Background()
+	store, err := sqlite.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { store.Close() })
+	owner := party.Actor{UserID: "owner", CompanyID: "export-company", Role: party.RoleOwner}
+	if err := store.CreateCompanyProfile(ctx, party.CompanyProfile{CompanyID: owner.CompanyID, LegalName: "Export Browser Fixture", Address: "1 Fictional Road", TaxID: "0105551111111", Branch: "00000", OutputLanguage: "en", TimeZone: "Asia/Bangkok"}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 11, 15, 10, 30, 0, 0, time.UTC)
+	clock := &exportHTTPTestClock{now: now}
+	ids := &testIDs{}
+	renderer := xlsxexport.NewRenderer()
+	interrupted := interruptedExportJobs{Store: store}
+	exports := accounting.NewAccountingExports(store, renderer, interrupted, clock, ids)
+	queued, err := exports.Create(ctx, owner, accounting.ExportFilter{}, "browser-pending-key")
+	if err == nil || queued.Status != accounting.ExportQueued {
+		t.Fatalf("queued browser fixture = %+v, %v", queued, err)
+	}
+	auth := httpapi.NewDemoAuth(map[string]party.Actor{"demo-owner": owner})
+	webServer, err := httpapi.NewWithServices(httpapi.Services{Exports: exports, Auth: auth})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := webServer.Handler()
+	recovery := accounting.NewAccountingExports(store, renderer, store, clock, ids)
+	recoveryResults := make(chan error, 1)
+	var recoverOnce sync.Once
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.Method == http.MethodGet && (request.URL.Path == "/" || request.URL.Path == "/expenses") {
+			http.Redirect(writer, request, "/exports/"+queued.ID, http.StatusSeeOther)
+			return
+		}
+		if request.Method == http.MethodGet && request.URL.Path == "/exports/"+queued.ID && request.Header.Get("HX-Request") == "true" {
+			recoverOnce.Do(func() {
+				_, recoverErr := recovery.Create(context.Background(), owner, queued.Filter, "browser-pending-key")
+				recoveryResults <- recoverErr
+			})
+		}
+		handler.ServeHTTP(writer, request)
+	}))
+	t.Cleanup(server.Close)
+	_, run := newPurchaseDraftBrowser(t)
+	run(chromedp.Navigate(server.URL+"/login"), chromedp.WaitVisible("#identity"), chromedp.SetValue("#identity", "demo-owner"),
+		chromedp.Click("button[type=submit]"), chromedp.WaitNotPresent("#identity"))
+	run(chromedp.Navigate(server.URL+"/exports/"+queued.ID), chromedp.WaitVisible("#export-pending"))
+	var polling bool
+	run(chromedp.Evaluate(`document.querySelector('#export-workflow').getAttribute('hx-trigger') === 'every 1s'`, &polling))
+	if !polling {
+		t.Fatal("pending export does not poll for status")
+	}
+	run(chromedp.WaitVisible("#download-xlsx"), chromedp.WaitNotPresent("#export-pending"))
+	if err := <-recoveryResults; err != nil {
+		t.Fatalf("polled recovery = %v", err)
+	}
+	var terminal, auditGenerated bool
+	run(chromedp.Evaluate(`!document.querySelector('#export-workflow').hasAttribute('hx-trigger')`, &terminal),
+		chromedp.Evaluate(`document.querySelector('.audit').innerText.includes('export.generated')`, &auditGenerated))
+	if !terminal || !auditGenerated {
+		t.Fatalf("updated job: terminal polling stopped = %v, generated audit = %v", terminal, auditGenerated)
+	}
 }

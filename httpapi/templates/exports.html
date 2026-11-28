@@ -21,28 +21,32 @@
 {{end}}
 
 {{define "exports"}}{{template "header" (dict "Title" "Accountant XLSX export")}}{{template "navigation" .}}
+<div id="export-workflow">
 <div class="page-header"><div><h1>Accountant XLSX export</h1><p class="muted">Company {{.Actor.CompanyID}} · all matching rows, independent of list pagination.</p></div></div>
 {{if .Error}}<div class="alert" role="alert">{{.Error}}</div>{{end}}
-<form method="post" action="/exports" id="export-builder" class="detail-stack" hx-boost="false">
+<form method="post" action="/exports" id="export-builder" class="detail-stack" hx-post="/exports" hx-target="#export-workflow" hx-select="#export-workflow" hx-swap="outerHTML">
 <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="idempotency_key" value="{{.Key}}">
 {{template "export-form-fields" .}}
-<div class="button-row"><button class="button" id="preview-export" type="submit" formaction="/exports/preview">Preview counts and reconciliation</button><button class="button button-primary" id="create-export" type="submit">Generate XLSX</button></div>
+<div class="button-row"><button class="button" id="preview-export" type="submit" formaction="/exports/preview" hx-post="/exports/preview" hx-include="closest form" hx-target="#export-workflow" hx-select="#export-workflow" hx-swap="outerHTML">Preview counts and reconciliation</button><button class="button button-primary" id="create-export" type="submit">Generate XLSX</button></div>
 </form>
 {{if .ExportPreview}}<section class="draft-notice" id="export-reconciled"><strong>Preview reconciled for {{.ExportPreview.CompanyName}}</strong><br>Company tax ID {{.ExportPreview.CompanyTaxID}} · {{.ExportPreview.Filter.PeriodStart}} through {{.ExportPreview.Filter.PeriodEnd}} · {{.ExportPreview.Filter.TimeZone}}</section>{{end}}
 {{template "export-summary" .}}
 <section class="card"><h2>Exclusions and meaning</h2><ul>{{if .ExportPreview}}{{range .ExportPreview.Exclusions}}<li>{{.}}</li>{{end}}{{else}}<li>Draft, submitted, rejected, void, quotation, receipt, and duplicate tax documents.</li><li>Purchase-order commitments are not expenses.</li><li>Payment-account and bank details are never included.</li><li>Internal notes are excluded unless explicitly requested and confirmed.</li>{{end}}</ul></section>
+</div>
 {{template "footer" .}}{{end}}
 
 {{define "export-detail"}}{{template "header" (dict "Title" "Export job")}}{{template "navigation" .}}
+<div id="export-workflow" {{if or (eq .ExportJob.Status "queued") (eq .ExportJob.Status "running")}}hx-get="/exports/{{.ExportJob.ID}}" hx-trigger="every 1s" hx-target="#export-workflow" hx-select="#export-workflow" hx-swap="outerHTML"{{end}}>
 <div class="page-header"><div><h1>Export job</h1><p class="muted">{{.ExportJob.ID}} · company {{.ExportJob.CompanyID}}</p></div><span class="status status-{{.ExportJob.Status}}">{{.ExportJob.Status}}</span></div>
 {{if .Error}}<div class="alert" role="alert">{{.Error}}</div>{{end}}
 <section class="card" id="export-result"><h2>Workbook</h2>
 <p><strong>Schema:</strong> {{.ExportJob.Filter.SchemaVersion}} · <strong>Period:</strong> {{.ExportJob.Filter.PeriodStart}} through {{.ExportJob.Filter.PeriodEnd}} · <strong>Basis:</strong> {{.ExportJob.Filter.DateBasis}} · <strong>Time zone:</strong> {{.ExportJob.Filter.TimeZone}}</p>
 {{if eq .ExportJob.Status "succeeded"}}<p><strong>Generated:</strong> {{.ExportJob.GeneratedAt.Format "2006-01-02 15:04:05 MST"}}<br><strong>Source data:</strong> {{.ExportJob.SourceTimestamp.Format "2006-01-02 15:04:05 MST"}}<br><strong>Source revision:</strong> {{.ExportJob.SourceRevision}}<br><strong>SHA-256:</strong> {{.ExportJob.ChecksumSHA256}}<br><strong>Expires:</strong> {{.ExportJob.ExpiresAt.Format "2006-01-02 15:04:05 MST"}}</p>{{if .ExportJob.Expired}}<div class="alert" id="export-expired">This workbook has expired. Generate a fresh export.</div>{{else}}<p class="draft-notice" id="export-reconciled">Expense document and line totals reconciled before generation. Summary and row counts below describe the downloaded workbook.</p><a class="button button-primary" id="download-xlsx" href="/exports/{{.ExportJob.ID}}/download" hx-boost="false" download>Download XLSX</a>{{end}}
 {{else if eq .ExportJob.Status "failed"}}<p>The job finished without a workbook. No download is available.</p><a class="button" href="/exports">Start a new export</a>
-{{else}}<p id="export-pending">The workbook is {{.ExportJob.Status}}. Refresh this page for its current persisted state.</p>{{end}}
+{{else}}<p id="export-pending">The workbook is {{.ExportJob.Status}}. Status updates automatically when JavaScript is available. <a href="/exports/{{.ExportJob.ID}}">Reload status manually</a>.</p>{{end}}
 </section>
 {{template "export-summary" .}}
 <section class="card"><h2>Audit</h2><ul class="audit">{{range .ExportAudit}}<li><strong>{{.Action}}</strong><br>{{.OccurredAt}} · actor {{.ActorUserID}}{{if .AgentID}} · session {{.AgentID}}{{end}}{{if .RequestID}}<br><span class="small muted">request {{.RequestID}}</span>{{end}}</li>{{else}}<li>No audit events are available.</li>{{end}}</ul></section>
 <div class="button-row"><a class="button" href="/exports">New export</a></div>
+</div>
 {{template "footer" .}}{{end}}

@@ -93,6 +93,11 @@ func TestExportReadModelReconciliationFiltersAndPersistedJob(t *testing.T) {
 	if len(data.Expenses) != 1 || len(data.ExpenseLines) != 2 || len(data.Sales) != 2 || len(data.Payments) != 4 || len(data.Tax) != 4 {
 		t.Fatalf("row counts = expenses %d lines %d sales %d payments %d tax %d", len(data.Expenses), len(data.ExpenseLines), len(data.Sales), len(data.Payments), len(data.Tax))
 	}
+	for _, row := range data.Tax {
+		if row.DocumentType != "expense" && (row.TaxInvoiceNumber != "" || row.TaxInvoiceDate != "") {
+			t.Fatalf("ordinary sales tax fields = %+v", row)
+		}
+	}
 	if data.Expenses[0].Category != "Split" || data.Expenses[0].InternalNotes != "" || data.Expenses[0].OutstandingSatang != 26600 {
 		t.Fatalf("expense row = %+v", data.Expenses[0])
 	}
@@ -182,6 +187,145 @@ func TestExportReadModelReconciliationFiltersAndPersistedJob(t *testing.T) {
 	events, err := service.Audit(ctx, owner, job.ID)
 	if err != nil || len(events) != 4 || events[3].Action != "export.downloaded" || events[3].AgentID != "sqlite-export-test" {
 		t.Fatalf("persisted audit = %+v, %v", events, err)
+	}
+}
+
+func TestExportSalesTaxUsesLinkedIssuedTaxInvoice(t *testing.T) {
+	ctx := context.Background()
+	store, service, preparer, approver, input := salesLifecycleFixture(t)
+	input.Type = sales.TypeInvoice
+	invoice, err := service.Create(ctx, preparer, input, "export-linked-invoice-create")
+	if err != nil {
+		t.Fatal(err)
+	}
+	invoice, err = service.Issue(ctx, preparer, invoice.ID, 1, "", "", "export-linked-invoice-issue")
+	if err != nil {
+		t.Fatal(err)
+	}
+	payments := accounting.NewIncomingPayments(store, paymentTestClock{testTime}, &paymentTestIDs{})
+	payment, err := payments.Record(ctx, approver, incomingInput(invoice.ID, 5000, 0), "export-linked-payment")
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt, err := service.CreateReceipt(ctx, preparer, sales.ReceiptDraft{
+		SourceInvoiceID: invoice.ID, AllocationIDs: []string{payment.Allocations[0].ID}, DocumentDate: testTime,
+	}, "export-linked-receipt-create")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Issue(ctx, preparer, receipt.ID, 1, "", "", "export-linked-receipt-issue"); err != nil {
+		t.Fatal(err)
+	}
+	taxInvoice, err := service.CreateTaxInvoice(ctx, approver, sales.TaxInvoiceDraft{
+		SourceInvoiceID: invoice.ID, DocumentDate: testTime, TaxDate: testTime.AddDate(0, 0, -1),
+	}, "export-linked-tax-create")
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := party.Actor{UserID: "owner", CompanyID: approver.CompanyID, Role: party.RoleOwner}
+	taxInvoice, err = service.Issue(ctx, owner, taxInvoice.ID, 1, "", "", "export-linked-tax-issue")
+	if err != nil {
+		t.Fatal(err)
+	}
+	debit, err := service.CreateAdjustment(ctx, preparer, salesAdjustmentDraft(t, sales.TypeDebitNote, taxInvoice, 50000), "export-linked-debit-create")
+	if err != nil {
+		t.Fatal(err)
+	}
+	debit, err = service.Issue(ctx, preparer, debit.ID, 1, "", "", "export-linked-debit-issue")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := store.ReadExport(ctx, invoice.CompanyID, exportFilterFixture())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(data.Sales) != 2 || len(data.Tax) != 2 {
+		t.Fatalf("linked export rows = sales %+v tax %+v", data.Sales, data.Tax)
+	}
+	for _, id := range []string{invoice.ID, debit.ID} {
+		var rows []accounting.ExportTax
+		for _, row := range data.Tax {
+			if row.DocumentID == id {
+				rows = append(rows, row)
+			}
+		}
+		if len(rows) != 1 || rows[0].TaxInvoiceNumber != taxInvoice.Number || rows[0].TaxInvoiceDate != "2026-11-14" {
+			t.Fatalf("tax source for %s = %+v, want %s at 2026-11-14", id, rows, taxInvoice.Number)
+		}
+		if rows[0].TaxInvoiceNumber == debit.Number {
+			t.Fatalf("adjustment used its own tax invoice number: %+v", rows[0])
+		}
+	}
+}
+
+func TestExportTaxRowsAreGloballyOrderedByDocumentDate(t *testing.T) {
+	ctx := context.Background()
+	store, service, preparer, _, input := salesLifecycleFixture(t)
+	before := approvedPaymentExpense(t, store, "exp-export-before", "company-a", "0")
+	after := approvedPaymentExpense(t, store, "exp-export-after", "company-a", "0")
+	for id, date := range map[string]string{before.ID: "2026-11-10", after.ID: "2026-11-20"} {
+		if _, err := store.db.Exec(`UPDATE expenses SET document_date = ? WHERE company_id = 'company-a' AND id = ?`, date, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	input.Type = sales.TypeInvoice
+	input.DocumentDate = time.Date(2026, 11, 15, 0, 0, 0, 0, time.UTC)
+	invoice, err := service.Create(ctx, preparer, input, "export-order-invoice-create")
+	if err != nil {
+		t.Fatal(err)
+	}
+	invoice, err = service.Issue(ctx, preparer, invoice.ID, 1, "", "", "export-order-invoice-issue")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := store.ReadExport(ctx, invoice.CompanyID, exportFilterFixture())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, row := range data.Tax {
+		got = append(got, fmt.Sprintf("%s/%d", row.DocumentID, row.ComponentNumber))
+	}
+	want := []string{before.ID + "/1", before.ID + "/2", invoice.ID + "/1", after.ID + "/1", after.ID + "/2"}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("global tax order = %v, want %v", got, want)
+	}
+}
+
+type exportRendererFunc func(context.Context, accounting.ExportData) ([]byte, error)
+
+func (f exportRendererFunc) Render(ctx context.Context, data accounting.ExportData) ([]byte, error) {
+	return f(ctx, data)
+}
+
+func TestExportCancellationIsTerminallyPersisted(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	store, _, _, _, _ := salesLifecycleFixture(t)
+	renderer := exportRendererFunc(func(ctx context.Context, _ accounting.ExportData) ([]byte, error) {
+		cancel()
+		return nil, ctx.Err()
+	})
+	owner := party.Actor{UserID: "owner", CompanyID: "company-a", Role: party.RoleOwner}
+	service := accounting.NewAccountingExports(store, renderer, store, paymentTestClock{testTime}, &prefixedPurchaseIDs{prefix: "cancelled-export"})
+	filter := exportFilterFixture()
+	job, err := service.Create(ctx, owner, filter, "cancelled-export-key")
+	if !errors.Is(err, context.Canceled) || job.Status != accounting.ExportFailed {
+		t.Fatalf("cancelled export = %+v, %v", job, err)
+	}
+	stored, err := store.ExportJob(context.Background(), owner.CompanyID, job.ID)
+	if err != nil || stored.Status != accounting.ExportFailed || stored.ContentURL != "" {
+		t.Fatalf("stored cancellation = %+v, %v", stored, err)
+	}
+	if _, _, err := service.Download(context.Background(), owner, job.ID); !errors.Is(err, accounting.ErrExportNotReady) {
+		t.Fatalf("cancelled workbook download = %v", err)
+	}
+	replayed, err := service.Create(context.Background(), owner, filter, "cancelled-export-key")
+	if err != nil || replayed.Status != accounting.ExportFailed {
+		t.Fatalf("cancelled replay = %+v, %v", replayed, err)
+	}
+	events, err := store.ExportAuditEvents(context.Background(), owner.CompanyID, job.ID)
+	if err != nil || len(events) != 3 || events[2].Action != "export.failed" {
+		t.Fatalf("cancellation audit = %+v, %v", events, err)
 	}
 }
 

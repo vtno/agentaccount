@@ -80,7 +80,11 @@ func (s *Server) webExportPreview(w http.ResponseWriter, r *http.Request, curren
 	preview, err := s.exports.Preview(r.Context(), actor, input)
 	if err != nil {
 		data.Error = err.Error()
-		s.render(w, http.StatusBadRequest, "exports", data)
+		status := http.StatusBadRequest
+		if isHTMX(r) {
+			status = http.StatusOK
+		}
+		s.render(w, status, "exports", data)
 		return
 	}
 	data.ExportInput, data.ExportPreview = preview.Filter, &preview
@@ -100,12 +104,31 @@ func (s *Server) webExportCreate(w http.ResponseWriter, r *http.Request, current
 	if err != nil {
 		if job.ID != "" && job.Status == accounting.ExportFailed {
 			events, _ := s.exports.Audit(r.Context(), actor, job.ID)
-			s.renderExportJob(w, r, current, job, fromAudit(events), http.StatusInternalServerError)
+			status := http.StatusInternalServerError
+			if isHTMX(r) {
+				status = http.StatusOK
+				w.Header().Set("HX-Push-Url", "/exports/"+job.ID)
+			}
+			s.renderExportJob(w, r, current, job, fromAudit(events), status)
 			return
 		}
 		data := exportPageData(current, input)
 		data.Error = err.Error()
-		s.render(w, http.StatusBadRequest, "exports", data)
+		status := http.StatusBadRequest
+		if isHTMX(r) {
+			status = http.StatusOK
+		}
+		s.render(w, status, "exports", data)
+		return
+	}
+	if isHTMX(r) {
+		events, auditErr := s.exports.Audit(r.Context(), actor, job.ID)
+		if auditErr != nil {
+			s.webError(w, r, current, auditErr)
+			return
+		}
+		w.Header().Set("HX-Push-Url", "/exports/"+job.ID)
+		s.renderExportJob(w, r, current, job, fromAudit(events), http.StatusOK)
 		return
 	}
 	redirectWeb(w, r, "/exports/"+job.ID)
