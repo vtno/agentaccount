@@ -159,8 +159,11 @@ func TestDashboardReadModelReconciliationQueuesAndIsolation(t *testing.T) {
 		report.Measures.CashMovement.OutgoingConfirmedWithholdingSatang != 500 {
 		t.Fatalf("cash movement = %+v", report.Measures.CashMovement)
 	}
-	if report.Measures.OutstandingReceivables.OutstandingTotalSatang != 76700 ||
+	if report.Measures.OutstandingReceivables.OutstandingTotalSatang != 183700 ||
+		report.Measures.OutstandingReceivables.SignedAdjustmentsSatang != -107000 ||
+		report.Measures.OutstandingReceivables.NetAfterAdjustmentsSatang != 76700 ||
 		report.Measures.OutstandingReceivables.OpenDocumentCount != 1 ||
+		report.Measures.OutstandingReceivables.DocumentCount != 1 ||
 		report.Measures.OutstandingPayables.OutstandingTotalSatang != 26600 ||
 		report.Measures.OutstandingPayables.OpenDocumentCount != 1 {
 		t.Fatalf("balances = receivables %+v, payables %+v", report.Measures.OutstandingReceivables, report.Measures.OutstandingPayables)
@@ -234,12 +237,41 @@ func TestDashboardReadModelReconciliationQueuesAndIsolation(t *testing.T) {
 	}
 
 	// Tax-date basis shifts only sales onto tax_date while keeping expenses on document_date.
+	// Note that only the credit note is in 2026-11-15..2026-11-15 when filtered on tax_date; verify OutstandingReceivables stays 0 (never negative!) and DateBasis labels are honest.
 	taxBasis, err := dashService.Get(ctx, owner, accounting.DashboardFilter{PeriodStart: "2026-11-15", PeriodEnd: "2026-11-15", DateBasis: "tax_date"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if taxBasis.Measures.IssuedSales.Count != 1 || taxBasis.Measures.IssuedSales.CreditNoteCount != 1 || taxBasis.Measures.ApprovedExpenses.Count != 0 {
-		t.Fatalf("tax-date basis = sales %+v expenses %+v", taxBasis.Measures.IssuedSales, taxBasis.Measures.ApprovedExpenses)
+	if taxBasis.Measures.IssuedSales.Count != 1 || taxBasis.Measures.IssuedSales.CreditNoteCount != 1 || taxBasis.Measures.ApprovedExpenses.Count != 0 ||
+		taxBasis.Measures.ApprovedExpenses.DateBasis != "document_date" ||
+		taxBasis.ExportSummary[1].DateBasis != "document_date" ||
+		taxBasis.Measures.OutstandingReceivables.OutstandingTotalSatang != 0 ||
+		taxBasis.Measures.OutstandingReceivables.SignedAdjustmentsSatang != -107000 ||
+		taxBasis.Measures.OutstandingReceivables.NetAfterAdjustmentsSatang != -107000 {
+		t.Fatalf("tax-date basis = sales %+v expenses %+v rec %+v", taxBasis.Measures.IssuedSales, taxBasis.Measures.ApprovedExpenses, taxBasis.Measures.OutstandingReceivables)
+	}
+
+	// Verify ListSales Scope ("recognized", "all") + DateBasis ("tax_date") and ReadPaymentActivity direction filter.
+	fromNov, _ := time.Parse("2006-01-02", "2026-11-15")
+	issuedStatus := sales.StatusIssued
+	recognizedPage, err := store.ListSales(ctx, "company-a", accounting.SalesFilter{
+		Scope: "recognized", Status: &issuedStatus, DateBasis: "tax_date", From: &fromNov, To: &fromNov, Sort: "document_date_desc", Page: 1, PageSize: 20,
+	})
+	if err != nil || recognizedPage.Total != 1 || recognizedPage.Totals.Gross.Satang() != -107000 {
+		t.Fatalf("recognized tax_date ListSales = %+v, %v", recognizedPage, err)
+	}
+	draftStatus := sales.StatusDraft
+	allDrafts, err := store.ListSales(ctx, "company-a", accounting.SalesFilter{
+		Scope: "all", Status: &draftStatus, Sort: "document_date_desc", Page: 1, PageSize: 20,
+	})
+	if err != nil || allDrafts.Total != 1 {
+		t.Fatalf("all draft ListSales = %+v, %v", allDrafts, err)
+	}
+	inAct, err := dashService.ListPaymentActivity(ctx, owner, accounting.PaymentActivityFilter{
+		PeriodStart: "2026-11-01", PeriodEnd: "2026-11-30", Direction: "incoming",
+	})
+	if err != nil || len(inAct.Items) != 3 || inAct.Summary.IncomingCashSatang != 30000 || inAct.Summary.OutgoingCashSatang != 0 {
+		t.Fatalf("incoming PaymentActivity = %+v, %v", inAct, err)
 	}
 
 	// Settling then reversing the overdue invoice removes then restores it from OverdueInvoices.

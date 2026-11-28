@@ -42,6 +42,19 @@ type dashboardPageView struct {
 	Disclaimers      []string
 }
 
+type paymentActivityPageView struct {
+	CompanyLegalName string
+	Currency         string
+	AsOfDate         string
+	SourceTimestamp  string
+	SourceRevision   string
+	Filter           accounting.PaymentActivityFilter
+	Summary          dashboardCashJSON
+	Items            []paymentActivityRowJSON
+	OverviewURL      string
+	Disclaimers      []string
+}
+
 func (s *Server) webDashboard(w http.ResponseWriter, r *http.Request, current session) {
 	input := dashboardFilterFromRequest(r)
 	report, err := s.dashboard.Get(r.Context(), current.actor, input)
@@ -67,6 +80,45 @@ func (s *Server) webDashboard(w http.ResponseWriter, r *http.Request, current se
 	s.render(w, http.StatusOK, "dashboard", pageData{
 		Actor: current.actor, CSRF: current.csrf, Section: "overview",
 		DashboardFilter: report.Filter, Dashboard: &view,
+	})
+}
+
+func (s *Server) webPayments(w http.ResponseWriter, r *http.Request, current session) {
+	input := paymentActivityFilterFromRequest(r)
+	activity, err := s.dashboard.ListPaymentActivity(r.Context(), current.actor, input)
+	if err != nil {
+		if errors.Is(err, accounting.ErrDashboardInvalid) {
+			status := http.StatusBadRequest
+			if isHTMX(r) {
+				status = http.StatusOK
+			}
+			s.render(w, status, "payments-list", pageData{
+				Actor: current.actor, CSRF: current.csrf, Section: "payments",
+				PaymentActivityFilter: input, Error: err.Error(),
+			})
+			return
+		}
+		s.webError(w, r, current, err)
+		return
+	}
+	payload := toPaymentActivityJSON(activity)
+	view := paymentActivityPageView{
+		CompanyLegalName: payload.Metadata.CompanyLegalName,
+		Currency:         payload.Metadata.Currency,
+		AsOfDate:         payload.Metadata.AsOfDate,
+		SourceTimestamp:  activity.Metadata.SourceTimestamp.UTC().Format("2006-01-02 15:04:05 UTC"),
+		SourceRevision:   payload.Metadata.SourceRevision,
+		Filter:           activity.Filter,
+		Summary:          payload.Summary,
+		Items:            payload.Items,
+		OverviewURL: queryWithParams("/overview", map[string]string{
+			"from": activity.Filter.PeriodStart, "to": activity.Filter.PeriodEnd, "time_zone": activity.Filter.TimeZone,
+		}),
+		Disclaimers: activity.Disclaimers,
+	}
+	s.render(w, http.StatusOK, "payments-list", pageData{
+		Actor: current.actor, CSRF: current.csrf, Section: "payments",
+		PaymentActivityFilter: activity.Filter, PaymentActivity: &view,
 	})
 }
 

@@ -182,20 +182,23 @@ func exportExpenseFilterArgs(companyID string, filter accounting.ExportFilter) (
 	return where, []any{companyID, filter.PeriodStart, filter.PeriodEnd}
 }
 
+func applyRowLimit(query string, args []any, rowLimit int) (string, []any) {
+	queryArgs := append([]any(nil), args...)
+	if rowLimit <= 0 {
+		return query, queryArgs
+	}
+	return query + ` LIMIT ?`, append(queryArgs, rowLimit+1)
+}
+
 func readExportExpenseHeaders(ctx context.Context, tx *sql.Tx, companyID string, filter accounting.ExportFilter, balances map[string]exportBalance, rowLimit int) ([]accounting.ExportExpense, map[string][2]int64, error) {
 	if !filter.Includes("expense", "approved") {
 		return []accounting.ExportExpense{}, map[string][2]int64{}, nil
 	}
 	where, baseArgs := exportExpenseFilterArgs(companyID, filter)
-	args := append([]any(nil), baseArgs...)
-	query := `SELECT e.id, e.document_date, e.supplier_tax_id, e.supplier_legal_name, e.project,
+	query, args := applyRowLimit(`SELECT e.id, e.document_date, e.supplier_tax_id, e.supplier_legal_name, e.project,
 		e.supplier_branch, e.taxable_base_satang, e.vat_satang, e.gross_satang, e.supplier_document_number,
 		e.reference, e.status, e.remarks, e.internal_notes, e.withholding_rate_bp, e.withholding_satang
-		FROM expenses e WHERE ` + where + ` ORDER BY e.document_date, e.id`
-	if rowLimit > 0 {
-		query += ` LIMIT ?`
-		args = append(args, rowLimit+1)
-	}
+		FROM expenses e WHERE `+where+` ORDER BY e.document_date, e.id`, baseArgs, rowLimit)
 	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, nil, err
@@ -321,17 +324,12 @@ func exportSaleFilterArgs(companyID string, filter accounting.ExportFilter) (str
 
 func readExportSaleHeaders(ctx context.Context, tx *sql.Tx, companyID string, filter accounting.ExportFilter, balances map[string]exportBalance, rowLimit int) ([]accounting.ExportSale, map[string]int64, error) {
 	where, baseArgs := exportSaleFilterArgs(companyID, filter)
-	args := append([]any(nil), baseArgs...)
-	query := `SELECT d.id, d.number, d.type, d.document_date, d.tax_date,
+	query, args := applyRowLimit(`SELECT d.id, d.number, d.type, d.document_date, d.tax_date,
 		d.customer_legal_name, d.customer_tax_id, d.customer_branch, d.project_id, COALESCE(a.source_document_number, ''),
 		d.status, d.subtotal_satang, d.discount_satang, d.taxable_base_satang, d.vat_satang, d.gross_satang,
 		d.withholding_rate_bp, d.withholding_satang, d.net_satang, COALESCE(a.reason, '')
 		FROM sales_documents d LEFT JOIN sales_adjustments a ON a.company_id = d.company_id AND a.adjustment_id = d.id
-		WHERE ` + where + ` ORDER BY d.document_date, d.number, d.id`
-	if rowLimit > 0 {
-		query += ` LIMIT ?`
-		args = append(args, rowLimit+1)
-	}
+		WHERE `+where+` ORDER BY d.document_date, d.number, d.id`, baseArgs, rowLimit)
 	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, nil, err
@@ -452,20 +450,15 @@ func exportPaymentEligibility(companyID string, filter accounting.ExportFilter, 
 
 func readExportPayments(ctx context.Context, tx *sql.Tx, companyID string, filter accounting.ExportFilter, rowLimit int) ([]accounting.ExportPayment, error) {
 	eligibility, eligibilityArgs := exportPaymentEligibility(companyID, filter, "a.document_id")
-	args := []any{companyID, filter.PeriodStart, filter.PeriodEnd}
-	args = append(args, eligibilityArgs...)
-	limitClause := ""
-	if rowLimit > 0 {
-		limitClause = " LIMIT ?"
-		args = append(args, rowLimit+1)
-	}
-	rows, err := tx.QueryContext(ctx, `SELECT p.id, p.payment_date, p.direction, p.method, a.document_type, a.document_id,
+	baseArgs := append([]any{companyID, filter.PeriodStart, filter.PeriodEnd}, eligibilityArgs...)
+	paymentQuery, args := applyRowLimit(`SELECT p.id, p.payment_date, p.direction, p.method, a.document_type, a.document_id,
 		CASE a.document_type WHEN 'expense' THEN a.document_id ELSE (
 			SELECT d.number FROM sales_documents d WHERE d.company_id = a.company_id AND d.id = a.document_id
 		) END, a.cash_satang, a.confirmed_withholding_satang, p.reference
 		FROM payment_allocations a JOIN payments p ON p.company_id = a.company_id AND p.id = a.payment_id
 		WHERE p.company_id = ? AND p.payment_date >= ? AND p.payment_date <= ? AND `+eligibility+`
-		ORDER BY p.payment_date, p.id, a.document_id, a.allocation_index`+limitClause, args...)
+		ORDER BY p.payment_date, p.id, a.document_id, a.allocation_index`, baseArgs, rowLimit)
+	rows, err := tx.QueryContext(ctx, paymentQuery, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -505,13 +498,9 @@ func readExportPayments(ctx context.Context, tx *sql.Tx, companyID string, filte
 	startInstant := time.Date(startDate.Year(), startDate.Month(), startDate.Day(), 0, 0, 0, 0, location).UTC()
 	endInstant := time.Date(endDate.Year(), endDate.Month(), endDate.Day(), 0, 0, 0, 0, location).AddDate(0, 0, 1).UTC()
 	eligibility, eligibilityArgs = exportPaymentEligibility(companyID, filter, "r.document_id")
-	args = []any{companyID}
-	args = append(args, eligibilityArgs...)
-	args = append(args, startInstant.Format(time.RFC3339Nano), endInstant.Format(time.RFC3339Nano))
-	if rowLimit > 0 {
-		args = append(args, rowLimit+1)
-	}
-	reversals, err := tx.QueryContext(ctx, `SELECT r.reversal_id, p.id, v.reversed_at, p.direction, p.method,
+	revBaseArgs := append([]any{companyID}, eligibilityArgs...)
+	revBaseArgs = append(revBaseArgs, startInstant.Format(time.RFC3339Nano), endInstant.Format(time.RFC3339Nano))
+	reversalQuery, revArgs := applyRowLimit(`SELECT r.reversal_id, p.id, v.reversed_at, p.direction, p.method,
 		a.document_type, r.document_id, CASE a.document_type WHEN 'expense' THEN r.document_id ELSE (
 			SELECT d.number FROM sales_documents d WHERE d.company_id = r.company_id AND d.id = r.document_id
 		) END, r.cash_satang, r.confirmed_withholding_satang, p.reference
@@ -520,7 +509,8 @@ func readExportPayments(ctx context.Context, tx *sql.Tx, companyID string, filte
 		JOIN payment_allocations a ON a.company_id = r.company_id AND a.id = r.allocation_id
 		WHERE r.company_id = ? AND `+eligibility+`
 		AND julianday(v.reversed_at) >= julianday(?) AND julianday(v.reversed_at) < julianday(?)
-		ORDER BY v.reversed_at, r.reversal_id, r.document_id, r.allocation_index`+limitClause, args...)
+		ORDER BY v.reversed_at, r.reversal_id, r.document_id, r.allocation_index`, revBaseArgs, rowLimit)
+	reversals, err := tx.QueryContext(ctx, reversalQuery, revArgs...)
 	if err != nil {
 		return nil, err
 	}

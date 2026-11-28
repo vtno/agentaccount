@@ -247,7 +247,7 @@ form[data-pending-form][data-pending="true"] .button { cursor: wait; opacity: .6
   .metric { white-space: normal; overflow-wrap: anywhere; }
   .dashboard-filter-grid, .dashboard-grid { grid-template-columns: 1fr; }
   .trend-bars { min-width: 0; }
-  .metric-link, #dashboard-filters a, .dashboard-table a { min-height: 44px; min-width: 44px; display: inline-flex; align-items: center; }
+  .metric-link, #dashboard-filters a, .dashboard-table a, #dashboard-queues a, #payment-activity-filters a { min-height: 44px; min-width: 44px; display: inline-flex; align-items: center; }
   .dashboard-table { overflow: visible; }
   .dashboard-table table, .dashboard-table tbody, .dashboard-table tr, .dashboard-table td { display: block; width: 100%; }
   .dashboard-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }

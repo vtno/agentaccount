@@ -19,16 +19,18 @@ type SalesRelation struct {
 }
 
 type SalesFilter struct {
-	Type     *sales.Type
-	Status   *sales.Status
-	Query    string
-	Customer string
-	Project  string
-	From     *time.Time
-	To       *time.Time
-	Sort     string
-	Page     int
-	PageSize int
+	Type      *sales.Type
+	Scope     string
+	DateBasis string
+	Status    *sales.Status
+	Query     string
+	Customer  string
+	Project   string
+	From      *time.Time
+	To        *time.Time
+	Sort      string
+	Page      int
+	PageSize  int
 }
 
 type SalesPage struct {
@@ -209,8 +211,19 @@ func (s *Sales) List(ctx context.Context, actor party.Actor, filter SalesFilter)
 	if !actor.Authenticated() {
 		return SalesPage{}, sales.ErrPermission
 	}
+	filter.Scope = strings.TrimSpace(filter.Scope)
+	filter.DateBasis = strings.TrimSpace(filter.DateBasis)
 	if filter.Type != nil && !filter.Type.Valid() {
 		return SalesPage{}, sales.NewValidationError(-1, "type", fmt.Errorf("%w: type must be quotation, invoice, receipt, tax_invoice, credit_note, or debit_note", sales.ErrInvalid))
+	}
+	if filter.Scope != "" && filter.Scope != "recognized" && filter.Scope != "all" {
+		return SalesPage{}, sales.NewValidationError(-1, "scope", fmt.Errorf("%w: scope must be recognized or all", sales.ErrInvalid))
+	}
+	if filter.Type != nil && filter.Scope != "" {
+		return SalesPage{}, sales.NewValidationError(-1, "scope", fmt.Errorf("%w: scope cannot be combined with type", sales.ErrInvalid))
+	}
+	if filter.DateBasis != "" && filter.DateBasis != "document_date" && filter.DateBasis != "tax_date" {
+		return SalesPage{}, sales.NewValidationError(-1, "date_basis", fmt.Errorf("%w: date_basis must be document_date or tax_date", sales.ErrInvalid))
 	}
 	if filter.Status != nil && !filter.Status.Valid() {
 		return SalesPage{}, sales.NewValidationError(-1, "status", fmt.Errorf("%w: status is invalid", sales.ErrInvalid))

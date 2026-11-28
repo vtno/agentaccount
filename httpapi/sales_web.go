@@ -30,7 +30,7 @@ type salesActionForm struct {
 func (s *Server) webSales(w http.ResponseWriter, r *http.Request, current session) {
 	filter, err := parseSalesFilter(r)
 	if err != nil {
-		s.render(w, http.StatusBadRequest, "sales-list", pageData{Actor: current.actor, CSRF: current.csrf, Section: "sales", Error: err.Error(), DocumentType: r.URL.Query().Get("type"), Status: r.URL.Query().Get("status"), Query: r.URL.Query().Get("q")})
+		s.render(w, http.StatusBadRequest, "sales-list", pageData{Actor: current.actor, CSRF: current.csrf, Section: "sales", Error: err.Error(), DocumentType: r.URL.Query().Get("type"), SalesScope: r.URL.Query().Get("scope"), DateBasis: r.URL.Query().Get("date_basis"), Status: r.URL.Query().Get("status"), Query: r.URL.Query().Get("q")})
 		return
 	}
 	page, err := s.sales.List(r.Context(), current.actor, filter)
@@ -48,7 +48,7 @@ func (s *Server) webSales(w http.ResponseWriter, r *http.Request, current sessio
 	}
 	data := pageData{Actor: current.actor, CSRF: current.csrf, Section: "sales", Sales: result, SalesPagination: page,
 		SalesTotals: fromPurchaseTotals(accounting.PurchaseTotals{Count: page.Total, Totals: page.Totals}), SalesActiveFilters: salesActiveFilters(r, filter), SortLabel: salesSortLabel(filter.Sort),
-		DocumentType: r.URL.Query().Get("type"), Status: r.URL.Query().Get("status"), Query: filter.Query, Party: filter.Customer, Project: filter.Project,
+		DocumentType: r.URL.Query().Get("type"), SalesScope: filter.Scope, DateBasis: filter.DateBasis, Status: r.URL.Query().Get("status"), Query: filter.Query, Party: filter.Customer, Project: filter.Project,
 		From: r.URL.Query().Get("from"), To: r.URL.Query().Get("to"), Sort: filter.Sort}
 	if page.Page > 1 {
 		data.PrevURL = pageURL(r, page.Page-1)
@@ -67,8 +67,18 @@ func parseSalesFilter(r *http.Request) (accounting.SalesFilter, error) {
 	if from != nil && to != nil && to.Before(*from) {
 		return accounting.SalesFilter{}, sales.NewValidationError(-1, "to", fmt.Errorf("%w: to date must not precede from date", sales.ErrInvalid))
 	}
-	filter := accounting.SalesFilter{Query: r.URL.Query().Get("q"), Customer: r.URL.Query().Get("customer"), Project: r.URL.Query().Get("project"),
-		From: from, To: to, Sort: r.URL.Query().Get("sort"), Page: 1, PageSize: 20}
+	filter := accounting.SalesFilter{
+		Query:     r.URL.Query().Get("q"),
+		Customer:  r.URL.Query().Get("customer"),
+		Project:   r.URL.Query().Get("project"),
+		Scope:     strings.TrimSpace(r.URL.Query().Get("scope")),
+		DateBasis: strings.TrimSpace(r.URL.Query().Get("date_basis")),
+		From:      from,
+		To:        to,
+		Sort:      r.URL.Query().Get("sort"),
+		Page:      1,
+		PageSize:  20,
+	}
 	if value := r.URL.Query().Get("type"); value != "" {
 		parsed := sales.Type(value)
 		filter.Type = &parsed
@@ -91,6 +101,15 @@ func parseSalesFilter(r *http.Request) (accounting.SalesFilter, error) {
 	}
 	if filter.Type != nil && !filter.Type.Valid() {
 		return filter, sales.NewValidationError(-1, "type", fmt.Errorf("%w: type must be quotation, invoice, receipt, tax_invoice, credit_note, or debit_note", sales.ErrInvalid))
+	}
+	if filter.Scope != "" && filter.Scope != "recognized" && filter.Scope != "all" {
+		return filter, sales.NewValidationError(-1, "scope", fmt.Errorf("%w: scope must be recognized or all", sales.ErrInvalid))
+	}
+	if filter.Type != nil && filter.Scope != "" {
+		return filter, sales.NewValidationError(-1, "scope", fmt.Errorf("%w: scope cannot be combined with type", sales.ErrInvalid))
+	}
+	if filter.DateBasis != "" && filter.DateBasis != "document_date" && filter.DateBasis != "tax_date" {
+		return filter, sales.NewValidationError(-1, "date_basis", fmt.Errorf("%w: date_basis must be document_date or tax_date", sales.ErrInvalid))
 	}
 	if filter.Status != nil && !filter.Status.Valid() {
 		return filter, sales.NewValidationError(-1, "status", fmt.Errorf("%w: status must be draft, sent, issued, accepted, rejected, or void", sales.ErrInvalid))
@@ -116,7 +135,8 @@ func salesActiveFilters(r *http.Request, filter accounting.SalesFilter) []purcha
 	}
 	values := r.URL.Query()
 	items := []struct{ name, label, value string }{
-		{"q", "Search", filter.Query}, {"type", "Type", values.Get("type")}, {"status", "Status", status},
+		{"q", "Search", filter.Query}, {"type", "Type", values.Get("type")}, {"scope", "Scope", filter.Scope},
+		{"date_basis", "Date basis", filter.DateBasis}, {"status", "Status", status},
 		{"customer", "Customer", filter.Customer}, {"project", "Project", filter.Project}, {"from", "From", values.Get("from")},
 		{"to", "To", values.Get("to")}, {"page_size", "Rows per page", pageSize},
 	}

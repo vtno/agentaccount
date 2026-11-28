@@ -104,6 +104,10 @@ func TestRealDashboardCLIAndXLSXReconciliationThroughHTTP(t *testing.T) {
 		t.Fatalf("invoice create = %d %s %s", code, stdout, stderr)
 	}
 	invID := invBody["sales_document"].(map[string]any)["id"].(string)
+	invGross, err := money.Parse(invBody["sales_document"].(map[string]any)["totals"].(map[string]any)["gross"].(string))
+	if err != nil {
+		t.Fatal(err)
+	}
 	if code, _, stdout, stderr := run("prep", "", "sales", "issue", invID, "--version", "1", "--idempotency-key", "dash-cli-inv-issue"); code != 0 {
 		t.Fatalf("invoice issue = %d %s %s", code, stdout, stderr)
 	}
@@ -168,6 +172,11 @@ func TestRealDashboardCLIAndXLSXReconciliationThroughHTTP(t *testing.T) {
 		measures["cash_movement"].(map[string]any)["net_cash_movement"] != "100.00" {
 		t.Fatalf("cli dashboard measures = %+v", measures)
 	}
+	receivables := measures["outstanding_receivables"].(map[string]any)
+	wantInvOutstanding := money.THB(invGross.Satang() - 31500).String()
+	if receivables["outstanding_total"] != wantInvOutstanding {
+		t.Fatalf("receivables outstanding_total = %v, want %s", receivables["outstanding_total"], wantInvOutstanding)
+	}
 	summary := dash["export_summary"].([]any)
 	if len(summary) != 8 {
 		t.Fatalf("expected 8 summary rows, got %d", len(summary))
@@ -188,6 +197,9 @@ func TestRealDashboardCLIAndXLSXReconciliationThroughHTTP(t *testing.T) {
 			xlsxAmount != parsed.String() {
 			t.Fatalf("XLSX Summary row %d (%s/%s/%s/%s) != CLI dashboard (%+v)", row, xlsxMeasure, xlsxBasis, xlsxCount, xlsxAmount, item)
 		}
+		if item["measure"] == "Outstanding receivable" && receivables["net_after_adjustments"] != parsed.String() {
+			t.Fatalf("receivables net_after_adjustments %v != XLSX Summary %s", receivables["net_after_adjustments"], parsed.String())
+		}
 	}
 	if queues := dash["queues"].(map[string]any); queues["recent_exports"].(map[string]any)["total_count"] != float64(1) ||
 		queues["overdue_invoices"].(map[string]any)["total_count"] != float64(1) ||
@@ -205,8 +217,19 @@ func TestRealDashboardCLIAndXLSXReconciliationThroughHTTP(t *testing.T) {
 	if _, hasExports := taxDash["queues"].(map[string]any)["recent_exports"]; hasExports {
 		t.Fatalf("approver unexpectedly saw recent_exports")
 	}
-	if taxDash["measures"].(map[string]any)["issued_sales"].(map[string]any)["credit_note_count"] != float64(1) {
-		t.Fatalf("tax_date sales = %+v", taxDash["measures"])
+	taxMeasures := taxDash["measures"].(map[string]any)
+	if taxMeasures["issued_sales"].(map[string]any)["credit_note_count"] != float64(1) {
+		t.Fatalf("tax_date sales = %+v", taxMeasures)
+	}
+	if taxMeasures["approved_expenses"].(map[string]any)["date_basis"] != "document_date" ||
+		taxMeasures["outstanding_payables"].(map[string]any)["date_basis"] != "document_date" {
+		t.Fatalf("tax_date expense measures must stay document_date: %+v", taxMeasures)
+	}
+	for _, rawRow := range taxDash["export_summary"].([]any) {
+		row := rawRow.(map[string]any)
+		if (row["measure"] == "Approved expenses" || row["measure"] == "Outstanding payable") && row["date_basis"] != "document_date" {
+			t.Fatalf("tax_date export_summary %v lost document_date basis: %+v", row["measure"], row)
+		}
 	}
 	if code, _, stdout, _ := run("other", "", "dashboard", "get"); code != 4 || stdout != "" {
 		t.Fatalf("other company code=%d stdout=%q, want exit 4", code, stdout)

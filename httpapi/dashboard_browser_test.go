@@ -16,9 +16,13 @@ func TestRealBrowserDashboardWorkflowHTMXDrilldownsRolesAndMobile(t *testing.T) 
 	_, _ = seedHTTPDashboardScenario(t, handler)
 
 	htmxFilterRequests := make(chan string, 4)
+	paymentHTMXRequests := make(chan string, 4)
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		if request.Method == http.MethodGet && request.URL.Path == "/overview" && request.Header.Get("HX-Target") == "dashboard-content" {
 			htmxFilterRequests <- request.URL.Query().Get("date_basis")
+		}
+		if request.Method == http.MethodGet && request.URL.Path == "/payments" && request.Header.Get("HX-Target") == "payment-activity-content" {
+			paymentHTMXRequests <- request.URL.Query().Get("direction")
 		}
 		handler.ServeHTTP(writer, request)
 	}))
@@ -68,7 +72,7 @@ func TestRealBrowserDashboardWorkflowHTMXDrilldownsRolesAndMobile(t *testing.T) 
 
 	// HTMX filter swap preserves focus/page and pushes URL cleanly.
 	run(
-		chromedp.Poll(`document.querySelectorAll('.htmx-request').length === 0`, nil),
+		chromedp.Poll(`document.readyState === 'complete' && typeof htmx !== 'undefined' && !!document.querySelector('#dashboard-filters')?.['htmx-internal-data'] && document.querySelectorAll('.htmx-request').length === 0`, nil, chromedp.WithPollingTimeout(0)),
 		chromedp.SetValue("#dashboard-from", "2026-11-17"),
 		chromedp.SetValue("#dashboard-to", "2026-11-17"),
 		chromedp.SetValue("#dashboard-date-basis", "tax_date"),
@@ -96,6 +100,7 @@ func TestRealBrowserDashboardWorkflowHTMXDrilldownsRolesAndMobile(t *testing.T) 
 	// Native fallback works identically without JS interception.
 	run(
 		chromedp.Navigate(server.URL+"/overview?from=2026-11-01&to=2026-11-30&date_basis=document_date&time_zone=Asia/Bangkok"),
+		chromedp.Poll(`document.readyState === 'complete'`, nil, chromedp.WithPollingTimeout(0)),
 		chromedp.WaitVisible("#dashboard-content"),
 	)
 	run(chromedp.Text("#metric-issued-sales", &salesText))
@@ -105,13 +110,45 @@ func TestRealBrowserDashboardWorkflowHTMXDrilldownsRolesAndMobile(t *testing.T) 
 
 	// Click-through from dashboard measures lands on the underlying filtered records.
 	run(chromedp.Click("#metric-issued-sales a.metric-link"), chromedp.Poll(`window.location.pathname === '/sales'`, nil), chromedp.WaitVisible(".table-wrap"))
-	var drillLocation string
-	run(chromedp.Location(&drillLocation))
-	if !strings.Contains(drillLocation, "/sales?") || !strings.Contains(drillLocation, "status=issued") {
+	var drillLocation, salesTableText string
+	run(chromedp.Location(&drillLocation), chromedp.Text("#sales-results", &salesTableText))
+	if !strings.Contains(drillLocation, "/sales?") || !strings.Contains(drillLocation, "scope=recognized") || !strings.Contains(drillLocation, "status=issued") {
 		t.Fatalf("sales drilldown location = %q", drillLocation)
 	}
+	if !strings.Contains(salesTableText, "892.50") || !strings.Contains(salesTableText, "1160.00") || !strings.Contains(salesTableText, "-267.50") {
+		t.Fatalf("sales drilldown missing invoice+CN signed totals: %q", salesTableText)
+	}
 
-	run(chromedp.Navigate(server.URL+"/overview?from=2026-11-01&to=2026-11-30"), chromedp.WaitVisible("#metric-payables"))
+	run(chromedp.Navigate(server.URL+"/overview?from=2026-11-01&to=2026-11-30"), chromedp.Poll(`document.readyState === 'complete'`, nil, chromedp.WithPollingTimeout(0)), chromedp.WaitVisible("#metric-net-cash"))
+	run(chromedp.Click("#metric-net-cash a.metric-link"), chromedp.Poll(`window.location.pathname === '/payments'`, nil), chromedp.WaitVisible("#payment-activity-results"))
+	var paymentsText string
+	run(chromedp.Location(&drillLocation), chromedp.Text("#payment-activity-results", &paymentsText))
+	if !strings.Contains(drillLocation, "/payments?") || !strings.Contains(paymentsText, "200.00") || !strings.Contains(paymentsText, "100.00") {
+		t.Fatalf("payments drilldown url=%q text=%q", drillLocation, paymentsText)
+	}
+	run(
+		chromedp.Poll(`document.readyState === 'complete' && typeof htmx !== 'undefined' && !!document.querySelector('#payment-activity-filters')?.['htmx-internal-data'] && document.querySelectorAll('.htmx-request').length === 0`, nil, chromedp.WithPollingTimeout(0)),
+		chromedp.SetValue(`#pay-direction`, "incoming"),
+		chromedp.Click("#apply-payment-activity-filters"),
+		chromedp.ActionFunc(func(ctx context.Context) error {
+			select {
+			case dir := <-paymentHTMXRequests:
+				if dir != "incoming" {
+					return fmt.Errorf("htmx payment direction = %q", dir)
+				}
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}),
+		chromedp.Poll(`window.location.search.includes('direction=incoming') && document.querySelectorAll('.htmx-request').length === 0 && !document.querySelector('#payment-activity-content').classList.contains('htmx-swapping') && !!document.querySelector('#payment-activity-results') && document.querySelector('#payment-activity-results').innerText.includes('Allocations and reversals (1)')`, nil, chromedp.WithPollingTimeout(0)),
+	)
+	run(chromedp.Text("#payment-activity-results", &paymentsText))
+	if !strings.Contains(paymentsText, "200.00") || strings.Contains(paymentsText, "OUT-DASH-001") {
+		t.Fatalf("filtered incoming payments = %q", paymentsText)
+	}
+
+	run(chromedp.Navigate(server.URL+"/overview?from=2026-11-01&to=2026-11-30"), chromedp.Poll(`document.readyState === 'complete'`, nil, chromedp.WithPollingTimeout(0)), chromedp.WaitVisible("#metric-payables"))
 	run(chromedp.Click("#metric-payables a.metric-link"), chromedp.Poll(`window.location.pathname === '/payables/outstanding'`, nil), chromedp.WaitVisible("#payable-results"))
 	run(chromedp.Location(&drillLocation))
 	if !strings.Contains(drillLocation, "/payables/outstanding") {
@@ -128,7 +165,7 @@ func TestRealBrowserDashboardWorkflowHTMXDrilldownsRolesAndMobile(t *testing.T) 
 	run(chromedp.Evaluate(`({
 		overflow: document.documentElement.scrollWidth > window.innerWidth,
 		scroll_width: document.documentElement.scrollWidth,
-		too_small: Array.from(document.querySelectorAll('button,input:not([type=hidden]):not([type=radio]):not([type=checkbox]),select,textarea,.nav-links a,.metric-link,#dashboard-filters a,.dashboard-table a'))
+		too_small: Array.from(document.querySelectorAll('button,input:not([type=hidden]):not([type=radio]):not([type=checkbox]),select,textarea,.nav-links a,#dashboard-content a'))
 			.filter(el => el.getBoundingClientRect().width > 0 && el.getBoundingClientRect().height > 0)
 			.filter(el => el.getBoundingClientRect().width < 44 || el.getBoundingClientRect().height < 44)
 			.map(el => el.id || el.textContent.trim() || el.tagName)

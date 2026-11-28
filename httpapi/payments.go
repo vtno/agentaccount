@@ -97,8 +97,16 @@ type payableTotalsJSON struct {
 }
 
 func (s *Server) apiPayments(w http.ResponseWriter, r *http.Request, actor party.Actor) {
+	if r.Method == http.MethodGet && s.dashboard != nil {
+		s.apiPaymentActivity(w, r, actor)
+		return
+	}
 	if r.Method != http.MethodPost {
-		w.Header().Set("Allow", http.MethodPost)
+		allow := http.MethodPost
+		if s.dashboard != nil {
+			allow = "GET, POST"
+		}
+		w.Header().Set("Allow", allow)
 		writeError(w, r, http.StatusMethodNotAllowed, "method_not_allowed", "Method not allowed.", nil)
 		return
 	}

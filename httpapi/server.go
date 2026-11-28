@@ -226,6 +226,8 @@ func (s *Server) web(w http.ResponseWriter, r *http.Request) {
 		s.webPayables(w, r, current, false)
 	case path == "/payables/outstanding" && r.Method == http.MethodGet && s.payments != nil:
 		s.webPayables(w, r, current, true)
+	case path == "/payments" && r.Method == http.MethodGet && s.dashboard != nil:
+		s.webPayments(w, r, current)
 	case path == "/payments/incoming/new" && r.Method == http.MethodGet && s.incomingPayments != nil:
 		s.webIncomingPaymentNew(w, r, current)
 	case path == "/payments/incoming/preview" && r.Method == http.MethodPost && s.incomingPayments != nil:

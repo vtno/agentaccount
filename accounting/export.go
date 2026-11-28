@@ -45,54 +45,62 @@ type ExportFilter struct {
 	ConfirmInternalNotes bool     `json:"confirm_internal_notes"`
 }
 
-func normalizeReportingWindow(periodStart, periodEnd, dateBasis, timeZone string, now time.Time, defaultTimeZone string, fieldErr func(string, string) error) (string, string, string, string, string, error) {
-	periodStart, periodEnd = strings.TrimSpace(periodStart), strings.TrimSpace(periodEnd)
-	dateBasis, timeZone = strings.TrimSpace(dateBasis), strings.TrimSpace(timeZone)
-	if timeZone == "" {
-		timeZone = strings.TrimSpace(defaultTimeZone)
+type reportingWindow struct {
+	PeriodStart string
+	PeriodEnd   string
+	DateBasis   string
+	TimeZone    string
+	AsOfDate    string
+}
+
+func normalizeReportingWindow(window reportingWindow, now time.Time, defaultTimeZone string, fieldErr func(string, string) error) (reportingWindow, error) {
+	window.PeriodStart, window.PeriodEnd = strings.TrimSpace(window.PeriodStart), strings.TrimSpace(window.PeriodEnd)
+	window.DateBasis, window.TimeZone = strings.TrimSpace(window.DateBasis), strings.TrimSpace(window.TimeZone)
+	if window.TimeZone == "" {
+		window.TimeZone = strings.TrimSpace(defaultTimeZone)
 	}
-	if timeZone == "" {
-		timeZone = party.CompanyTimeZoneBangkok
+	if window.TimeZone == "" {
+		window.TimeZone = party.CompanyTimeZoneBangkok
 	}
-	location, err := time.LoadLocation(timeZone)
+	location, err := time.LoadLocation(window.TimeZone)
 	if err != nil {
-		return "", "", "", "", "", fieldErr("time_zone", "must be a valid IANA time zone")
+		return reportingWindow{}, fieldErr("time_zone", "must be a valid IANA time zone")
 	}
-	asOfDate := now.In(location).Format("2006-01-02")
-	if periodStart == "" && periodEnd == "" {
+	window.AsOfDate = now.In(location).Format("2006-01-02")
+	if window.PeriodStart == "" && window.PeriodEnd == "" {
 		local := now.In(location)
-		periodStart = time.Date(local.Year(), local.Month(), 1, 0, 0, 0, 0, time.UTC).Format("2006-01-02")
-		periodEnd = asOfDate
+		window.PeriodStart = time.Date(local.Year(), local.Month(), 1, 0, 0, 0, 0, time.UTC).Format("2006-01-02")
+		window.PeriodEnd = window.AsOfDate
 	}
-	start, err := time.Parse("2006-01-02", periodStart)
+	start, err := time.Parse("2006-01-02", window.PeriodStart)
 	if err != nil {
-		return "", "", "", "", "", fieldErr("period_start", "must be YYYY-MM-DD")
+		return reportingWindow{}, fieldErr("period_start", "must be YYYY-MM-DD")
 	}
-	end, err := time.Parse("2006-01-02", periodEnd)
+	end, err := time.Parse("2006-01-02", window.PeriodEnd)
 	if err != nil {
-		return "", "", "", "", "", fieldErr("period_end", "must be YYYY-MM-DD")
+		return reportingWindow{}, fieldErr("period_end", "must be YYYY-MM-DD")
 	}
 	if end.Before(start) {
-		return "", "", "", "", "", fieldErr("period_end", "must not precede period_start")
+		return reportingWindow{}, fieldErr("period_end", "must not precede period_start")
 	}
-	if dateBasis == "" {
-		dateBasis = "document_date"
+	if window.DateBasis == "" {
+		window.DateBasis = "document_date"
 	}
-	if dateBasis != "document_date" && dateBasis != "tax_date" {
-		return "", "", "", "", "", fieldErr("date_basis", "must be document_date or tax_date")
+	if window.DateBasis != "document_date" && window.DateBasis != "tax_date" {
+		return reportingWindow{}, fieldErr("date_basis", "must be document_date or tax_date")
 	}
-	return periodStart, periodEnd, dateBasis, timeZone, asOfDate, nil
+	return window, nil
 }
 
 func (f ExportFilter) Normalized(now time.Time, defaultTimeZone string) (ExportFilter, error) {
 	f.SchemaVersion, f.Granularity = strings.TrimSpace(f.SchemaVersion), strings.TrimSpace(f.Granularity)
-	var err error
-	f.PeriodStart, f.PeriodEnd, f.DateBasis, f.TimeZone, _, err = normalizeReportingWindow(
-		f.PeriodStart, f.PeriodEnd, f.DateBasis, f.TimeZone, now, defaultTimeZone, exportFieldError,
-	)
+	window, err := normalizeReportingWindow(reportingWindow{
+		PeriodStart: f.PeriodStart, PeriodEnd: f.PeriodEnd, DateBasis: f.DateBasis, TimeZone: f.TimeZone,
+	}, now, defaultTimeZone, exportFieldError)
 	if err != nil {
 		return f, err
 	}
+	f.PeriodStart, f.PeriodEnd, f.DateBasis, f.TimeZone = window.PeriodStart, window.PeriodEnd, window.DateBasis, window.TimeZone
 	if f.SchemaVersion == "" {
 		f.SchemaVersion = ExportSchemaVersion
 	}
@@ -424,22 +432,26 @@ func CalculateExportSummary(d ExportData) ([]ExportSummary, error) {
 	}
 	return []ExportSummary{
 		{Measure: "Issued sales", DateBasis: d.Filter.DateBasis, Count: len(d.Sales), AmountSatang: salesGross, Currency: "THB"},
-		{Measure: "Approved expenses", DateBasis: d.Filter.DateBasis, Count: len(d.Expenses), AmountSatang: expenseGross, Currency: "THB"},
+		{Measure: "Approved expenses", DateBasis: "document_date", Count: len(d.Expenses), AmountSatang: expenseGross, Currency: "THB"},
 		{Measure: "Incoming cash", DateBasis: "payment_date", Count: incomingCount, AmountSatang: incoming, Currency: "THB"},
 		{Measure: "Outgoing cash", DateBasis: "payment_date", Count: outgoingCount, AmountSatang: outgoing, Currency: "THB"},
 		{Measure: "Net cash movement", DateBasis: "payment_date", Count: len(d.Payments), AmountSatang: netCash, Currency: "THB"},
 		{Measure: "Confirmed withholding", DateBasis: "payment_date", Count: withholdingCount, AmountSatang: withholding, Currency: "THB"},
 		{Measure: "Outstanding receivable", DateBasis: d.Filter.DateBasis, Count: len(d.Sales), AmountSatang: receivable, Currency: "THB"},
-		{Measure: "Outstanding payable", DateBasis: d.Filter.DateBasis, Count: len(d.Expenses), AmountSatang: payable, Currency: "THB"},
+		{Measure: "Outstanding payable", DateBasis: "document_date", Count: len(d.Expenses), AmountSatang: payable, Currency: "THB"},
 	}, nil
 }
 
-func addExportAmount(left, right int64) (int64, error) {
+func addSatang(left, right int64, kind error) (int64, error) {
 	result := left + right
 	if (right > 0 && result < left) || (right < 0 && result > left) {
-		return 0, fmt.Errorf("%w: monetary total overflows satang", ErrExportInvalid)
+		return 0, fmt.Errorf("%w: monetary total overflows satang", kind)
 	}
 	return result, nil
+}
+
+func addExportAmount(left, right int64) (int64, error) {
+	return addSatang(left, right, ErrExportInvalid)
 }
 
 type ExportPreview struct {

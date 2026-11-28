@@ -132,6 +132,10 @@ type pageData struct {
 	ExportAudit            []auditJSON
 	Dashboard              *dashboardPageView
 	DashboardFilter        accounting.DashboardFilter
+	SalesScope             string
+	DateBasis              string
+	PaymentActivity        *paymentActivityPageView
+	PaymentActivityFilter  accounting.PaymentActivityFilter
 }
 
 func (s *Server) browserSession(r *http.Request) (session, bool) {

@@ -1,15 +1,20 @@
 package httpapi_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
 	"strings"
 	"testing"
 
+	"agentaccount/accounting"
+	"agentaccount/httpapi"
 	"agentaccount/money"
+	"agentaccount/party"
 )
 
 func seedHTTPDashboardScenario(t *testing.T, handler http.Handler) (string, string) {
@@ -52,6 +57,10 @@ func seedHTTPDashboardScenario(t *testing.T, handler http.Handler) (string, stri
 	creditID := salesFrom(t, creditBody)["id"].(string)
 	if resp, _ := apiRequest(t, handler, http.MethodPost, "/api/v1/sales/"+creditID+"/issue", "preparer-token", "dash-http-cn-issue", `{"expected_version":1}`); resp.Code != http.StatusOK {
 		t.Fatalf("credit note issue = %d %s", resp.Code, resp.Body.String())
+	}
+	draftCNInput := strings.Replace(adjustmentInput(invoiceID, "credit_note"), `"document_date":"2026-11-17"`, `"document_date":"2026-11-16"`, 1)
+	if resp, _ := apiRequest(t, handler, http.MethodPost, "/api/v1/credit-notes", "preparer-token", "dash-http-cn-draft", draftCNInput); resp.Code != http.StatusCreated {
+		t.Fatalf("draft credit note = %d %s", resp.Code, resp.Body.String())
 	}
 
 	// 5. Overdue out-of-period invoice.
@@ -131,6 +140,15 @@ func TestHTTPDashboardAPIReconciliationRolesValidationAndIsolation(t *testing.T)
 	if approvedExp["gross"] != "1160.00" || approvedExp["count"] != float64(1) {
 		t.Fatalf("approved expenses (must exclude PO & draft/submitted) = %+v", approvedExp)
 	}
+	receivables := measures["outstanding_receivables"].(map[string]any)
+	if receivables["outstanding_total"] != "950.00" || receivables["signed_adjustments"] != "-267.50" ||
+		receivables["net_after_adjustments"] != "682.50" || receivables["document_count"] != float64(1) ||
+		receivables["open_document_count"] != float64(1) {
+		t.Fatalf("outstanding receivables = %+v", receivables)
+	}
+	if types := receivables["document_types"].([]any); len(types) != 1 || types[0] != "invoice" {
+		t.Fatalf("outstanding receivables document_types = %+v", types)
+	}
 
 	// Compare dashboard export_summary rows with export preview summary.
 	dashSummary := dash["export_summary"].([]any)
@@ -152,6 +170,9 @@ func TestHTTPDashboardAPIReconciliationRolesValidationAndIsolation(t *testing.T)
 		if dRow["amount"] != money.THB(satang).String() {
 			t.Fatalf("summary row %d amount mismatch: dash=%s preview=%s", i, dRow["amount"], money.THB(satang).String())
 		}
+		if dRow["measure"] == "Outstanding receivable" && dRow["amount"] != receivables["net_after_adjustments"] {
+			t.Fatalf("export_summary receivable %s != net_after_adjustments %v", dRow["amount"], receivables["net_after_adjustments"])
+		}
 	}
 
 	// Queues and role gating.
@@ -161,7 +182,7 @@ func TestHTTPDashboardAPIReconciliationRolesValidationAndIsolation(t *testing.T)
 		t.Fatalf("owner recent exports = %+v", exportsQueue)
 	}
 	overdue := ownerQueues["overdue_invoices"].(map[string]any)
-	if overdue["total_count"] != float64(1) || ownerQueues["drafts"].(map[string]any)["total_count"] != float64(1) ||
+	if overdue["total_count"] != float64(1) || ownerQueues["drafts"].(map[string]any)["total_count"] != float64(2) ||
 		ownerQueues["expenses_awaiting_review"].(map[string]any)["total_count"] != float64(1) {
 		t.Fatalf("queues = %+v", ownerQueues)
 	}
@@ -186,9 +207,105 @@ func TestHTTPDashboardAPIReconciliationRolesValidationAndIsolation(t *testing.T)
 	if taxResp.Code != http.StatusOK {
 		t.Fatalf("tax_date dashboard = %d %s", taxResp.Code, taxResp.Body.String())
 	}
-	taxSales := taxBody["dashboard"].(map[string]any)["measures"].(map[string]any)["issued_sales"].(map[string]any)
+	taxDash := taxBody["dashboard"].(map[string]any)
+	taxMeasures := taxDash["measures"].(map[string]any)
+	taxSales := taxMeasures["issued_sales"].(map[string]any)
 	if taxSales["date_basis"] != "tax_date" || taxSales["credit_note_count"] != float64(1) || taxSales["invoice_count"] != float64(0) {
 		t.Fatalf("tax_date sales = %+v", taxSales)
+	}
+	if taxMeasures["approved_expenses"].(map[string]any)["date_basis"] != "document_date" ||
+		taxMeasures["outstanding_payables"].(map[string]any)["date_basis"] != "document_date" {
+		t.Fatalf("tax_date expense measures must stay document_date: %+v", taxMeasures)
+	}
+	for _, rawRow := range taxDash["export_summary"].([]any) {
+		row := rawRow.(map[string]any)
+		if (row["measure"] == "Approved expenses" || row["measure"] == "Outstanding payable") && row["date_basis"] != "document_date" {
+			t.Fatalf("tax_date export_summary %v lost honest document_date basis: %+v", row["measure"], row)
+		}
+	}
+
+	// Payment activity API endpoint (GET /api/v1/payments).
+	if resp, _ := apiRequest(t, handler, http.MethodGet, "/api/v1/payments", "", "", ""); resp.Code != http.StatusUnauthorized {
+		t.Fatalf("anonymous /api/v1/payments = %d", resp.Code)
+	}
+	if resp, body := apiRequest(t, handler, http.MethodGet, "/api/v1/payments?direction=bogus", "owner-token", "", ""); resp.Code != http.StatusBadRequest || errorFrom(t, body)["code"] != "validation_failed" {
+		t.Fatalf("invalid payment direction = %d %+v", resp.Code, body)
+	}
+	inResp, inBody := apiRequest(t, handler, http.MethodGet, "/api/v1/payments?direction=incoming&from=2026-11-01&to=2026-11-30", "owner-token", "", "")
+	if inResp.Code != http.StatusOK {
+		t.Fatalf("incoming /api/v1/payments = %d %s", inResp.Code, inResp.Body.String())
+	}
+	inActivity, ok := inBody["payment_activity"].(map[string]any)
+	if !ok {
+		t.Fatalf("expected payment_activity object in /api/v1/payments, got %s", inResp.Body.String())
+	}
+	if items := inActivity["items"].([]any); len(items) != 1 || items[0].(map[string]any)["direction"] != "incoming" {
+		t.Fatalf("incoming payment items = %+v", inActivity["items"])
+	}
+	outResp, outBody := apiRequest(t, handler, http.MethodGet, "/api/v1/payments?direction=outgoing&from=2026-11-01&to=2026-11-30", "owner-token", "", "")
+	if outResp.Code != http.StatusOK {
+		t.Fatalf("outgoing /api/v1/payments = %d %s", outResp.Code, outResp.Body.String())
+	}
+	outActivity := outBody["payment_activity"].(map[string]any)
+	if items := outActivity["items"].([]any); len(items) != 1 || items[0].(map[string]any)["direction"] != "outgoing" {
+		t.Fatalf("outgoing payment items = %+v", outActivity["items"])
+	}
+	if summary := outActivity["summary"].(map[string]any); summary["outgoing_cash"] != "100.00" || summary["confirmed_withholding"] != "5.00" {
+		t.Fatalf("outgoing payment summary = %+v", summary)
+	}
+}
+
+type overflowDashboardReader struct{}
+
+func (overflowDashboardReader) ExportTimeZone(context.Context, string) (string, error) {
+	return "Asia/Bangkok", nil
+}
+
+func (overflowDashboardReader) ReadDashboardSnapshot(_ context.Context, companyID string, _ accounting.DashboardFilter, asOfDate string, _ bool) (accounting.DashboardSnapshot, error) {
+	return accounting.DashboardSnapshot{
+		Metadata: accounting.DashboardMetadata{
+			CompanyID:        companyID,
+			CompanyLegalName: "Overflow Co.",
+			CompanyTaxID:     "0105551111111",
+			Currency:         "THB",
+			AsOfDate:         asOfDate,
+			SourceTimestamp:  testClock{}.Now(),
+			SourceRevision:   "test",
+		},
+		Expenses: []accounting.DashboardExpenseRow{
+			{Expense: accounting.ExportExpense{DocumentID: "exp-ovf-1", DocumentDate: "2026-11-10", Status: "approved", GrossSatang: math.MaxInt64}},
+			{Expense: accounting.ExportExpense{DocumentID: "exp-ovf-2", DocumentDate: "2026-11-11", Status: "approved", GrossSatang: 1}},
+		},
+	}, nil
+}
+
+func (overflowDashboardReader) ReadPaymentActivity(context.Context, string, accounting.PaymentActivityFilter) (accounting.DashboardMetadata, []accounting.ExportPayment, error) {
+	return accounting.DashboardMetadata{}, nil, nil
+}
+
+func TestHTTPDashboardSatangOverflowMapsToValidationFailed(t *testing.T) {
+	auth := httpapi.NewDemoAuth(map[string]party.Actor{
+		"owner-token": {UserID: "user-owner", CompanyID: "company-test", Role: party.RoleOwner},
+		"demo-owner":  {UserID: "user-owner", CompanyID: "company-test", Role: party.RoleOwner},
+	})
+	server, err := httpapi.NewWithServices(httpapi.Services{
+		Dashboard: accounting.NewDashboard(overflowDashboardReader{}, testClock{}),
+		Auth:      auth,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := server.Handler()
+
+	resp, body := apiRequest(t, handler, http.MethodGet, "/api/v1/dashboard?from=2026-11-01&to=2026-11-30", "owner-token", "", "")
+	if resp.Code != http.StatusBadRequest || errorFrom(t, body)["code"] != "validation_failed" {
+		t.Fatalf("overflow dashboard API = %d %s", resp.Code, resp.Body.String())
+	}
+
+	owner := loginWeb(t, handler, "demo-owner")
+	webResp := webRequest(t, handler, http.MethodGet, "/overview?from=2026-11-01&to=2026-11-30", owner, nil)
+	if webResp.Code != http.StatusBadRequest || !strings.Contains(webResp.Body.String(), `id="dashboard-error"`) {
+		t.Fatalf("overflow dashboard web = %d %s", webResp.Code, webResp.Body.String())
 	}
 }
 
@@ -201,6 +318,12 @@ func TestWebDashboardRenderingFiltersClickThroughsAndRedirect(t *testing.T) {
 	handler.ServeHTTP(anonRec, anon)
 	if anonRec.Code != http.StatusSeeOther || anonRec.Header().Get("Location") != "/login?next=/overview" {
 		t.Fatalf("anonymous /overview = %d %q", anonRec.Code, anonRec.Header().Get("Location"))
+	}
+	anonPay := httptest.NewRequest(http.MethodGet, "/payments", nil)
+	anonPayRec := httptest.NewRecorder()
+	handler.ServeHTTP(anonPayRec, anonPay)
+	if anonPayRec.Code != http.StatusSeeOther || anonPayRec.Header().Get("Location") != "/login?next=/payments" {
+		t.Fatalf("anonymous /payments = %d %q", anonPayRec.Code, anonPayRec.Header().Get("Location"))
 	}
 
 	owner := loginWeb(t, handler, "demo-owner")
@@ -235,10 +358,10 @@ func TestWebDashboardRenderingFiltersClickThroughsAndRedirect(t *testing.T) {
 		t.Fatalf("dashboard HTML must not contain inline style attributes for strict CSP")
 	}
 
-	// Verify all measure click-through links return 200 OK without alert errors.
+	// Verify all measure click-through and queue links return 200 OK without alert errors.
 	linkPattern := regexp.MustCompile(`class="metric-link" href="([^"]+)"`)
 	matches := linkPattern.FindAllStringSubmatch(html, -1)
-	if len(matches) < 5 {
+	if len(matches) < 7 {
 		t.Fatalf("expected metric drilldown links, got %d", len(matches))
 	}
 	for _, match := range matches {
@@ -247,6 +370,43 @@ func TestWebDashboardRenderingFiltersClickThroughsAndRedirect(t *testing.T) {
 		if linked.Code != http.StatusOK || strings.Contains(linked.Body.String(), `class="alert"`) {
 			t.Fatalf("drilldown link %q failed: status=%d", target, linked.Code)
 		}
+	}
+	if queueIdx := strings.Index(html, `id="dashboard-queues"`); queueIdx < 0 {
+		t.Fatalf("missing #dashboard-queues")
+	} else {
+		queueHTML := html[queueIdx:]
+		if endIdx := strings.Index(queueHTML, `id="dashboard-meaning"`); endIdx > 0 {
+			queueHTML = queueHTML[:endIdx]
+		}
+		queueLinks := regexp.MustCompile(`<a [^>]*href="([^"]+)"`).FindAllStringSubmatch(queueHTML, -1)
+		if len(queueLinks) < 5 {
+			t.Fatalf("expected queue drilldown links, got %d", len(queueLinks))
+		}
+		for _, match := range queueLinks {
+			target := strings.ReplaceAll(match[1], "&amp;", "&")
+			linked := webRequest(t, handler, http.MethodGet, target, owner, nil)
+			if linked.Code != http.StatusOK || strings.Contains(linked.Body.String(), `class="alert"`) {
+				t.Fatalf("queue link %q failed: status=%d", target, linked.Code)
+			}
+		}
+	}
+
+	// Verify /sales recognized & draft scopes and /payments page contents match the dashboard measures.
+	recSales := webRequest(t, handler, http.MethodGet, "/sales?scope=recognized&status=issued&from=2026-11-01&to=2026-11-30&date_basis=document_date", owner, nil)
+	if recSales.Code != http.StatusOK || !strings.Contains(recSales.Body.String(), "892.50") ||
+		!strings.Contains(recSales.Body.String(), "1160.00") || !strings.Contains(recSales.Body.String(), "-267.50") {
+		t.Fatalf("/sales recognized drilldown status=%d missing signed totals", recSales.Code)
+	}
+	if badSales := webRequest(t, handler, http.MethodGet, "/sales?scope=bogus", owner, nil); badSales.Code != http.StatusBadRequest {
+		t.Fatalf("invalid sales scope status = %d", badSales.Code)
+	}
+	draftSales := webRequest(t, handler, http.MethodGet, "/sales?scope=all&status=draft", owner, nil)
+	if draftSales.Code != http.StatusOK || !strings.Contains(draftSales.Body.String(), "-267.50") {
+		t.Fatalf("/sales draft queue link status=%d missing draft adjustment", draftSales.Code)
+	}
+	payPage := webRequest(t, handler, http.MethodGet, "/payments?from=2026-11-01&to=2026-11-30", owner, nil)
+	if payPage.Code != http.StatusOK || !strings.Contains(payPage.Body.String(), "200.00") || !strings.Contains(payPage.Body.String(), "100.00") {
+		t.Fatalf("/payments page status=%d missing incoming/outgoing rows", payPage.Code)
 	}
 
 	// Preparer does not see Recent exports queue.

@@ -17,6 +17,12 @@ type dashboardLinksJSON struct {
 	InvoiceReceivables             string `json:"invoice_receivables"`
 	ApprovedExpenses               string `json:"approved_expenses"`
 	SubmittedExpenses              string `json:"submitted_expenses"`
+	DraftExpenses                  string `json:"draft_expenses"`
+	DraftPurchases                 string `json:"draft_purchases"`
+	DraftSales                     string `json:"draft_sales"`
+	IncomingPayments               string `json:"incoming_payments"`
+	OutgoingPayments               string `json:"outgoing_payments"`
+	NetCashPayments                string `json:"net_cash_payments"`
 	CompanyWideIssuedInvoices      string `json:"company_wide_issued_invoices"`
 	CompanyWideOutstandingPayables string `json:"company_wide_outstanding_payables"`
 	Payables                       string `json:"payables"`
@@ -88,9 +94,11 @@ type dashboardCashJSON struct {
 	IncomingCount                int    `json:"incoming_count"`
 	IncomingCash                 string `json:"incoming_cash"`
 	IncomingConfirmedWithholding string `json:"incoming_confirmed_withholding"`
+	IncomingWebURL               string `json:"incoming_web_url"`
 	OutgoingCount                int    `json:"outgoing_count"`
 	OutgoingCash                 string `json:"outgoing_cash"`
 	OutgoingConfirmedWithholding string `json:"outgoing_confirmed_withholding"`
+	OutgoingWebURL               string `json:"outgoing_web_url"`
 	PaymentAllocationCount       int    `json:"payment_allocation_count"`
 	NetCashMovement              string `json:"net_cash_movement"`
 	ConfirmedWithholdingCount    int    `json:"confirmed_withholding_count"`
@@ -102,6 +110,7 @@ type dashboardCashJSON struct {
 type dashboardBalanceJSON struct {
 	DateBasis              string   `json:"date_basis"`
 	DocumentStates         []string `json:"document_states"`
+	DocumentTypes          []string `json:"document_types"`
 	DocumentCount          int      `json:"document_count"`
 	OpenDocumentCount      int      `json:"open_document_count"`
 	Gross                  string   `json:"gross"`
@@ -111,6 +120,8 @@ type dashboardBalanceJSON struct {
 	OutstandingCash        string   `json:"outstanding_cash"`
 	OutstandingWithholding string   `json:"outstanding_withholding"`
 	OutstandingTotal       string   `json:"outstanding_total"`
+	SignedAdjustments      string   `json:"signed_adjustments,omitempty"`
+	NetAfterAdjustments    string   `json:"net_after_adjustments"`
 	Currency               string   `json:"currency"`
 	WebURL                 string   `json:"web_url"`
 }
@@ -234,6 +245,30 @@ type dashboardExportItemJSON struct {
 	ContentURL  string                     `json:"content_url,omitempty"`
 }
 
+type paymentActivityJSON struct {
+	Metadata    dashboardMetadataJSON            `json:"metadata"`
+	Filter      accounting.PaymentActivityFilter `json:"filter"`
+	Summary     dashboardCashJSON                `json:"summary"`
+	Items       []paymentActivityRowJSON         `json:"items"`
+	Disclaimers []string                         `json:"disclaimers"`
+}
+
+type paymentActivityRowJSON struct {
+	PaymentID         string `json:"payment_id"`
+	ReversedPaymentID string `json:"reversed_payment_id,omitempty"`
+	PaymentDate       string `json:"payment_date"`
+	Direction         string `json:"direction"`
+	Method            string `json:"method,omitempty"`
+	DocumentType      string `json:"document_type"`
+	DocumentID        string `json:"document_id"`
+	DocumentNumber    string `json:"document_number"`
+	Cash              string `json:"cash"`
+	Withholding       string `json:"withholding"`
+	PaymentReference  string `json:"payment_reference,omitempty"`
+	WebURL            string `json:"web_url"`
+	DocumentWebURL    string `json:"document_web_url"`
+}
+
 func dashboardFilterFromRequest(r *http.Request) accounting.DashboardFilter {
 	query := r.URL.Query()
 	return accounting.DashboardFilter{
@@ -244,49 +279,88 @@ func dashboardFilterFromRequest(r *http.Request) accounting.DashboardFilter {
 	}
 }
 
+func paymentActivityFilterFromRequest(r *http.Request) accounting.PaymentActivityFilter {
+	query := r.URL.Query()
+	return accounting.PaymentActivityFilter{
+		PeriodStart: strings.TrimSpace(query.Get("from")),
+		PeriodEnd:   strings.TrimSpace(query.Get("to")),
+		Direction:   strings.TrimSpace(query.Get("direction")),
+		TimeZone:    strings.TrimSpace(query.Get("time_zone")),
+	}
+}
+
+func queryWithParams(base string, values map[string]string) string {
+	params := url.Values{}
+	for key, value := range values {
+		if value != "" {
+			params.Set(key, value)
+		}
+	}
+	if encoded := params.Encode(); encoded != "" {
+		return base + "?" + encoded
+	}
+	return base
+}
+
+func recordWebURL(recordType, id string) string {
+	escaped := url.PathEscape(id)
+	switch recordType {
+	case "expense":
+		return "/expenses/" + escaped
+	case "purchase_order":
+		return "/purchases/" + escaped
+	default:
+		return "/sales/" + escaped
+	}
+}
+
+func paymentActivityWebURL(row accounting.ExportPayment) (string, string, string) {
+	targetID := row.PaymentID
+	if row.ReversedPaymentID != "" {
+		targetID = row.ReversedPaymentID
+	}
+	escapedPayment := url.PathEscape(targetID)
+	escapedDoc := url.PathEscape(row.DocumentID)
+	if row.Direction == "incoming" {
+		return "/payments/incoming/" + escapedPayment, "invoice", "/sales/" + escapedDoc
+	}
+	return "/payments/" + escapedPayment, "expense", "/expenses/" + escapedDoc
+}
+
 func buildDashboardLinks(filter accounting.DashboardFilter, canExport bool) dashboardLinksJSON {
-	overviewParams := url.Values{}
-	if filter.PeriodStart != "" {
-		overviewParams.Set("from", filter.PeriodStart)
-	}
-	if filter.PeriodEnd != "" {
-		overviewParams.Set("to", filter.PeriodEnd)
-	}
-	if filter.DateBasis != "" {
-		overviewParams.Set("date_basis", filter.DateBasis)
-	}
-	if filter.TimeZone != "" {
-		overviewParams.Set("time_zone", filter.TimeZone)
-	}
-	withPeriod := func(base string, extra map[string]string) string {
-		params := url.Values{}
-		for key, value := range extra {
-			if value != "" {
-				params.Set(key, value)
-			}
-		}
-		if filter.PeriodStart != "" {
-			params.Set("from", filter.PeriodStart)
-		}
-		if filter.PeriodEnd != "" {
-			params.Set("to", filter.PeriodEnd)
-		}
-		if encoded := params.Encode(); encoded != "" {
-			return base + "?" + encoded
-		}
-		return base
+	paymentURL := func(direction string) string {
+		return queryWithParams("/payments", map[string]string{
+			"direction": direction,
+			"from":      filter.PeriodStart,
+			"to":        filter.PeriodEnd,
+			"time_zone": filter.TimeZone,
+		})
 	}
 	links := dashboardLinksJSON{
-		Overview:                       "/overview?" + overviewParams.Encode(),
-		IssuedSales:                    withPeriod("/sales", map[string]string{"status": "issued"}),
-		InvoiceReceivables:             withPeriod("/sales", map[string]string{"type": "invoice", "status": "issued"}),
-		ApprovedExpenses:               withPeriod("/expenses", map[string]string{"status": "approved"}),
+		Overview: queryWithParams("/overview", map[string]string{
+			"from": filter.PeriodStart, "to": filter.PeriodEnd, "date_basis": filter.DateBasis, "time_zone": filter.TimeZone,
+		}),
+		IssuedSales: queryWithParams("/sales", map[string]string{
+			"scope": "recognized", "status": "issued", "from": filter.PeriodStart, "to": filter.PeriodEnd, "date_basis": filter.DateBasis,
+		}),
+		InvoiceReceivables: queryWithParams("/sales", map[string]string{
+			"type": "invoice", "status": "issued", "from": filter.PeriodStart, "to": filter.PeriodEnd, "date_basis": filter.DateBasis,
+		}),
+		ApprovedExpenses: queryWithParams("/expenses", map[string]string{
+			"status": "approved", "from": filter.PeriodStart, "to": filter.PeriodEnd,
+		}),
 		SubmittedExpenses:              "/expenses?status=submitted",
+		DraftExpenses:                  "/expenses?status=draft",
+		DraftPurchases:                 "/purchases?status=draft",
+		DraftSales:                     "/sales?scope=all&status=draft",
+		IncomingPayments:               paymentURL("incoming"),
+		OutgoingPayments:               paymentURL("outgoing"),
+		NetCashPayments:                paymentURL(""),
 		CompanyWideIssuedInvoices:      "/sales?type=invoice&status=issued",
 		CompanyWideOutstandingPayables: "/payables/outstanding",
-		Payables:                       withPeriod("/payables", nil),
-		OutstandingPayables:            withPeriod("/payables/outstanding", nil),
-		OpenPurchases:                  withPeriod("/purchases", map[string]string{"status": "issued"}),
+		Payables:                       queryWithParams("/payables", map[string]string{"from": filter.PeriodStart, "to": filter.PeriodEnd}),
+		OutstandingPayables:            queryWithParams("/payables/outstanding", map[string]string{"from": filter.PeriodStart, "to": filter.PeriodEnd}),
+		OpenPurchases:                  queryWithParams("/purchases", map[string]string{"status": "issued", "from": filter.PeriodStart, "to": filter.PeriodEnd}),
 	}
 	if canExport {
 		links.Exports = "/exports"
@@ -312,10 +386,21 @@ func (s *Server) apiDashboard(w http.ResponseWriter, r *http.Request, actor part
 	links := buildDashboardLinks(report.Filter, actor.CanExport())
 	payload := toDashboardJSON(report, links)
 	actions := []actionJSON{
-		{Action: "list_sales", Method: http.MethodGet, Href: "/api/v1/sales?status=issued&from=" + url.QueryEscape(report.Filter.PeriodStart) + "&to=" + url.QueryEscape(report.Filter.PeriodEnd)},
-		{Action: "list_expenses", Method: http.MethodGet, Href: "/api/v1/expenses?status=approved&from=" + url.QueryEscape(report.Filter.PeriodStart) + "&to=" + url.QueryEscape(report.Filter.PeriodEnd)},
-		{Action: "list_outstanding_payables", Method: http.MethodGet, Href: "/api/v1/payables/outstanding?from=" + url.QueryEscape(report.Filter.PeriodStart) + "&to=" + url.QueryEscape(report.Filter.PeriodEnd)},
-		{Action: "list_open_purchase_orders", Method: http.MethodGet, Href: "/api/v1/purchase-orders?status=issued&from=" + url.QueryEscape(report.Filter.PeriodStart) + "&to=" + url.QueryEscape(report.Filter.PeriodEnd)},
+		{Action: "list_sales", Method: http.MethodGet, Href: queryWithParams("/api/v1/sales", map[string]string{
+			"scope": "recognized", "status": "issued", "from": report.Filter.PeriodStart, "to": report.Filter.PeriodEnd, "date_basis": report.Filter.DateBasis,
+		})},
+		{Action: "list_expenses", Method: http.MethodGet, Href: queryWithParams("/api/v1/expenses", map[string]string{
+			"status": "approved", "from": report.Filter.PeriodStart, "to": report.Filter.PeriodEnd,
+		})},
+		{Action: "list_payments", Method: http.MethodGet, Href: queryWithParams("/api/v1/payments", map[string]string{
+			"from": report.Filter.PeriodStart, "to": report.Filter.PeriodEnd, "time_zone": report.Filter.TimeZone,
+		})},
+		{Action: "list_outstanding_payables", Method: http.MethodGet, Href: queryWithParams("/api/v1/payables/outstanding", map[string]string{
+			"from": report.Filter.PeriodStart, "to": report.Filter.PeriodEnd,
+		})},
+		{Action: "list_open_purchase_orders", Method: http.MethodGet, Href: queryWithParams("/api/v1/purchase-orders", map[string]string{
+			"status": "issued", "from": report.Filter.PeriodStart, "to": report.Filter.PeriodEnd,
+		})},
 	}
 	if actor.CanExport() {
 		actions = append(actions, actionJSON{Action: "preview_accountant_export", Method: http.MethodPost, Href: "/api/v1/exports/preview"})
@@ -334,6 +419,194 @@ func (s *Server) apiDashboard(w http.ResponseWriter, r *http.Request, actor part
 	})
 }
 
+func (s *Server) apiPaymentActivity(w http.ResponseWriter, r *http.Request, actor party.Actor) {
+	activity, err := s.dashboard.ListPaymentActivity(r.Context(), actor, paymentActivityFilterFromRequest(r))
+	if err != nil {
+		s.writeServiceError(w, r, actor, "", err)
+		return
+	}
+	payload := toPaymentActivityJSON(activity)
+	webURL := queryWithParams("/payments", map[string]string{
+		"direction": activity.Filter.Direction, "from": activity.Filter.PeriodStart, "to": activity.Filter.PeriodEnd, "time_zone": activity.Filter.TimeZone,
+	})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"payment_activity": payload,
+		"web_url":          webURL,
+		"next_actions": []actionJSON{
+			{Action: "get_dashboard", Method: http.MethodGet, Href: queryWithParams("/api/v1/dashboard", map[string]string{
+				"from": activity.Filter.PeriodStart, "to": activity.Filter.PeriodEnd, "time_zone": activity.Filter.TimeZone,
+			})},
+		},
+	})
+}
+
+func toDashboardMetadataJSON(m accounting.DashboardMetadata) dashboardMetadataJSON {
+	return dashboardMetadataJSON{
+		CompanyID:        m.CompanyID,
+		CompanyLegalName: m.CompanyLegalName,
+		CompanyTaxID:     m.CompanyTaxID,
+		Currency:         m.Currency,
+		AsOfDate:         m.AsOfDate,
+		SourceTimestamp:  m.SourceTimestamp.UTC().Format("2006-01-02T15:04:05Z"),
+		SourceRevision:   m.SourceRevision,
+	}
+}
+
+func toDashboardCashJSON(c accounting.DashboardCashMeasure, currency, incomingURL, outgoingURL, netURL string) dashboardCashJSON {
+	return dashboardCashJSON{
+		DateBasis:                    c.DateBasis,
+		IsBankBalance:                false,
+		IncomingCount:                c.IncomingCount,
+		IncomingCash:                 formatSatang(c.IncomingCashSatang),
+		IncomingConfirmedWithholding: formatSatang(c.IncomingConfirmedWithholdingSatang),
+		IncomingWebURL:               incomingURL,
+		OutgoingCount:                c.OutgoingCount,
+		OutgoingCash:                 formatSatang(c.OutgoingCashSatang),
+		OutgoingConfirmedWithholding: formatSatang(c.OutgoingConfirmedWithholdingSatang),
+		OutgoingWebURL:               outgoingURL,
+		PaymentAllocationCount:       c.PaymentAllocationCount,
+		NetCashMovement:              formatSatang(c.NetCashMovementSatang),
+		ConfirmedWithholdingCount:    c.ConfirmedWithholdingCount,
+		ConfirmedWithholding:         formatSatang(c.ConfirmedWithholdingSatang),
+		Currency:                     currency,
+		WebURL:                       netURL,
+	}
+}
+
+func toDashboardBalanceJSON(b accounting.DashboardBalanceMeasure, currency, webURL string, includeAdjustments bool) dashboardBalanceJSON {
+	signed := ""
+	if includeAdjustments {
+		signed = formatSatang(b.SignedAdjustmentsSatang)
+	}
+	return dashboardBalanceJSON{
+		DateBasis:              b.DateBasis,
+		DocumentStates:         b.DocumentStates,
+		DocumentTypes:          b.DocumentTypes,
+		DocumentCount:          b.DocumentCount,
+		OpenDocumentCount:      b.OpenDocumentCount,
+		Gross:                  formatSatang(b.GrossSatang),
+		CashSettled:            formatSatang(b.CashSettledSatang),
+		ExpectedWithholding:    formatSatang(b.ExpectedWithholdingSatang),
+		ConfirmedWithholding:   formatSatang(b.ConfirmedWithholdingSatang),
+		OutstandingCash:        formatSatang(b.OutstandingCashSatang),
+		OutstandingWithholding: formatSatang(b.OutstandingWithholdingSatang),
+		OutstandingTotal:       formatSatang(b.OutstandingTotalSatang),
+		SignedAdjustments:      signed,
+		NetAfterAdjustments:    formatSatang(b.NetAfterAdjustmentsSatang),
+		Currency:               currency,
+		WebURL:                 webURL,
+	}
+}
+
+func toPaymentActivityJSON(activity accounting.PaymentActivity) paymentActivityJSON {
+	rows := make([]paymentActivityRowJSON, len(activity.Items))
+	for i, item := range activity.Items {
+		webURL, docType, docURL := paymentActivityWebURL(item)
+		rows[i] = paymentActivityRowJSON{
+			PaymentID:         item.PaymentID,
+			ReversedPaymentID: item.ReversedPaymentID,
+			PaymentDate:       item.PaymentDate,
+			Direction:         item.Direction,
+			Method:            item.Method,
+			DocumentType:      docType,
+			DocumentID:        item.DocumentID,
+			DocumentNumber:    item.DocumentNumber,
+			Cash:              formatSatang(item.CashSatang),
+			Withholding:       formatSatang(item.WithholdingSatang),
+			PaymentReference:  item.PaymentReference,
+			WebURL:            webURL,
+			DocumentWebURL:    docURL,
+		}
+	}
+	incomingURL := queryWithParams("/payments", map[string]string{
+		"direction": "incoming", "from": activity.Filter.PeriodStart, "to": activity.Filter.PeriodEnd, "time_zone": activity.Filter.TimeZone,
+	})
+	outgoingURL := queryWithParams("/payments", map[string]string{
+		"direction": "outgoing", "from": activity.Filter.PeriodStart, "to": activity.Filter.PeriodEnd, "time_zone": activity.Filter.TimeZone,
+	})
+	netURL := queryWithParams("/payments", map[string]string{
+		"from": activity.Filter.PeriodStart, "to": activity.Filter.PeriodEnd, "time_zone": activity.Filter.TimeZone,
+	})
+	return paymentActivityJSON{
+		Metadata:    toDashboardMetadataJSON(activity.Metadata),
+		Filter:      activity.Filter,
+		Summary:     toDashboardCashJSON(activity.Summary, activity.Metadata.Currency, incomingURL, outgoingURL, netURL),
+		Items:       rows,
+		Disclaimers: activity.Disclaimers,
+	}
+}
+
+func toDashboardQueuesJSON(queues accounting.DashboardQueues, links dashboardLinksJSON) dashboardQueuesJSON {
+	draftItems := make([]dashboardDraftJSON, len(queues.Drafts.Items))
+	for i, item := range queues.Drafts.Items {
+		draftItems[i] = dashboardDraftJSON{
+			RecordType: item.RecordType, ID: item.ID, DocumentNumber: item.DocumentNumber,
+			CounterpartyName: item.CounterpartyName, DocumentDate: item.DocumentDate,
+			Status: item.Status, Gross: formatSatang(item.GrossSatang), WebURL: recordWebURL(item.RecordType, item.ID),
+		}
+	}
+	reviewItems := make([]dashboardExpenseItemJSON, len(queues.ExpensesAwaitingReview.Items))
+	for i, item := range queues.ExpensesAwaitingReview.Items {
+		reviewItems[i] = dashboardExpenseItemJSON{
+			ID: item.ID, SupplierDocumentNumber: item.SupplierDocumentNumber, SupplierName: item.SupplierName,
+			DocumentDate: item.DocumentDate, Gross: formatSatang(item.GrossSatang), WebURL: recordWebURL("expense", item.ID),
+		}
+	}
+	overdueItems := make([]dashboardOverdueItemJSON, len(queues.OverdueInvoices.Items))
+	for i, item := range queues.OverdueInvoices.Items {
+		overdueItems[i] = dashboardOverdueItemJSON{
+			ID: item.ID, DocumentNumber: item.DocumentNumber, CustomerName: item.CustomerName,
+			DocumentDate: item.DocumentDate, DueDate: item.DueDate, DaysOverdue: item.DaysOverdue,
+			Gross: formatSatang(item.GrossSatang), Outstanding: formatSatang(item.OutstandingSatang), WebURL: recordWebURL("invoice", item.ID),
+		}
+	}
+	var exportsQueue *dashboardExportQueueJSON
+	if queues.RecentExports != nil {
+		items := make([]dashboardExportItemJSON, len(queues.RecentExports.Items))
+		for i, item := range queues.RecentExports.Items {
+			escaped := url.PathEscape(item.ID)
+			contentURL := ""
+			if item.CanDownload {
+				contentURL = "/api/v1/exports/" + escaped + "/content"
+			}
+			items[i] = dashboardExportItemJSON{
+				ID: item.ID, Status: item.Status, PeriodStart: item.PeriodStart, PeriodEnd: item.PeriodEnd,
+				DateBasis: item.DateBasis, Filename: item.Filename,
+				CreatedAt: item.CreatedAt.UTC().Format("2006-01-02T15:04:05Z"),
+				ExpiresAt: item.ExpiresAt.UTC().Format("2006-01-02T15:04:05Z"),
+				Expired:   item.Expired, WebURL: "/exports/" + escaped, ContentURL: contentURL,
+			}
+		}
+		exportsQueue = &dashboardExportQueueJSON{
+			TotalCount: queues.RecentExports.TotalCount,
+			WebURL:     links.Exports,
+			Items:      items,
+		}
+	}
+	return dashboardQueuesJSON{
+		AsOfDate: queues.AsOfDate,
+		Drafts: dashboardDraftQueueJSON{
+			TotalCount: queues.Drafts.TotalCount, ExpenseCount: queues.Drafts.ExpenseCount,
+			PurchaseOrderCount: queues.Drafts.PurchaseOrderCount, SalesCount: queues.Drafts.SalesCount,
+			Items: draftItems,
+		},
+		ExpensesAwaitingReview: dashboardExpenseQueueJSON{
+			TotalCount: queues.ExpensesAwaitingReview.TotalCount,
+			TotalGross: formatSatang(queues.ExpensesAwaitingReview.TotalGrossSatang),
+			WebURL:     links.SubmittedExpenses,
+			Items:      reviewItems,
+		},
+		OverdueInvoices: dashboardOverdueQueueJSON{
+			TotalCount:       queues.OverdueInvoices.TotalCount,
+			TotalOutstanding: formatSatang(queues.OverdueInvoices.TotalOutstandingSatang),
+			Note:             "Supplier bills do not record due dates in the MVP; review unpaid bills on /payables/outstanding.",
+			WebURL:           links.CompanyWideIssuedInvoices,
+			Items:            overdueItems,
+		},
+		RecentExports: exportsQueue,
+	}
+}
+
 func toDashboardJSON(report accounting.Dashboard, links dashboardLinksJSON) dashboardJSON {
 	summary := make([]dashboardSummaryRowJSON, len(report.ExportSummary))
 	for i, row := range report.ExportSummary {
@@ -350,60 +623,10 @@ func toDashboardJSON(report accounting.Dashboard, links dashboardLinksJSON) dash
 			OutgoingCash: formatSatang(b.OutgoingCashSatang), NetCashMovement: formatSatang(b.NetCashMovementSatang),
 		}
 	}
-	draftItems := make([]dashboardDraftJSON, len(report.Queues.Drafts.Items))
-	for i, item := range report.Queues.Drafts.Items {
-		draftItems[i] = dashboardDraftJSON{
-			RecordType: item.RecordType, ID: item.ID, DocumentNumber: item.DocumentNumber,
-			CounterpartyName: item.CounterpartyName, DocumentDate: item.DocumentDate,
-			Status: item.Status, Gross: formatSatang(item.GrossSatang), WebURL: item.WebURL,
-		}
-	}
-	reviewItems := make([]dashboardExpenseItemJSON, len(report.Queues.ExpensesAwaitingReview.Items))
-	for i, item := range report.Queues.ExpensesAwaitingReview.Items {
-		reviewItems[i] = dashboardExpenseItemJSON{
-			ID: item.ID, SupplierDocumentNumber: item.SupplierDocumentNumber, SupplierName: item.SupplierName,
-			DocumentDate: item.DocumentDate, Gross: formatSatang(item.GrossSatang), WebURL: item.WebURL,
-		}
-	}
-	overdueItems := make([]dashboardOverdueItemJSON, len(report.Queues.OverdueInvoices.Items))
-	for i, item := range report.Queues.OverdueInvoices.Items {
-		overdueItems[i] = dashboardOverdueItemJSON{
-			ID: item.ID, DocumentNumber: item.DocumentNumber, CustomerName: item.CustomerName,
-			DocumentDate: item.DocumentDate, DueDate: item.DueDate, DaysOverdue: item.DaysOverdue,
-			Gross: formatSatang(item.GrossSatang), Outstanding: formatSatang(item.OutstandingSatang), WebURL: item.WebURL,
-		}
-	}
-	var exportsQueue *dashboardExportQueueJSON
-	if report.Queues.RecentExports != nil {
-		items := make([]dashboardExportItemJSON, len(report.Queues.RecentExports.Items))
-		for i, item := range report.Queues.RecentExports.Items {
-			contentURL := ""
-			if item.CanDownload {
-				contentURL = "/api/v1/exports/" + item.ID + "/content"
-			}
-			items[i] = dashboardExportItemJSON{
-				ID: item.ID, Status: item.Status, PeriodStart: item.PeriodStart, PeriodEnd: item.PeriodEnd,
-				DateBasis: item.DateBasis, Filename: item.Filename,
-				CreatedAt: item.CreatedAt.UTC().Format("2006-01-02T15:04:05Z"),
-				ExpiresAt: item.ExpiresAt.UTC().Format("2006-01-02T15:04:05Z"),
-				Expired:   item.Expired, WebURL: item.WebURL, ContentURL: contentURL,
-			}
-		}
-		exportsQueue = &dashboardExportQueueJSON{
-			TotalCount: report.Queues.RecentExports.TotalCount,
-			WebURL:     links.Exports,
-			Items:      items,
-		}
-	}
 	m := report.Measures
 	return dashboardJSON{
-		Metadata: dashboardMetadataJSON{
-			CompanyID: report.Metadata.CompanyID, CompanyLegalName: report.Metadata.CompanyLegalName,
-			CompanyTaxID: report.Metadata.CompanyTaxID, Currency: report.Metadata.Currency,
-			AsOfDate: report.Metadata.AsOfDate, SourceTimestamp: report.Metadata.SourceTimestamp.UTC().Format("2006-01-02T15:04:05Z"),
-			SourceRevision: report.Metadata.SourceRevision,
-		},
-		Filter: report.Filter,
+		Metadata: toDashboardMetadataJSON(report.Metadata),
+		Filter:   report.Filter,
 		Measures: dashboardMeasuresJSON{
 			IssuedSales: dashboardSalesJSON{
 				DateBasis: m.IssuedSales.DateBasis, DocumentStates: m.IssuedSales.DocumentStates,
@@ -421,40 +644,9 @@ func toDashboardJSON(report accounting.Dashboard, links dashboardLinksJSON) dash
 				ExpectedWithholding: formatSatang(m.ApprovedExpenses.ExpectedWithholdingSatang),
 				Currency:            report.Metadata.Currency, WebURL: links.ApprovedExpenses,
 			},
-			CashMovement: dashboardCashJSON{
-				DateBasis: m.CashMovement.DateBasis, IsBankBalance: false,
-				IncomingCount: m.CashMovement.IncomingCount, IncomingCash: formatSatang(m.CashMovement.IncomingCashSatang),
-				IncomingConfirmedWithholding: formatSatang(m.CashMovement.IncomingConfirmedWithholdingSatang),
-				OutgoingCount:                m.CashMovement.OutgoingCount, OutgoingCash: formatSatang(m.CashMovement.OutgoingCashSatang),
-				OutgoingConfirmedWithholding: formatSatang(m.CashMovement.OutgoingConfirmedWithholdingSatang),
-				PaymentAllocationCount:       m.CashMovement.PaymentAllocationCount,
-				NetCashMovement:              formatSatang(m.CashMovement.NetCashMovementSatang),
-				ConfirmedWithholdingCount:    m.CashMovement.ConfirmedWithholdingCount,
-				ConfirmedWithholding:         formatSatang(m.CashMovement.ConfirmedWithholdingSatang),
-				Currency:                     report.Metadata.Currency, WebURL: links.Payables,
-			},
-			OutstandingReceivables: dashboardBalanceJSON{
-				DateBasis: m.OutstandingReceivables.DateBasis, DocumentStates: m.OutstandingReceivables.DocumentStates,
-				DocumentCount: m.OutstandingReceivables.DocumentCount, OpenDocumentCount: m.OutstandingReceivables.OpenDocumentCount,
-				Gross: formatSatang(m.OutstandingReceivables.GrossSatang), CashSettled: formatSatang(m.OutstandingReceivables.CashSettledSatang),
-				ExpectedWithholding:    formatSatang(m.OutstandingReceivables.ExpectedWithholdingSatang),
-				ConfirmedWithholding:   formatSatang(m.OutstandingReceivables.ConfirmedWithholdingSatang),
-				OutstandingCash:        formatSatang(m.OutstandingReceivables.OutstandingCashSatang),
-				OutstandingWithholding: formatSatang(m.OutstandingReceivables.OutstandingWithholdingSatang),
-				OutstandingTotal:       formatSatang(m.OutstandingReceivables.OutstandingTotalSatang),
-				Currency:               report.Metadata.Currency, WebURL: links.InvoiceReceivables,
-			},
-			OutstandingPayables: dashboardBalanceJSON{
-				DateBasis: m.OutstandingPayables.DateBasis, DocumentStates: m.OutstandingPayables.DocumentStates,
-				DocumentCount: m.OutstandingPayables.DocumentCount, OpenDocumentCount: m.OutstandingPayables.OpenDocumentCount,
-				Gross: formatSatang(m.OutstandingPayables.GrossSatang), CashSettled: formatSatang(m.OutstandingPayables.CashSettledSatang),
-				ExpectedWithholding:    formatSatang(m.OutstandingPayables.ExpectedWithholdingSatang),
-				ConfirmedWithholding:   formatSatang(m.OutstandingPayables.ConfirmedWithholdingSatang),
-				OutstandingCash:        formatSatang(m.OutstandingPayables.OutstandingCashSatang),
-				OutstandingWithholding: formatSatang(m.OutstandingPayables.OutstandingWithholdingSatang),
-				OutstandingTotal:       formatSatang(m.OutstandingPayables.OutstandingTotalSatang),
-				Currency:               report.Metadata.Currency, WebURL: links.OutstandingPayables,
-			},
+			CashMovement:           toDashboardCashJSON(m.CashMovement, report.Metadata.Currency, links.IncomingPayments, links.OutgoingPayments, links.NetCashPayments),
+			OutstandingReceivables: toDashboardBalanceJSON(m.OutstandingReceivables, report.Metadata.Currency, links.InvoiceReceivables, true),
+			OutstandingPayables:    toDashboardBalanceJSON(m.OutstandingPayables, report.Metadata.Currency, links.OutstandingPayables, false),
 			OpenPurchaseCommitments: dashboardCommitmentJSON{
 				DateBasis: m.OpenPurchaseCommitments.DateBasis, DocumentStates: m.OpenPurchaseCommitments.DocumentStates,
 				ExcludedFromExpenses: m.OpenPurchaseCommitments.ExcludedFromExpenses,
@@ -466,28 +658,7 @@ func toDashboardJSON(report accounting.Dashboard, links dashboardLinksJSON) dash
 		},
 		ExportSummary: summary,
 		Trend:         dashboardTrendJSON{Granularity: report.Trend.Granularity, Buckets: buckets},
-		Queues: dashboardQueuesJSON{
-			AsOfDate: report.Queues.AsOfDate,
-			Drafts: dashboardDraftQueueJSON{
-				TotalCount: report.Queues.Drafts.TotalCount, ExpenseCount: report.Queues.Drafts.ExpenseCount,
-				PurchaseOrderCount: report.Queues.Drafts.PurchaseOrderCount, SalesCount: report.Queues.Drafts.SalesCount,
-				Items: draftItems,
-			},
-			ExpensesAwaitingReview: dashboardExpenseQueueJSON{
-				TotalCount: report.Queues.ExpensesAwaitingReview.TotalCount,
-				TotalGross: formatSatang(report.Queues.ExpensesAwaitingReview.TotalGrossSatang),
-				WebURL:     links.SubmittedExpenses,
-				Items:      reviewItems,
-			},
-			OverdueInvoices: dashboardOverdueQueueJSON{
-				TotalCount:       report.Queues.OverdueInvoices.TotalCount,
-				TotalOutstanding: formatSatang(report.Queues.OverdueInvoices.TotalOutstandingSatang),
-				Note:             "Supplier bills do not record due dates in the MVP; review unpaid bills on /payables/outstanding.",
-				WebURL:           links.CompanyWideIssuedInvoices,
-				Items:            overdueItems,
-			},
-			RecentExports: exportsQueue,
-		},
-		Disclaimers: report.Disclaimers,
+		Queues:        toDashboardQueuesJSON(report.Queues, links),
+		Disclaimers:   report.Disclaimers,
 	}
 }

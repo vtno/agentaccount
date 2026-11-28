@@ -32,7 +32,7 @@
   <strong>Reporting definitions and exclusions</strong>
   <ul>
     {{range .Dashboard.Disclaimers}}<li>{{.}}</li>{{end}}
-    {{if .Dashboard.SalesBasisNote}}<li>Sales measures currently use tax date where present; approved expenses remain on supplier document date, and linked document lists filter on document date.</li>{{end}}
+    {{if .Dashboard.SalesBasisNote}}<li>Sales measures currently use tax date where present; approved expenses remain on supplier document date, and linked expense lists filter on document date.</li>{{end}}
   </ul>
   <p class="small muted">As of {{.Dashboard.AsOfDate}} · source snapshot {{.Dashboard.SourceTimestamp}} · revision {{.Dashboard.SourceRevision}}</p>
 </section>
@@ -47,7 +47,7 @@
       <div class="dashboard-row"><span>VAT</span><span>{{.Dashboard.Sales.VAT}} THB</span></div>
       <div class="dashboard-row"><span>Expected WHT</span><span>{{.Dashboard.Sales.ExpectedWithholding}} THB</span></div>
     </div>
-    <a class="metric-link" href="{{.Dashboard.Links.IssuedSales}}">View issued sales</a>
+    <a class="metric-link" href="{{.Dashboard.Links.IssuedSales}}">View issued sales &amp; adjustments</a>
   </section>
 
   <section class="card" id="metric-approved-expenses">
@@ -71,8 +71,8 @@
       <div class="dashboard-row"><span>Confirmed WHT ({{.Dashboard.Cash.ConfirmedWithholdingCount}})</span><span>{{.Dashboard.Cash.ConfirmedWithholding}} THB</span></div>
     </div>
     <div class="button-row">
-      <a class="metric-link" href="{{.Dashboard.Links.InvoiceReceivables}}">Customer invoices</a>
-      <a class="metric-link" href="{{.Dashboard.Links.Payables}}">Supplier payables</a>
+      <a class="metric-link" href="{{.Dashboard.Links.IncomingPayments}}">Incoming payments</a>
+      <a class="metric-link" href="{{.Dashboard.Links.OutgoingPayments}}">Outgoing payments</a>
     </div>
   </section>
 
@@ -84,20 +84,22 @@
       <div class="dashboard-row"><span>Incoming confirmed WHT</span><span>{{.Dashboard.Cash.IncomingConfirmedWithholding}} THB</span></div>
       <div class="dashboard-row"><span>Outgoing confirmed WHT</span><span>{{.Dashboard.Cash.OutgoingConfirmedWithholding}} THB</span></div>
     </div>
-    {{if .Dashboard.ShowExports}}<a class="metric-link" href="{{.Dashboard.Links.Exports}}">Open accountant export</a>{{else}}<a class="metric-link" href="{{.Dashboard.Links.Payables}}">View payment history</a>{{end}}
+    <a class="metric-link" href="{{.Dashboard.Links.NetCashPayments}}">View cash &amp; reversal allocations</a>
   </section>
 </div>
 
 <div class="dashboard-grid" id="dashboard-balances">
   <section class="card" id="metric-receivables">
-    <div class="small muted">Outstanding receivables · {{.Dashboard.Receivables.DateBasis}} · period issued sales</div>
+    <div class="small muted">Outstanding invoice receivables · {{.Dashboard.Receivables.DateBasis}} · issued invoices</div>
     <div class="metric">{{.Dashboard.Receivables.OutstandingTotal}} THB</div>
     <div class="dashboard-breakdown small">
-      <div class="dashboard-row"><span>Open invoices / period sales</span><span>{{.Dashboard.Receivables.OpenDocumentCount}} / {{.Dashboard.Receivables.DocumentCount}}</span></div>
+      <div class="dashboard-row"><span>Open invoices / period invoices</span><span>{{.Dashboard.Receivables.OpenDocumentCount}} / {{.Dashboard.Receivables.DocumentCount}}</span></div>
       <div class="dashboard-row"><span>Cash received</span><span>{{.Dashboard.Receivables.CashSettled}} THB</span></div>
       <div class="dashboard-row"><span>Expected vs confirmed WHT</span><span>{{.Dashboard.Receivables.ExpectedWithholding}} / {{.Dashboard.Receivables.ConfirmedWithholding}} THB</span></div>
       <div class="dashboard-row"><span>Outstanding cash</span><span>{{.Dashboard.Receivables.OutstandingCash}} THB</span></div>
       <div class="dashboard-row"><span>Outstanding WHT</span><span>{{.Dashboard.Receivables.OutstandingWithholding}} THB</span></div>
+      <div class="dashboard-row"><span>Period signed CN/DN adjustments</span><span>{{.Dashboard.Receivables.SignedAdjustments}} THB</span></div>
+      <div class="dashboard-row"><span>Export-reconciled net (after CN/DN)</span><span><strong>{{.Dashboard.Receivables.NetAfterAdjustments}} THB</strong></span></div>
     </div>
     <a class="metric-link" href="{{.Dashboard.Links.InvoiceReceivables}}">Open issued invoices</a>
   </section>
@@ -187,7 +189,7 @@
   <div class="dashboard-grid">
     <section class="card" id="queue-drafts">
       <h3>Drafts ({{.Dashboard.Queues.Drafts.TotalCount}})</h3>
-      <p class="small muted"><a href="/expenses?status=draft">{{.Dashboard.Queues.Drafts.ExpenseCount}} expenses</a> · <a href="/purchases?status=draft">{{.Dashboard.Queues.Drafts.PurchaseOrderCount}} purchase orders</a> · <a href="/sales?status=draft">{{.Dashboard.Queues.Drafts.SalesCount}} sales documents</a></p>
+      <p class="small muted"><a href="{{.Dashboard.Links.DraftExpenses}}">{{.Dashboard.Queues.Drafts.ExpenseCount}} expenses</a> · <a href="{{.Dashboard.Links.DraftPurchases}}">{{.Dashboard.Queues.Drafts.PurchaseOrderCount}} purchase orders</a> · <a href="{{.Dashboard.Links.DraftSales}}">{{.Dashboard.Queues.Drafts.SalesCount}} sales documents</a></p>
       {{if .Dashboard.Queues.Drafts.Items}}
       <div class="table-wrap dashboard-table">
         <table>

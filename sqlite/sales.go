@@ -81,10 +81,15 @@ func (s *Store) ListSales(ctx context.Context, companyID string, filter accounti
 	page := accounting.SalesPage{Page: filter.Page, PageSize: filter.PageSize}
 	where := ` FROM sales_documents WHERE company_id = ?`
 	args := []any{companyID}
-	if filter.Type != nil {
+	switch {
+	case filter.Type != nil:
 		where += ` AND type = ?`
 		args = append(args, string(*filter.Type))
-	} else {
+	case filter.Scope == "recognized":
+		where += ` AND type IN ('invoice', 'credit_note', 'debit_note') AND (type = 'invoice' OR EXISTS (
+			SELECT 1 FROM sales_document_relations r WHERE r.company_id = sales_documents.company_id AND r.source_document_id = sales_documents.id AND r.relation_type = 'adjusts'))`
+	case filter.Scope == "all":
+	default:
 		where += ` AND type IN ('quotation', 'invoice')`
 	}
 	if filter.Status != nil {
@@ -99,12 +104,16 @@ func (s *Store) ListSales(ctx context.Context, companyID string, filter accounti
 		where += ` AND project_id = ?`
 		args = append(args, filter.Project)
 	}
+	dateColumn := `document_date`
+	if filter.DateBasis == "tax_date" {
+		dateColumn = `CASE WHEN tax_date <> '' THEN tax_date ELSE document_date END`
+	}
 	if filter.From != nil {
-		where += ` AND document_date >= ?`
+		where += ` AND ` + dateColumn + ` >= ?`
 		args = append(args, dateString(*filter.From))
 	}
 	if filter.To != nil {
-		where += ` AND document_date <= ?`
+		where += ` AND ` + dateColumn + ` <= ?`
 		args = append(args, dateString(*filter.To))
 	}
 	if filter.Query != "" {
@@ -112,8 +121,14 @@ func (s *Store) ListSales(ctx context.Context, companyID string, filter accounti
 		where += ` AND (instr(lower(id), ?) > 0 OR instr(lower(number), ?) > 0 OR instr(lower(customer_legal_name), ?) > 0 OR instr(lower(reference), ?) > 0 OR instr(lower(project_id), ?) > 0)`
 		args = append(args, query, query, query, query, query)
 	}
+	sumColumn := func(column string) string {
+		if filter.Scope == "recognized" {
+			return fmt.Sprintf("COALESCE(SUM(CASE WHEN type = 'credit_note' THEN -%s ELSE %s END), 0)", column, column)
+		}
+		return fmt.Sprintf("COALESCE(SUM(%s), 0)", column)
+	}
 	var subtotal, discount, base, vat, gross, withholding, net int64
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(subtotal_satang), 0), COALESCE(SUM(discount_satang), 0), COALESCE(SUM(taxable_base_satang), 0), COALESCE(SUM(vat_satang), 0), COALESCE(SUM(gross_satang), 0), COALESCE(SUM(withholding_satang), 0), COALESCE(SUM(net_satang), 0)`+where, args...).Scan(
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*), `+sumColumn("subtotal_satang")+`, `+sumColumn("discount_satang")+`, `+sumColumn("taxable_base_satang")+`, `+sumColumn("vat_satang")+`, `+sumColumn("gross_satang")+`, `+sumColumn("withholding_satang")+`, `+sumColumn("net_satang")+where, args...).Scan(
 		&page.Total, &subtotal, &discount, &base, &vat, &gross, &withholding, &net)
 	if err != nil {
 		return page, err
@@ -121,7 +136,7 @@ func (s *Store) ListSales(ctx context.Context, companyID string, filter accounti
 	page.Totals = sales.Totals{Subtotal: money.THB(subtotal), Discount: money.THB(discount), TaxableBase: money.THB(base), VAT: money.THB(vat), Gross: money.THB(gross), Withholding: money.THB(withholding), Net: money.THB(net)}
 	page.TotalPages = (page.Total + page.PageSize - 1) / page.PageSize
 	orders := map[string]string{
-		"document_date_desc": `document_date DESC, id ASC`, "document_date_asc": `document_date ASC, id ASC`,
+		"document_date_desc": dateColumn + ` DESC, id ASC`, "document_date_asc": dateColumn + ` ASC, id ASC`,
 		"customer_asc": `customer_legal_name ASC, id ASC`, "gross_asc": `gross_satang ASC, id ASC`, "gross_desc": `gross_satang DESC, id ASC`,
 	}
 	queryArgs := append(append([]any(nil), args...), filter.PageSize, (filter.Page-1)*filter.PageSize)
