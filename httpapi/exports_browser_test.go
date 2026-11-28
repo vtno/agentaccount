@@ -19,6 +19,7 @@ import (
 	"agentaccount/xlsxexport"
 
 	cdpbrowser "github.com/chromedp/cdproto/browser"
+	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/chromedp"
 	"github.com/xuri/excelize/v2"
 )
@@ -181,6 +182,135 @@ func TestRealBrowserAccountantExportWorkflowCSRFAndRoleDenial(t *testing.T) {
 	run(chromedp.Navigate(server.URL+"/expenses"), chromedp.WaitVisible(".nav-footer button[type=submit]"), chromedp.Click(".nav-footer button[type=submit]"), chromedp.WaitVisible("#identity"))
 	login("demo-preparer")
 	run(chromedp.Navigate(server.URL+"/exports"), chromedp.Poll(`document.body.innerText.includes('An owner or accountant role is required')`, nil))
+}
+
+func TestRealBrowserAccountantExportDuplicateSubmitAndIdempotentRetry(t *testing.T) {
+	handler := testServer(t)
+	createRequests := make(chan int, 8)
+	releaseFirst := make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(releaseFirst) }) }
+	var requestsMu sync.Mutex
+	requestCount := 0
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.Method == http.MethodPost && request.URL.Path == "/exports" {
+			requestsMu.Lock()
+			requestCount++
+			number := requestCount
+			requestsMu.Unlock()
+			createRequests <- number
+			if number == 1 {
+				<-releaseFirst
+			}
+		}
+		handler.ServeHTTP(writer, request)
+	}))
+	t.Cleanup(server.Close)
+	t.Cleanup(release)
+	countRequests := func() int {
+		requestsMu.Lock()
+		defer requestsMu.Unlock()
+		return requestCount
+	}
+	_, run := newPurchaseDraftBrowser(t)
+	run(chromedp.Navigate(server.URL+"/login"), chromedp.WaitVisible("#identity"), chromedp.SetValue("#identity", "demo-owner"),
+		chromedp.Click("button[type=submit]"), chromedp.WaitVisible("#expense-results"))
+	run(chromedp.Navigate(server.URL+"/exports"), chromedp.WaitVisible("#export-builder"))
+	var key string
+	run(chromedp.Value(`#export-builder input[name="idempotency_key"]`, &key), chromedp.Evaluate(`
+		window.exportSubmitEvents = [];
+		window.exportRetryBody = new URLSearchParams(new FormData(document.querySelector('#export-builder')));
+		document.querySelector('#export-builder').addEventListener('submit', event => {
+			window.exportSubmitEvents.push(event.defaultPrevented);
+		}, true);
+	`, nil))
+	if key == "" {
+		t.Fatal("export form has no idempotency key")
+	}
+	run(chromedp.Click("#create-export"))
+	run(chromedp.ActionFunc(func(ctx context.Context) error {
+		select {
+		case number := <-createRequests:
+			if number != 1 {
+				return fmt.Errorf("first create request number = %d", number)
+			}
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}))
+	var pending struct {
+		Events   []bool `json:"events"`
+		Busy     bool   `json:"busy"`
+		Disabled bool   `json:"disabled"`
+		Status   string `json:"status"`
+	}
+	run(chromedp.Evaluate(`({
+		events: window.exportSubmitEvents,
+		busy: document.querySelector('#export-builder').getAttribute('aria-busy') === 'true',
+		disabled: document.querySelector('#create-export').disabled,
+		status: document.querySelector('#export-create-pending').textContent
+	})`, &pending))
+	if len(pending.Events) != 1 || pending.Events[0] || !pending.Busy || !pending.Disabled || pending.Status != "Generating XLSX…" {
+		t.Fatalf("export pending state = %+v", pending)
+	}
+	run(chromedp.Evaluate(`document.querySelector('#export-builder').requestSubmit(document.querySelector('#create-export'))`, nil))
+	var duplicateEvents []bool
+	run(chromedp.Evaluate(`window.exportSubmitEvents`, &duplicateEvents))
+	if len(duplicateEvents) != 2 || duplicateEvents[0] || !duplicateEvents[1] || countRequests() != 1 {
+		t.Fatalf("duplicate export submissions = %v, HTTP requests = %d", duplicateEvents, countRequests())
+	}
+
+	release()
+	run(chromedp.WaitVisible("#export-result"), chromedp.WaitVisible("#download-xlsx"))
+	var jobURL string
+	run(chromedp.Location(&jobURL))
+	jobID := strings.TrimPrefix(jobURL, server.URL+"/exports/")
+	if jobID == "" || jobID == jobURL {
+		t.Fatalf("export job URL = %q", jobURL)
+	}
+	var retry struct {
+		Status int    `json:"status"`
+		Body   string `json:"body"`
+	}
+	run(chromedp.Evaluate(`(() => {
+		const request = new XMLHttpRequest();
+		request.open('POST', '/exports', false);
+		request.setRequestHeader('HX-Request', 'true');
+		request.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded;charset=UTF-8');
+		request.send(window.exportRetryBody);
+		return {status: request.status, body: request.responseText};
+	})()`, &retry))
+	if retry.Status != http.StatusOK || !strings.Contains(retry.Body, `id="download-xlsx"`) || !strings.Contains(retry.Body, jobID) || countRequests() != 2 {
+		t.Fatalf("same-key retry = status %d, HTTP requests %d, body %s", retry.Status, countRequests(), retry.Body)
+	}
+	run(chromedp.Navigate(jobURL), chromedp.WaitVisible("#export-result"))
+	var audit string
+	run(chromedp.Text(".audit", &audit))
+	for _, action := range []string{"export.create", "export.generate_started", "export.generated"} {
+		if strings.Count(audit, action) != 1 {
+			t.Fatalf("retry audit %s count = %d in %q", action, strings.Count(audit, action), audit)
+		}
+	}
+	if strings.Contains(audit, "export.failed") {
+		t.Fatalf("retry failed healthy export: %q", audit)
+	}
+}
+
+func TestRealBrowserAccountantExportNativeSubmission(t *testing.T) {
+	handler := testServer(t)
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+	_, run := newPurchaseDraftBrowser(t)
+	run(chromedp.Navigate(server.URL+"/login"), chromedp.WaitVisible("#identity"), chromedp.SetValue("#identity", "demo-owner"),
+		chromedp.Click("button[type=submit]"), chromedp.WaitVisible("#expense-results"))
+	run(emulation.SetScriptExecutionDisabled(true), chromedp.Navigate(server.URL+"/exports"), chromedp.WaitVisible("#export-builder"),
+		chromedp.Click("#create-export"), chromedp.WaitVisible("#export-result"), chromedp.WaitVisible("#download-xlsx"))
+	var location, audit string
+	run(chromedp.Location(&location), chromedp.Text(".audit", &audit))
+	if !strings.Contains(location, server.URL+"/exports/") || strings.Count(audit, "export.generated") != 1 {
+		t.Fatalf("native export location = %q, audit = %q", location, audit)
+	}
 }
 
 type interruptedExportJobs struct{ *sqlite.Store }

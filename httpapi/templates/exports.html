@@ -24,10 +24,10 @@
 <div id="export-workflow">
 <div class="page-header"><div><h1>Accountant XLSX export</h1><p class="muted">Company {{.Actor.CompanyID}} · all matching rows, independent of list pagination.</p></div></div>
 {{if .Error}}<div class="alert" role="alert">{{.Error}}</div>{{end}}
-<form method="post" action="/exports" id="export-builder" class="detail-stack" hx-post="/exports" hx-target="#export-workflow" hx-select="#export-workflow" hx-swap="outerHTML">
+<form method="post" action="/exports" id="export-builder" class="detail-stack" hx-post="/exports" hx-target="#export-workflow" hx-select="#export-workflow" hx-swap="outerHTML" data-pending-form data-pending-status="export-create-pending" aria-describedby="export-create-pending">
 <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="idempotency_key" value="{{.Key}}">
 {{template "export-form-fields" .}}
-<div class="button-row"><button class="button" id="preview-export" type="submit" formaction="/exports/preview" hx-post="/exports/preview" hx-include="closest form" hx-target="#export-workflow" hx-select="#export-workflow" hx-swap="outerHTML">Preview counts and reconciliation</button><button class="button button-primary" id="create-export" type="submit">Generate XLSX</button></div>
+<div class="button-row"><button class="button" id="preview-export" type="submit" formaction="/exports/preview" hx-post="/exports/preview" hx-include="closest form" hx-target="#export-workflow" hx-select="#export-workflow" hx-swap="outerHTML" hx-disabled-elt="this">Preview counts and reconciliation</button><button class="button button-primary" id="create-export" type="submit" data-pending-submit hx-disabled-elt="this">Generate XLSX</button><span class="muted" id="export-create-pending" role="status" aria-live="polite"></span></div>
 </form>
 {{if .ExportPreview}}<section class="draft-notice" id="export-reconciled"><strong>Preview reconciled for {{.ExportPreview.CompanyName}}</strong><br>Company tax ID {{.ExportPreview.CompanyTaxID}} · {{.ExportPreview.Filter.PeriodStart}} through {{.ExportPreview.Filter.PeriodEnd}} · {{.ExportPreview.Filter.TimeZone}}</section>{{end}}
 {{template "export-summary" .}}

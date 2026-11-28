@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -275,7 +276,68 @@ func TestAccountingExportQueuedReplayResumesExactlyOnce(t *testing.T) {
 	}
 }
 
-func TestAccountingExportRunningReplayTerminallyFailsWithoutRerendering(t *testing.T) {
+func TestAccountingExportConcurrentReplayReturnsRunningWithoutRerendering(t *testing.T) {
+	clock := &exportTestClock{now: time.Date(2026, 11, 15, 10, 0, 0, 0, time.UTC)}
+	jobs := newExportTestJobs()
+	renderStarted := make(chan struct{})
+	releaseRenderer := make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(releaseRenderer) }) }
+	t.Cleanup(release)
+	renders := 0
+	renderer := exportTestRenderer{render: func(_ context.Context, data accounting.ExportData) ([]byte, error) {
+		renders++
+		close(renderStarted)
+		<-releaseRenderer
+		return []byte("single-workbook"), data.Validate()
+	}}
+	service := accounting.NewAccountingExports(exportTestReader{data: validExportData()}, renderer, jobs, clock, &sequenceIDs{})
+	owner := party.Actor{UserID: "owner", CompanyID: "company-a", Role: party.RoleOwner}
+	filter := validExportData().Filter
+	type createResult struct {
+		job accounting.ExportJob
+		err error
+	}
+	firstResult := make(chan createResult, 1)
+	go func() {
+		job, err := service.Create(context.Background(), owner, filter, "active-export")
+		firstResult <- createResult{job: job, err: err}
+	}()
+	<-renderStarted
+
+	duplicate, err := service.Create(context.Background(), owner, filter, "active-export")
+	if err != nil || duplicate.ID == "" || duplicate.Status != accounting.ExportRunning {
+		t.Fatalf("active duplicate = %+v, %v", duplicate, err)
+	}
+	stored, err := jobs.ExportJob(context.Background(), owner.CompanyID, duplicate.ID)
+	if err != nil || stored.Status != accounting.ExportRunning || renders != 1 || len(jobs.events) != 2 || len(jobs.content) != 0 {
+		t.Fatalf("active duplicate side effects = stored %+v, renders %d, events %+v, content %q, %v", stored, renders, jobs.events, jobs.content, err)
+	}
+
+	release()
+	first := <-firstResult
+	if first.err != nil || first.job.ID != duplicate.ID || first.job.Status != accounting.ExportSucceeded {
+		t.Fatalf("original generation = %+v, %v", first.job, first.err)
+	}
+	stored, err = jobs.ExportJob(context.Background(), owner.CompanyID, first.job.ID)
+	if err != nil || stored.Status != accounting.ExportSucceeded || string(jobs.content) != "single-workbook" || renders != 1 {
+		t.Fatalf("completed generation = stored %+v, renders %d, content %q, %v", stored, renders, jobs.content, err)
+	}
+	if len(jobs.events) != 3 {
+		t.Fatalf("completed audit = %+v", jobs.events)
+	}
+	for index, action := range []string{"export.create", "export.generate_started", "export.generated"} {
+		if jobs.events[index].Action != action {
+			t.Fatalf("audit %d = %q, want %q", index, jobs.events[index].Action, action)
+		}
+	}
+	replayed, err := service.Create(context.Background(), owner, filter, "active-export")
+	if err != nil || replayed.Status != accounting.ExportSucceeded || replayed.ID != first.job.ID || renders != 1 || len(jobs.events) != 3 {
+		t.Fatalf("completed replay = %+v, renders %d, events %+v, %v", replayed, renders, jobs.events, err)
+	}
+}
+
+func TestAccountingExportAbandonedRunningReplayTerminallyFailsWithoutRerendering(t *testing.T) {
 	clock := &exportTestClock{now: time.Date(2026, 11, 15, 10, 0, 0, 0, time.UTC)}
 	jobs := newExportTestJobs()
 	jobs.failErr = errors.New("failure persistence unavailable")

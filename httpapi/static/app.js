@@ -9,7 +9,7 @@ document.addEventListener("submit", event => {
   if (!(form instanceof HTMLFormElement) || !form.hasAttribute("data-pending-form")) {
     return;
   }
-  if (form.id.startsWith("incoming-payment-") && !event.submitter?.hasAttribute("data-pending-submit")) {
+  if ((form.id.startsWith("incoming-payment-") || form.id === "export-builder") && !event.submitter?.hasAttribute("data-pending-submit")) {
     return;
   }
   if (form.dataset.pending === "true") {
@@ -38,7 +38,8 @@ document.addEventListener("submit", event => {
     "categories-create-form": "Creating category…",
     "payment-accounts-create-form": "Creating payment account…",
     "incoming-payment-form": "Recording incoming payment…",
-    "incoming-payment-reverse-form": "Appending incoming payment reversal…"
+    "incoming-payment-reverse-form": "Appending incoming payment reversal…",
+    "export-builder": "Generating XLSX…"
   };
   document.getElementById(form.dataset.pendingStatus).textContent = pendingMessages[form.id];
 }, true);

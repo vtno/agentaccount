@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"agentaccount/expense"
@@ -494,15 +495,20 @@ type ExportJobStore interface {
 }
 
 type AccountingExports struct {
-	reader   ExportReader
-	renderer ExportRenderer
-	jobs     ExportJobStore
-	clock    Clock
-	ids      IDGenerator
+	reader            ExportReader
+	renderer          ExportRenderer
+	jobs              ExportJobStore
+	clock             Clock
+	ids               IDGenerator
+	generationMu      sync.Mutex
+	activeGenerations map[string]struct{}
 }
 
 func NewAccountingExports(reader ExportReader, renderer ExportRenderer, jobs ExportJobStore, clock Clock, ids IDGenerator) *AccountingExports {
-	return &AccountingExports{reader: reader, renderer: renderer, jobs: jobs, clock: clock, ids: ids}
+	return &AccountingExports{
+		reader: reader, renderer: renderer, jobs: jobs, clock: clock, ids: ids,
+		activeGenerations: map[string]struct{}{},
+	}
 }
 
 func (s *AccountingExports) normalized(ctx context.Context, actor party.Actor, input ExportFilter, now time.Time) (ExportFilter, error) {
@@ -587,6 +593,9 @@ func (s *AccountingExports) Create(ctx context.Context, actor party.Actor, input
 
 func (s *AccountingExports) resumeExport(ctx context.Context, actor party.Actor, job ExportJob, key Idempotency, now time.Time) (ExportJob, error) {
 	job.Expired = !now.Before(job.ExpiresAt)
+	if s.generationActive(job) {
+		return job, nil
+	}
 	switch job.Status {
 	case ExportQueued:
 		return s.generateExport(ctx, actor, job, key, now)
@@ -605,7 +614,36 @@ func (s *AccountingExports) resumeExport(ctx context.Context, actor party.Actor,
 	}
 }
 
+func (s *AccountingExports) generationActive(job ExportJob) bool {
+	s.generationMu.Lock()
+	defer s.generationMu.Unlock()
+	_, active := s.activeGenerations[job.CompanyID+"/"+job.ID]
+	return active
+}
+
+func (s *AccountingExports) claimGeneration(job ExportJob) (string, bool) {
+	key := job.CompanyID + "/" + job.ID
+	s.generationMu.Lock()
+	defer s.generationMu.Unlock()
+	if _, active := s.activeGenerations[key]; active {
+		return key, false
+	}
+	s.activeGenerations[key] = struct{}{}
+	return key, true
+}
+
+func (s *AccountingExports) releaseGeneration(key string) {
+	s.generationMu.Lock()
+	defer s.generationMu.Unlock()
+	delete(s.activeGenerations, key)
+}
+
 func (s *AccountingExports) generateExport(ctx context.Context, actor party.Actor, job ExportJob, key Idempotency, generatedAt time.Time) (ExportJob, error) {
+	generationKey, claimed := s.claimGeneration(job)
+	if !claimed {
+		return s.currentExportJob(ctx, job.CompanyID, job.ID, generatedAt)
+	}
+	defer s.releaseGeneration(generationKey)
 	started := job
 	started.Status, started.UpdatedAt = ExportRunning, s.clock.Now().UTC()
 	event, err := s.exportAudit(actor, started, "export.generate_started", "", key.Key, started.UpdatedAt)
