@@ -6,14 +6,14 @@ Finalize every core MVP capability except OCR through small, ordered, independen
 
 ## Current state
 
-- **Execution:** Sales credit/debit adjustment domain, SQLite persistence, API, and CLI delivery are complete and awaiting user review in PR #56. Adjustment browser delivery remains pending. Do not merge without explicit instruction.
-- **Latest branch:** `feat/sales-adjustment-api-cli`
-- **Latest reviewed commit:** `8698fb5` (`Add sales adjustment API and CLI workflows`)
-- **Latest PR:** [#56 — Add sales adjustment API and CLI workflows](https://github.com/vtno/agentaccount/pull/56)
-- **PR target:** `feat/sales-adjustment-domain` (PR #55)
-- **Stack:** PR #2 targets `main`; the open stack currently contains 54 PRs through #56. PR #56 is open, pushed, and mergeable. Nothing in the current stack has been merged.
-- **Review:** PR #56 passed independent Standards and Spec reviews with no remaining findings. Earlier completed slices were also independently reviewed.
-- **Verification:** The final PR #56 head passed the pre-commit suite, three full shuffled runs (including one package-serial run), focused real HTTP/SQLite and compiled-CLI workflows, `go vet ./...`, `go build ./...`, and formatting/diff checks. The complete cross-feature MVP acceptance run has not happened yet.
+- **Execution:** Private evidence and company assets are complete in PR #58 and awaiting user review along with PR #57; adjustment browser delivery remains pending. Do not merge without explicit instruction.
+- **Latest branch:** `feat/private-evidence` in `/home/vtno/Work/kimi-accounting/mvp-private-evidence`.
+- **Latest PR head:** `6805ca6` (`39ca5d4` from PR #57 is the fixed review base).
+- **Latest PR:** [#58 — Add private evidence and company assets](https://github.com/vtno/agentaccount/pull/58)
+- **PR target:** `feat/sales-pdf` (PR #57)
+- **Stack:** PR #2 targets `main`; the open stack currently contains 56 PRs through #58, all open, pushed, and `MERGEABLE`. Nothing in the current stack has been merged.
+- **Review:** PR #57 passed independent Standards and Spec reviews. PR #58 resolved prior findings—including XRef resource budgets (`9d61d43`), XRef keyword token-kind checks, aggregate `/ObjStm` limits, embedded-file bypass names, image dimension pre-checks, sales PDF logo/status layout, browser HTML error and per-route multipart limits, API/CLI `web_url` and `next_actions`, transactional `Before`/`After` audit snapshots, and `PaymentDirectionMatches` deduplication (`6805ca6`)—and passed fresh independent Standards and Spec re-reviews on `39ca5d4...6805ca6` with zero hard violations or missing/wrong in-scope requirements. An optional long-parameter-list maintainability smell, minor baseline duplication smells, and three non-exploitable `pdf.go` token-kind edge cases remain intentionally unfixed.
+- **Verification:** PR #58 head `6805ca6` passed the pre-commit suite, three full shuffled runs (`-shuffle=5101`, `-shuffle=5202`, and serial `-p=1 -shuffle=5303`), focused `document`/`pdf`/`accounting`/`sqlite`/`agent`/`httpapi` tests, `go vet ./...`, `go build ./...`, `gofmt -l .`, and `git diff --check`. Real compiled-CLI, SQLite/local-storage, and browser workflows passed during PR verification. An unchanged real-browser test (`TestRealBrowserPurchaseReceivingWorkflow`) hit one transient timeout during an earlier parallel package run, passed on focused rerun, and passed across all final full runs. The complete cross-feature MVP acceptance run has not happened yet.
 
 ## Implemented
 
@@ -48,7 +48,7 @@ Finalize every core MVP capability except OCR through small, ordered, independen
 - Incoming-payment preview, recording, history, balances, and reversal.
 - Actual cash tracked separately from withholding; API, CLI, web, and canonical links.
 
-### Receipts and tax invoices — API, CLI, and web delivered
+### Receipts and tax invoices — API, CLI, web, and PDF delivered
 
 - Draft → issued → void lifecycle in the domain and SQLite persistence.
 - Numbering, issued snapshots, document relationships, and explicit tax dates.
@@ -57,9 +57,8 @@ Finalize every core MVP capability except OCR through small, ordered, independen
 - Dedicated creation APIs, strict fiscal JSON, idempotent mutations, filters, audit endpoints, and valid next actions.
 - `receipt` and `tax-invoice` CLI create/list/get/audit/issue/void commands through the HTTP API.
 - Permission-checked browser creation, issue/void confirmations, payment snapshots, source links, and audit history.
-- **Not yet delivered:** sales and fiscal PDF output, which remains a later milestone.
 
-### Sales credit/debit adjustments — domain, persistence, API, and CLI delivered
+### Sales credit/debit adjustments — domain, persistence, API, CLI, and PDF delivered
 
 - Credit and debit notes against same-company issued invoices and tax invoices, with `adjusts` relationships, reasons, positive delta lines, original/revised/source-line snapshots, and exact signed tax/total impact.
 - Draft → issued → void lifecycle with permissions, optimistic versions, idempotency, audit history, and transactional credit/debit-note numbering.
@@ -71,44 +70,52 @@ Finalize every core MVP capability except OCR through small, ordered, independen
 - Shared sales list/get/audit/issue/void endpoints with authorization, expected versions, audit history, and valid next actions.
 - `credit-note` and `debit-note` CLI create/list/get/audit/issue/void commands through the HTTP API, with file/stdin input and stable JSON/error behavior.
 - Real HTTP/SQLite and compiled-CLI lifecycle coverage for both adjustment types, including invoice and tax-invoice sources.
-- **Not yet delivered:** adjustment browser workflows; adjustment PDF output remains part of the later sales/fiscal PDF milestone.
+- **Not yet delivered:** adjustment browser workflows.
+
+### Sales and fiscal PDFs — API, CLI, and web delivered
+
+- Thai/English A4 PDFs for quotations, invoices, receipts, tax invoices, credit notes, and debit notes, with embedded Thai fonts, multipage tables, amount-in-words, status markings, exact totals, and signed adjustment impacts.
+- Saved-draft previews, immutable non-draft snapshots, original/copy designation, safe filenames, and internal-note exclusion, following the supplied invoice reference and purchase-PDF conventions.
+- Issuance-time receipt snapshots of complete outstanding cash and withholding, including unselected allocations and reversals; migration `022` reconstructs historical balances using nanosecond-correct chronological cutoffs.
+- Permission-checked `GET /api/v1/sales/{id}/pdf` and `GET /sales/{id}/pdf` downloads, browser preview/original/copy controls, and optional validated `copy` selection.
+- `sales pdf`, `receipt pdf`, `tax-invoice pdf`, `credit-note pdf`, and `debit-note pdf` commands with bounded downloads, file/JSON output, SHA-256 metadata, and stable purchase CLI compatibility.
+- Real HTTP/SQLite, browser, and compiled-CLI coverage for all six document types, plus Poppler-backed visual goldens for long Thai names, multiline descriptions, and multiple pages.
+
+### Private evidence and company assets — API, CLI, web, and PDF delivered in PR #58
+
+- Company-scoped private attachments for expenses and both incoming and outgoing payments, with role checks, browser CSRF protection, per-route multipart size limits, HTML browser error rendering, transactional audit events, and authorized list/view/download workflows (`web_url` and `next_actions` included).
+- PDF, PNG, and JPEG evidence up to 10 MiB; PNG/JPEG company logo, signature, and stamp assets up to 2 MiB (with pre-decode dimension bounds), managed by owners through company settings.
+- Local-disk storage under `storage/` by default, configurable with `serve -storage-dir`; opaque generated keys, bounded streaming, SHA-256 metadata, restrictive permissions, atomic immutable writes, and no public static URLs.
+- SQLite migration `023` stores attachment metadata, current company-asset references, and issued-document asset snapshots without exposing storage keys through the API.
+- `attachment` CLI upload/list/get/download commands, `settings asset` commands, and shared browser evidence/company-asset controls with exact-byte download coverage.
+- Asset-aware purchase and sales PDFs use current asset references for drafts and immutable issuance-time references for issued documents without overlapping draft/void status labels. Replaced assets remain retained, and legacy asset-free documents keep their existing rendering.
+- Files currently have indefinite retention and no delete workflow. Active-PDF inspection handles escaped names, bounded object streams, indirect stream lengths, and XRef resource budgets; unsupported or uninspectable encodings fail closed rather than bypassing validation.
 
 ## Remaining implementation order
 
 1. **Finish sales credit/debit adjustment delivery**
-   - Domain and SQLite persistence are delivered in PR #55; dedicated API and CLI workflows are delivered in PR #56.
+   - Domain and SQLite persistence are delivered in PR #55; dedicated API and CLI workflows are delivered in PR #56; adjustment PDFs are delivered in PR #57.
    - Add permission-checked browser creation, list/detail, source-line and signed-total review, audit history, and issue/void confirmations using the existing adjustment use cases.
    - Run independent Standards and Spec reviews while preserving sales and settlement invariants.
 
-2. **Generate sales and fiscal PDFs**
-   - Render quotations, invoices, receipts, tax invoices, and adjustments as required by the specification.
-   - Match the established invoice reference and reuse purchase PDF font, snapshot, and delivery conventions.
-   - Verify Thai/English rendering, exact totals, stable issued output, and real downloaded files.
-
-3. **Add private evidence and company assets**
-   - Support private attachments for expenses and payments.
-   - Add company logo, signature, and stamp assets needed by documents.
-   - Enforce authorization, safe file handling, and evidence visibility in agent and web workflows.
-   - Choose the storage adapter and retention/layout conventions before implementation.
-
-4. **Implement the accountant XLSX export**
+2. **Implement the accountant XLSX export**
    - Produce one workbook with exactly these sheets: `ExpenseReport`, `Sales`, `ExpenseLines`, `Payments`, `Tax`, `Summary`, and `Manifest`.
    - Follow [references/data.md](references/data.md) exactly, including fixed `ExpenseReport` rows 1–4, grouped row 5, and 20 columns in row 6.
    - Export all matching rows across pagination with deterministic ordering, Thai text, satang precision, safe spreadsheet values, filters, and reconciliation metadata.
    - Select a maintained Go XLSX library consistent with the existing dependency policy. CSV is not part of the current MVP.
 
-5. **Finish dashboard and reporting**
+3. **Finish dashboard and reporting**
    - Reuse shared layout and UI components rather than introducing parallel page patterns.
    - Make date bases and document states explicit.
    - Count approved supplier bills/expenses only once, exclude open purchase-order commitments from expenses, and separate actual cash from outstanding and withholding amounts.
    - Reconcile dashboard results with stored records and XLSX output.
 
-6. **Add deterministic fictional demo data**
+4. **Add deterministic fictional demo data**
    - Provide an idempotent seed command with realistic synthetic Thai/English data.
    - Cover expenses, purchasing, sales, partial payments, fiscal documents, adjustments, and representative history.
    - Keep real business examples and private evidence out of fixtures.
 
-7. **Run final non-OCR acceptance**
+5. **Run final non-OCR acceptance**
    - Exercise every applicable scenario in [SPEC.md §5](SPEC.md) with real builds and synthetic fixtures.
    - Run CLI and browser workflows, authorization and invalid-transition checks, idempotency/concurrency checks, and snapshot-stability checks.
    - Inspect generated PDFs and the XLSX workbook; reconcile them with the UI and stored data.
@@ -124,7 +131,7 @@ Finalize every core MVP capability except OCR through small, ordered, independen
 These do not prevent the next implementation slice, but must be settled at the relevant step:
 
 - Adjustment cumulative-limit policy: each credit is currently bounded against its source, but separately issued notes can collectively exceed it; a cross-note cap requires an explicit accounting decision.
-- Attachment storage, size/type limits, retention, and private-download design.
+- Attachment deletion and retention beyond the current indefinite-retention MVP behavior; unusually encoded PDFs that cannot be inspected conservatively are rejected.
 - XLSX library selection and workbook streaming/temp-file behavior.
 - Seed command shape and the demo database reset/overwrite policy.
 - Final end-to-end acceptance results.
@@ -133,4 +140,4 @@ Before real business use, the production reviews in [SPEC.md §8](SPEC.md) remai
 
 ## Next action
 
-Review PR #56 when ready. After user review and merge, start the **sales adjustment browser workflow** over the delivered use cases and shared sales UI conventions, including independent reviews and continued preservation of sales and settlement invariants.
+Review and merge the ordered 56-PR stack (#2 through #58) when ready; do not merge without explicit instruction. After merging, start the **sales adjustment browser workflow** over the delivered use cases and shared sales UI conventions, including independent reviews and continued preservation of sales and settlement invariants.
