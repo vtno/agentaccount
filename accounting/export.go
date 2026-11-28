@@ -45,41 +45,53 @@ type ExportFilter struct {
 	ConfirmInternalNotes bool     `json:"confirm_internal_notes"`
 }
 
-func (f ExportFilter) Normalized(now time.Time, defaultTimeZone string) (ExportFilter, error) {
-	f.PeriodStart, f.PeriodEnd = strings.TrimSpace(f.PeriodStart), strings.TrimSpace(f.PeriodEnd)
-	f.DateBasis, f.TimeZone = strings.TrimSpace(f.DateBasis), strings.TrimSpace(f.TimeZone)
-	f.SchemaVersion, f.Granularity = strings.TrimSpace(f.SchemaVersion), strings.TrimSpace(f.Granularity)
-	if f.TimeZone == "" {
-		f.TimeZone = strings.TrimSpace(defaultTimeZone)
+func normalizeReportingWindow(periodStart, periodEnd, dateBasis, timeZone string, now time.Time, defaultTimeZone string, fieldErr func(string, string) error) (string, string, string, string, string, error) {
+	periodStart, periodEnd = strings.TrimSpace(periodStart), strings.TrimSpace(periodEnd)
+	dateBasis, timeZone = strings.TrimSpace(dateBasis), strings.TrimSpace(timeZone)
+	if timeZone == "" {
+		timeZone = strings.TrimSpace(defaultTimeZone)
 	}
-	if f.TimeZone == "" {
-		f.TimeZone = party.CompanyTimeZoneBangkok
+	if timeZone == "" {
+		timeZone = party.CompanyTimeZoneBangkok
 	}
-	location, err := time.LoadLocation(f.TimeZone)
+	location, err := time.LoadLocation(timeZone)
 	if err != nil {
-		return f, exportFieldError("time_zone", "must be a valid IANA time zone")
+		return "", "", "", "", "", fieldErr("time_zone", "must be a valid IANA time zone")
 	}
-	if f.PeriodStart == "" && f.PeriodEnd == "" {
+	asOfDate := now.In(location).Format("2006-01-02")
+	if periodStart == "" && periodEnd == "" {
 		local := now.In(location)
-		f.PeriodStart = time.Date(local.Year(), local.Month(), 1, 0, 0, 0, 0, time.UTC).Format("2006-01-02")
-		f.PeriodEnd = local.Format("2006-01-02")
+		periodStart = time.Date(local.Year(), local.Month(), 1, 0, 0, 0, 0, time.UTC).Format("2006-01-02")
+		periodEnd = asOfDate
 	}
-	start, err := time.Parse("2006-01-02", f.PeriodStart)
+	start, err := time.Parse("2006-01-02", periodStart)
 	if err != nil {
-		return f, exportFieldError("period_start", "must be YYYY-MM-DD")
+		return "", "", "", "", "", fieldErr("period_start", "must be YYYY-MM-DD")
 	}
-	end, err := time.Parse("2006-01-02", f.PeriodEnd)
+	end, err := time.Parse("2006-01-02", periodEnd)
 	if err != nil {
-		return f, exportFieldError("period_end", "must be YYYY-MM-DD")
+		return "", "", "", "", "", fieldErr("period_end", "must be YYYY-MM-DD")
 	}
 	if end.Before(start) {
-		return f, exportFieldError("period_end", "must not precede period_start")
+		return "", "", "", "", "", fieldErr("period_end", "must not precede period_start")
 	}
-	if f.DateBasis == "" {
-		f.DateBasis = "document_date"
+	if dateBasis == "" {
+		dateBasis = "document_date"
 	}
-	if f.DateBasis != "document_date" && f.DateBasis != "tax_date" {
-		return f, exportFieldError("date_basis", "must be document_date or tax_date")
+	if dateBasis != "document_date" && dateBasis != "tax_date" {
+		return "", "", "", "", "", fieldErr("date_basis", "must be document_date or tax_date")
+	}
+	return periodStart, periodEnd, dateBasis, timeZone, asOfDate, nil
+}
+
+func (f ExportFilter) Normalized(now time.Time, defaultTimeZone string) (ExportFilter, error) {
+	f.SchemaVersion, f.Granularity = strings.TrimSpace(f.SchemaVersion), strings.TrimSpace(f.Granularity)
+	var err error
+	f.PeriodStart, f.PeriodEnd, f.DateBasis, f.TimeZone, _, err = normalizeReportingWindow(
+		f.PeriodStart, f.PeriodEnd, f.DateBasis, f.TimeZone, now, defaultTimeZone, exportFieldError,
+	)
+	if err != nil {
+		return f, err
 	}
 	if f.SchemaVersion == "" {
 		f.SchemaVersion = ExportSchemaVersion

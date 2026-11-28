@@ -89,9 +89,10 @@ func testServerWithPurchases(t *testing.T) (http.Handler, *accounting.Purchases)
 	categories := masterdata.NewCategories(store, testClock{}, ids)
 	paymentAccounts := masterdata.NewPaymentAccounts(store, testClock{}, ids)
 	exports := accounting.NewAccountingExports(store, xlsxexport.NewRenderer(), store, testClock{}, ids)
+	dashboard := accounting.NewDashboard(store, testClock{})
 	server, err := httpapi.NewWithServices(httpapi.Services{
 		Expenses: expenses, Payments: payments, IncomingPayments: incomingPayments, Purchases: purchases, Sales: sales, PurchasePDFs: purchasePDFs, SalesPDFs: salesPDFs, Attachments: attachments, Settings: settings, Contacts: contacts,
-		Items: items, Projects: projects, Categories: categories, PaymentAccounts: paymentAccounts, Exports: exports, Auth: auth,
+		Items: items, Projects: projects, Categories: categories, PaymentAccounts: paymentAccounts, Exports: exports, Dashboard: dashboard, Auth: auth,
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -182,19 +182,26 @@ func exportExpenseFilterArgs(companyID string, filter accounting.ExportFilter) (
 	return where, []any{companyID, filter.PeriodStart, filter.PeriodEnd}
 }
 
-func readExportExpenses(ctx context.Context, tx *sql.Tx, companyID string, filter accounting.ExportFilter, balances map[string]exportBalance) ([]accounting.ExportExpense, []accounting.ExportExpenseLine, []accounting.ExportTax, error) {
+func readExportExpenseHeaders(ctx context.Context, tx *sql.Tx, companyID string, filter accounting.ExportFilter, balances map[string]exportBalance, rowLimit int) ([]accounting.ExportExpense, map[string][2]int64, error) {
 	if !filter.Includes("expense", "approved") {
-		return []accounting.ExportExpense{}, []accounting.ExportExpenseLine{}, []accounting.ExportTax{}, nil
+		return []accounting.ExportExpense{}, map[string][2]int64{}, nil
 	}
-	where, args := exportExpenseFilterArgs(companyID, filter)
-	rows, err := tx.QueryContext(ctx, `SELECT e.id, e.document_date, e.supplier_tax_id, e.supplier_legal_name, e.project,
+	where, baseArgs := exportExpenseFilterArgs(companyID, filter)
+	args := append([]any(nil), baseArgs...)
+	query := `SELECT e.id, e.document_date, e.supplier_tax_id, e.supplier_legal_name, e.project,
 		e.supplier_branch, e.taxable_base_satang, e.vat_satang, e.gross_satang, e.supplier_document_number,
 		e.reference, e.status, e.remarks, e.internal_notes, e.withholding_rate_bp, e.withholding_satang
-		FROM expenses e WHERE `+where+` ORDER BY e.document_date, e.id LIMIT ?`, append(args, accounting.MaxExportRows+1)...)
-	if err != nil {
-		return nil, nil, nil, err
+		FROM expenses e WHERE ` + where + ` ORDER BY e.document_date, e.id`
+	if rowLimit > 0 {
+		query += ` LIMIT ?`
+		args = append(args, rowLimit+1)
 	}
-	var expenses []accounting.ExportExpense
+	rows, err := tx.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	expenses := []accounting.ExportExpense{}
 	withholding := map[string][2]int64{}
 	for rows.Next() {
 		var row accounting.ExportExpense
@@ -202,19 +209,29 @@ func readExportExpenses(ctx context.Context, tx *sql.Tx, companyID string, filte
 		if err := rows.Scan(&row.DocumentID, &row.DocumentDate, &row.SupplierTaxID, &row.SupplierName, &row.Project,
 			&row.SupplierBranch, &row.TaxableBaseSatang, &row.VATSatang, &row.GrossSatang, &row.SupplierDocumentNumber,
 			&row.InternalReference, &row.Status, &row.Remarks, &row.InternalNotes, &rate, &amount); err != nil {
-			rows.Close()
-			return nil, nil, nil, err
+			return nil, nil, err
 		}
 		row.DocumentNumber = row.DocumentID
 		if !filter.IncludeInternalNotes {
 			row.InternalNotes = ""
 		}
+		balance := balances["expense/"+row.DocumentID]
+		row.OutstandingSatang = row.GrossSatang - balance.cash - balance.withholding
 		withholding[row.DocumentID] = [2]int64{rate, amount}
 		expenses = append(expenses, row)
 	}
-	if err := rows.Close(); err != nil {
-		return nil, nil, nil, err
+	if err := rows.Err(); err != nil {
+		return nil, nil, err
 	}
+	return expenses, withholding, nil
+}
+
+func readExportExpenses(ctx context.Context, tx *sql.Tx, companyID string, filter accounting.ExportFilter, balances map[string]exportBalance) ([]accounting.ExportExpense, []accounting.ExportExpenseLine, []accounting.ExportTax, error) {
+	expenses, withholding, err := readExportExpenseHeaders(ctx, tx, companyID, filter, balances, accounting.MaxExportRows)
+	if err != nil || len(expenses) == 0 {
+		return expenses, []accounting.ExportExpenseLine{}, []accounting.ExportTax{}, err
+	}
+	where, args := exportExpenseFilterArgs(companyID, filter)
 	lineRows, err := tx.QueryContext(ctx, `SELECT l.expense_id, l.line_number, l.description,
 		COALESCE(po.number, pl.purchase_order_id, ''), l.category_name, l.account_mapping,
 		l.base_satang, l.vat_satang, l.gross_satang, l.vat_treatment, l.vat_rate_bp
@@ -274,8 +291,6 @@ func readExportExpenses(ctx context.Context, tx *sql.Tx, companyID string, filte
 				expenses[i].Category = category
 			}
 		}
-		balance := balances["expense/"+expenses[i].DocumentID]
-		expenses[i].OutstandingSatang = expenses[i].GrossSatang - balance.cash - balance.withholding
 	}
 	return expenses, lines, taxes, nil
 }
@@ -304,18 +319,25 @@ func exportSaleFilterArgs(companyID string, filter accounting.ExportFilter) (str
 	return where, args
 }
 
-func readExportSales(ctx context.Context, tx *sql.Tx, companyID string, filter accounting.ExportFilter, balances map[string]exportBalance) ([]accounting.ExportSale, []accounting.ExportTax, error) {
-	where, args := exportSaleFilterArgs(companyID, filter)
-	rows, err := tx.QueryContext(ctx, `SELECT d.id, d.number, d.type, d.document_date, d.tax_date,
+func readExportSaleHeaders(ctx context.Context, tx *sql.Tx, companyID string, filter accounting.ExportFilter, balances map[string]exportBalance, rowLimit int) ([]accounting.ExportSale, map[string]int64, error) {
+	where, baseArgs := exportSaleFilterArgs(companyID, filter)
+	args := append([]any(nil), baseArgs...)
+	query := `SELECT d.id, d.number, d.type, d.document_date, d.tax_date,
 		d.customer_legal_name, d.customer_tax_id, d.customer_branch, d.project_id, COALESCE(a.source_document_number, ''),
 		d.status, d.subtotal_satang, d.discount_satang, d.taxable_base_satang, d.vat_satang, d.gross_satang,
 		d.withholding_rate_bp, d.withholding_satang, d.net_satang, COALESCE(a.reason, '')
 		FROM sales_documents d LEFT JOIN sales_adjustments a ON a.company_id = d.company_id AND a.adjustment_id = d.id
-		WHERE `+where+` ORDER BY d.document_date, d.number, d.id LIMIT ?`, append(args, accounting.MaxExportRows+1)...)
+		WHERE ` + where + ` ORDER BY d.document_date, d.number, d.id`
+	if rowLimit > 0 {
+		query += ` LIMIT ?`
+		args = append(args, rowLimit+1)
+	}
+	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, nil, err
 	}
-	var sales []accounting.ExportSale
+	defer rows.Close()
+	sales := []accounting.ExportSale{}
 	rates := map[string]int64{}
 	for rows.Next() {
 		var row accounting.ExportSale
@@ -324,7 +346,6 @@ func readExportSales(ctx context.Context, tx *sql.Tx, companyID string, filter a
 			&row.Customer, &row.CustomerTaxID, &row.CustomerBranch, &row.Project, &row.SourceDocumentNumber, &row.Status,
 			&row.SubtotalSatang, &row.DiscountSatang, &row.TaxableBaseSatang, &row.VATSatang, &row.GrossSatang,
 			&withholdingRate, &row.WithholdingSatang, &row.NetDueSatang, &row.AdjustmentReason); err != nil {
-			rows.Close()
 			return nil, nil, err
 		}
 		if row.DocumentType == "debit_note" {
@@ -332,8 +353,6 @@ func readExportSales(ctx context.Context, tx *sql.Tx, companyID string, filter a
 		}
 		if row.DocumentType == "credit_note" {
 			row.AdjustmentSign = -1
-		}
-		if row.DocumentType == "credit_note" {
 			row.SubtotalSatang, row.DiscountSatang, row.TaxableBaseSatang = -row.SubtotalSatang, -row.DiscountSatang, -row.TaxableBaseSatang
 			row.VATSatang, row.GrossSatang, row.WithholdingSatang, row.NetDueSatang = -row.VATSatang, -row.GrossSatang, -row.WithholdingSatang, -row.NetDueSatang
 		}
@@ -343,9 +362,18 @@ func readExportSales(ctx context.Context, tx *sql.Tx, companyID string, filter a
 		sales = append(sales, row)
 		rates[row.DocumentID] = withholdingRate
 	}
-	if err := rows.Close(); err != nil {
+	if err := rows.Err(); err != nil {
 		return nil, nil, err
 	}
+	return sales, rates, nil
+}
+
+func readExportSales(ctx context.Context, tx *sql.Tx, companyID string, filter accounting.ExportFilter, balances map[string]exportBalance) ([]accounting.ExportSale, []accounting.ExportTax, error) {
+	sales, rates, err := readExportSaleHeaders(ctx, tx, companyID, filter, balances, accounting.MaxExportRows)
+	if err != nil || len(sales) == 0 {
+		return sales, []accounting.ExportTax{}, err
+	}
+	where, args := exportSaleFilterArgs(companyID, filter)
 	lineRows, err := tx.QueryContext(ctx, `SELECT d.id, d.number, d.type,
 		COALESCE((SELECT ti.number FROM sales_adjustments a
 			JOIN sales_documents ti ON ti.company_id = a.company_id AND ti.id = a.source_document_id
@@ -426,18 +454,22 @@ func readExportPayments(ctx context.Context, tx *sql.Tx, companyID string, filte
 	eligibility, eligibilityArgs := exportPaymentEligibility(companyID, filter, "a.document_id")
 	args := []any{companyID, filter.PeriodStart, filter.PeriodEnd}
 	args = append(args, eligibilityArgs...)
-	args = append(args, rowLimit+1)
+	limitClause := ""
+	if rowLimit > 0 {
+		limitClause = " LIMIT ?"
+		args = append(args, rowLimit+1)
+	}
 	rows, err := tx.QueryContext(ctx, `SELECT p.id, p.payment_date, p.direction, p.method, a.document_type, a.document_id,
 		CASE a.document_type WHEN 'expense' THEN a.document_id ELSE (
 			SELECT d.number FROM sales_documents d WHERE d.company_id = a.company_id AND d.id = a.document_id
 		) END, a.cash_satang, a.confirmed_withholding_satang, p.reference
 		FROM payment_allocations a JOIN payments p ON p.company_id = a.company_id AND p.id = a.payment_id
 		WHERE p.company_id = ? AND p.payment_date >= ? AND p.payment_date <= ? AND `+eligibility+`
-		ORDER BY p.payment_date, p.id, a.document_id, a.allocation_index LIMIT ?`, args...)
+		ORDER BY p.payment_date, p.id, a.document_id, a.allocation_index`+limitClause, args...)
 	if err != nil {
 		return nil, err
 	}
-	var payments []accounting.ExportPayment
+	payments := []accounting.ExportPayment{}
 	for rows.Next() {
 		var row accounting.ExportPayment
 		var documentType string
@@ -475,7 +507,10 @@ func readExportPayments(ctx context.Context, tx *sql.Tx, companyID string, filte
 	eligibility, eligibilityArgs = exportPaymentEligibility(companyID, filter, "r.document_id")
 	args = []any{companyID}
 	args = append(args, eligibilityArgs...)
-	args = append(args, startInstant.Format(time.RFC3339Nano), endInstant.Format(time.RFC3339Nano), rowLimit+1)
+	args = append(args, startInstant.Format(time.RFC3339Nano), endInstant.Format(time.RFC3339Nano))
+	if rowLimit > 0 {
+		args = append(args, rowLimit+1)
+	}
 	reversals, err := tx.QueryContext(ctx, `SELECT r.reversal_id, p.id, v.reversed_at, p.direction, p.method,
 		a.document_type, r.document_id, CASE a.document_type WHEN 'expense' THEN r.document_id ELSE (
 			SELECT d.number FROM sales_documents d WHERE d.company_id = r.company_id AND d.id = r.document_id
@@ -485,7 +520,7 @@ func readExportPayments(ctx context.Context, tx *sql.Tx, companyID string, filte
 		JOIN payment_allocations a ON a.company_id = r.company_id AND a.id = r.allocation_id
 		WHERE r.company_id = ? AND `+eligibility+`
 		AND julianday(v.reversed_at) >= julianday(?) AND julianday(v.reversed_at) < julianday(?)
-		ORDER BY v.reversed_at, r.reversal_id, r.document_id, r.allocation_index LIMIT ?`, args...)
+		ORDER BY v.reversed_at, r.reversal_id, r.document_id, r.allocation_index`+limitClause, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -527,7 +562,7 @@ func readExportPayments(ctx context.Context, tx *sql.Tx, companyID string, filte
 		}
 		return left.DocumentID < right.DocumentID
 	})
-	if len(payments) > rowLimit {
+	if rowLimit > 0 && len(payments) > rowLimit {
 		payments = payments[:rowLimit+1]
 	}
 	return payments, nil

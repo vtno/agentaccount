@@ -43,6 +43,8 @@ func (s *Server) handleAPI(w http.ResponseWriter, r *http.Request) {
 	actor.AgentID = strings.TrimSpace(r.Header.Get("X-Agent-ID"))
 	path := strings.TrimPrefix(r.URL.Path, "/api/v1")
 	switch {
+	case path == "/dashboard" && s.dashboard != nil:
+		s.apiDashboard(w, r, actor)
 	case path == "/expenses" && r.Method == http.MethodPost:
 		s.apiCreate(w, r, actor)
 	case path == "/expenses" && r.Method == http.MethodGet:
@@ -302,9 +304,9 @@ func (s *Server) writeServiceError(w http.ResponseWriter, r *http.Request, actor
 		status, code = http.StatusBadRequest, "invalid_media"
 	case errors.Is(err, document.ErrFileTooLarge), errors.As(err, &maxBytesError):
 		status, code = http.StatusRequestEntityTooLarge, "file_too_large"
-	case errors.Is(err, expense.ErrPermission), errors.Is(err, purchase.ErrPermission), errors.Is(err, sales.ErrPermission), errors.Is(err, party.ErrPermission), errors.Is(err, accounting.ErrPaymentPermission):
+	case errors.Is(err, expense.ErrPermission), errors.Is(err, purchase.ErrPermission), errors.Is(err, sales.ErrPermission), errors.Is(err, party.ErrPermission), errors.Is(err, accounting.ErrPaymentPermission), errors.Is(err, accounting.ErrDashboardPermission):
 		status, code = http.StatusForbidden, "permission_denied"
-	case errors.Is(err, expense.ErrInvalid), errors.Is(err, payment.ErrInvalid), errors.Is(err, purchase.ErrInvalid), errors.Is(err, sales.ErrInvalid), errors.Is(err, party.ErrInvalid):
+	case errors.Is(err, expense.ErrInvalid), errors.Is(err, payment.ErrInvalid), errors.Is(err, purchase.ErrInvalid), errors.Is(err, sales.ErrInvalid), errors.Is(err, party.ErrInvalid), errors.Is(err, accounting.ErrDashboardInvalid):
 		status, code = http.StatusBadRequest, "validation_failed"
 	case errors.Is(err, expense.ErrInvalidTransition), errors.Is(err, purchase.ErrInvalidTransition), errors.Is(err, sales.ErrInvalidTransition), errors.Is(err, payment.ErrAlreadyReversed):
 		status, code = http.StatusConflict, "invalid_transition"

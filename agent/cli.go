@@ -29,13 +29,16 @@ func (c *CLI) Run(ctx context.Context, args []string) int {
 	if len(args) < 2 {
 		return c.usage()
 	}
-	if args[0] != "expense" && args[0] != "payment" && args[0] != "payments" && args[0] != "payable" && args[0] != "purchase" && args[0] != "sales" && args[0] != "receipt" && args[0] != "tax-invoice" && args[0] != "credit-note" && args[0] != "debit-note" && args[0] != "attachment" && args[0] != "settings" && args[0] != "contacts" &&
+	if args[0] != "dashboard" && args[0] != "expense" && args[0] != "payment" && args[0] != "payments" && args[0] != "payable" && args[0] != "purchase" && args[0] != "sales" && args[0] != "receipt" && args[0] != "tax-invoice" && args[0] != "credit-note" && args[0] != "debit-note" && args[0] != "attachment" && args[0] != "settings" && args[0] != "contacts" &&
 		args[0] != "items" && args[0] != "projects" && args[0] != "categories" && args[0] != "payment-accounts" && args[0] != "export" {
 		return c.usage()
 	}
 	if c.Token == "" {
 		fmt.Fprintln(c.Stderr, "AGENTACCOUNT_TOKEN is required")
 		return 3
+	}
+	if args[0] == "dashboard" {
+		return c.dashboard(ctx, args[1:])
 	}
 	if args[0] == "export" {
 		return c.export(ctx, args[1:])
@@ -93,8 +96,9 @@ func (c *CLI) Run(ctx context.Context, args []string) int {
 }
 
 func (c *CLI) usage() int {
+	fmt.Fprintln(c.Stderr, "usage: agentaccount dashboard get [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--date-basis document_date|tax_date] [--time-zone TZ] [--output json]")
 	fmt.Fprintln(c.Stderr, "       agentaccount export preview|create|get|download [ID] [flags]")
-	fmt.Fprintln(c.Stderr, "usage: agentaccount expense create|list|get|update|link|unlink|submit|approve|reject|approved-total [flags]")
+	fmt.Fprintln(c.Stderr, "       agentaccount expense create|list|get|update|link|unlink|submit|approve|reject|approved-total [flags]")
 	fmt.Fprintln(c.Stderr, "       agentaccount payment create|settle-withholding|reverse|get|history [flags]")
 	fmt.Fprintln(c.Stderr, "       agentaccount payments incoming preview|record|get|history|balance|reverse [flags]")
 	fmt.Fprintln(c.Stderr, "       agentaccount payable list [flags]")

@@ -28,6 +28,7 @@ type Server struct {
 	purchasePDFs     *accounting.PurchasePDFs
 	salesPDFs        *accounting.SalesPDFs
 	exports          *accounting.AccountingExports
+	dashboard        *accounting.DashboardService
 	attachments      *accounting.Attachments
 	settings         *accounting.CompanySettings
 	contacts         *party.Contacts
@@ -50,6 +51,7 @@ type Services struct {
 	PurchasePDFs     *accounting.PurchasePDFs
 	SalesPDFs        *accounting.SalesPDFs
 	Exports          *accounting.AccountingExports
+	Dashboard        *accounting.DashboardService
 	Attachments      *accounting.Attachments
 	Settings         *accounting.CompanySettings
 	Contacts         *party.Contacts
@@ -98,6 +100,7 @@ func NewWithServices(services Services) (*Server, error) {
 	server.purchasePDFs = services.PurchasePDFs
 	server.salesPDFs = services.SalesPDFs
 	server.exports = services.Exports
+	server.dashboard = services.Dashboard
 	server.attachments = services.Attachments
 	server.settings = services.Settings
 	server.contacts = services.Contacts
@@ -191,6 +194,14 @@ func (s *Server) web(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch {
+	case path == "/overview" && r.Method == http.MethodGet && s.dashboard != nil:
+		s.webDashboard(w, r, current)
+	case path == "/dashboard" && r.Method == http.MethodGet && s.dashboard != nil:
+		target := "/overview"
+		if r.URL.RawQuery != "" {
+			target += "?" + r.URL.RawQuery
+		}
+		http.Redirect(w, r, target, http.StatusSeeOther)
 	case strings.HasPrefix(path, "/attachments/") && r.Method == http.MethodGet && s.attachments != nil:
 		s.webAttachment(w, r, current, strings.TrimPrefix(path, "/attachments/"))
 	case path == "/exports" && r.Method == http.MethodGet && s.exports != nil:

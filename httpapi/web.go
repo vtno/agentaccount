@@ -130,6 +130,8 @@ type pageData struct {
 	ExportSummary          []exportSummaryView
 	ExportWorksheets       []string
 	ExportAudit            []auditJSON
+	Dashboard              *dashboardPageView
+	DashboardFilter        accounting.DashboardFilter
 }
 
 func (s *Server) browserSession(r *http.Request) (session, bool) {
@@ -458,9 +460,9 @@ func (s *Server) webError(w http.ResponseWriter, r *http.Request, current sessio
 	switch {
 	case errors.Is(err, accounting.ErrNotFound):
 		status = http.StatusNotFound
-	case errors.Is(err, expense.ErrPermission), errors.Is(err, purchase.ErrPermission), errors.Is(err, sales.ErrPermission), errors.Is(err, party.ErrPermission), errors.Is(err, accounting.ErrPaymentPermission), errors.Is(err, accounting.ErrExportPermission):
+	case errors.Is(err, expense.ErrPermission), errors.Is(err, purchase.ErrPermission), errors.Is(err, sales.ErrPermission), errors.Is(err, party.ErrPermission), errors.Is(err, accounting.ErrPaymentPermission), errors.Is(err, accounting.ErrExportPermission), errors.Is(err, accounting.ErrDashboardPermission):
 		status = http.StatusForbidden
-	case errors.Is(err, accounting.ErrExportInvalid):
+	case errors.Is(err, accounting.ErrExportInvalid), errors.Is(err, accounting.ErrDashboardInvalid):
 		status = http.StatusBadRequest
 	case errors.Is(err, accounting.ErrExportTooLarge):
 		status = http.StatusRequestEntityTooLarge
@@ -476,6 +478,9 @@ func (s *Server) webError(w http.ResponseWriter, r *http.Request, current sessio
 		status = http.StatusRequestEntityTooLarge
 	}
 	section := ""
+	if strings.HasPrefix(r.URL.Path, "/overview") || strings.HasPrefix(r.URL.Path, "/dashboard") {
+		section = "overview"
+	}
 	if strings.HasPrefix(r.URL.Path, "/purchases") {
 		section = "purchases"
 	}

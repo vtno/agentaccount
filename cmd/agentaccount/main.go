@@ -45,7 +45,7 @@ func main() {
 
 func run(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: agentaccount serve [-addr 127.0.0.1:8080] [-db FILE] [-storage-dir DIR] | expense|payment|payments|payable|purchase|sales|receipt|tax-invoice|credit-note|debit-note|settings|attachment|contacts|items|projects|categories|payment-accounts|export COMMAND [flags]")
+		fmt.Fprintln(os.Stderr, "usage: agentaccount serve [-addr 127.0.0.1:8080] [-db FILE] [-storage-dir DIR] | dashboard|expense|payment|payments|payable|purchase|sales|receipt|tax-invoice|credit-note|debit-note|settings|attachment|contacts|items|projects|categories|payment-accounts|export COMMAND [flags]")
 		return 2
 	}
 	if args[0] == "serve" {
@@ -79,6 +79,7 @@ func newHandlerWithFiles(store *sqlite.Store, auth httpapi.Authenticator, clock 
 	purchasePDFs := accounting.NewPurchasePDFs(store, renderer)
 	salesPDFs := accounting.NewSalesPDFs(store, renderer)
 	exports := accounting.NewAccountingExports(store, xlsxexport.NewRenderer(), store, clock, ids)
+	dashboard := accounting.NewDashboard(store, clock)
 	var attachments *accounting.Attachments
 	if files != nil {
 		attachments = accounting.NewAttachments(store, files, clock, ids)
@@ -92,7 +93,7 @@ func newHandlerWithFiles(store *sqlite.Store, auth httpapi.Authenticator, clock 
 	categories := masterdata.NewCategories(store, clock, ids)
 	paymentAccounts := masterdata.NewPaymentAccounts(store, clock, ids)
 	handler, err := httpapi.NewWithServices(httpapi.Services{
-		Expenses: expenses, Payments: payments, IncomingPayments: incomingPayments, Purchases: purchases, Sales: sales, PurchasePDFs: purchasePDFs, SalesPDFs: salesPDFs, Exports: exports, Attachments: attachments, Settings: settings, Contacts: contacts,
+		Expenses: expenses, Payments: payments, IncomingPayments: incomingPayments, Purchases: purchases, Sales: sales, PurchasePDFs: purchasePDFs, SalesPDFs: salesPDFs, Exports: exports, Dashboard: dashboard, Attachments: attachments, Settings: settings, Contacts: contacts,
 		Items: items, Projects: projects, Categories: categories, PaymentAccounts: paymentAccounts, Auth: auth,
 	})
 	if err != nil {
