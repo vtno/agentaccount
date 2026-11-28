@@ -22,6 +22,7 @@ import (
 	"agentaccount/pdf"
 	"agentaccount/sqlite"
 	"agentaccount/storage"
+	"agentaccount/xlsxexport"
 )
 
 type systemClock struct{}
@@ -44,7 +45,7 @@ func main() {
 
 func run(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: agentaccount serve [-addr 127.0.0.1:8080] [-db FILE] [-storage-dir DIR] | expense|payment|payments|payable|purchase|sales|receipt|tax-invoice|credit-note|debit-note|settings|attachment|contacts|items|projects|categories|payment-accounts COMMAND [flags]")
+		fmt.Fprintln(os.Stderr, "usage: agentaccount serve [-addr 127.0.0.1:8080] [-db FILE] [-storage-dir DIR] | expense|payment|payments|payable|purchase|sales|receipt|tax-invoice|credit-note|debit-note|settings|attachment|contacts|items|projects|categories|payment-accounts|export COMMAND [flags]")
 		return 2
 	}
 	if args[0] == "serve" {
@@ -77,6 +78,7 @@ func newHandlerWithFiles(store *sqlite.Store, auth httpapi.Authenticator, clock 
 	renderer := pdf.NewRenderer()
 	purchasePDFs := accounting.NewPurchasePDFs(store, renderer)
 	salesPDFs := accounting.NewSalesPDFs(store, renderer)
+	exports := accounting.NewAccountingExports(store, xlsxexport.NewRenderer(), store, clock, ids)
 	var attachments *accounting.Attachments
 	if files != nil {
 		attachments = accounting.NewAttachments(store, files, clock, ids)
@@ -90,7 +92,7 @@ func newHandlerWithFiles(store *sqlite.Store, auth httpapi.Authenticator, clock 
 	categories := masterdata.NewCategories(store, clock, ids)
 	paymentAccounts := masterdata.NewPaymentAccounts(store, clock, ids)
 	handler, err := httpapi.NewWithServices(httpapi.Services{
-		Expenses: expenses, Payments: payments, IncomingPayments: incomingPayments, Purchases: purchases, Sales: sales, PurchasePDFs: purchasePDFs, SalesPDFs: salesPDFs, Attachments: attachments, Settings: settings, Contacts: contacts,
+		Expenses: expenses, Payments: payments, IncomingPayments: incomingPayments, Purchases: purchases, Sales: sales, PurchasePDFs: purchasePDFs, SalesPDFs: salesPDFs, Exports: exports, Attachments: attachments, Settings: settings, Contacts: contacts,
 		Items: items, Projects: projects, Categories: categories, PaymentAccounts: paymentAccounts, Auth: auth,
 	})
 	if err != nil {
@@ -107,8 +109,8 @@ func serve(args []string) int {
 	storageDirectory := flags.String("storage-dir", "storage", "local private attachment directory")
 	flags.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: agentaccount serve [-addr 127.0.0.1:8080] [-db FILE] [-storage-dir DIR]")
-		fmt.Fprintln(os.Stderr, "Local demo: sign in at /login as a fictional preparer or approver.")
-		fmt.Fprintln(os.Stderr, "CLI tokens: demo-preparer, demo-approver, or demo-owner in AGENTACCOUNT_TOKEN.")
+		fmt.Fprintln(os.Stderr, "Local demo: sign in at /login as a fictional preparer, approver, owner, or accountant.")
+		fmt.Fprintln(os.Stderr, "CLI tokens: demo-preparer, demo-approver, demo-owner, or demo-accountant in AGENTACCOUNT_TOKEN.")
 		fmt.Fprintln(os.Stderr, "Use real authentication and TLS before any non-local deployment.")
 	}
 	if err := flags.Parse(args); err != nil {
@@ -129,9 +131,10 @@ func serve(args []string) int {
 	}
 	defer files.Close()
 	auth := httpapi.NewDemoAuth(map[string]party.Actor{
-		"demo-preparer": {UserID: "user-ploy-preparer", CompanyID: "company-demo-th", Role: party.RolePreparer},
-		"demo-approver": {UserID: "user-arthit-approver", CompanyID: "company-demo-th", Role: party.RoleApprover},
-		"demo-owner":    {UserID: "user-owner", CompanyID: "company-demo-th", Role: party.RoleOwner},
+		"demo-preparer":   {UserID: "user-ploy-preparer", CompanyID: "company-demo-th", Role: party.RolePreparer},
+		"demo-approver":   {UserID: "user-arthit-approver", CompanyID: "company-demo-th", Role: party.RoleApprover},
+		"demo-owner":      {UserID: "user-owner", CompanyID: "company-demo-th", Role: party.RoleOwner},
+		"demo-accountant": {UserID: "user-accountant", CompanyID: "company-demo-th", Role: party.RoleAccountant},
 	})
 	handler, err := newHandlerWithFiles(store, auth, systemClock{}, randomIDs{}, files)
 	if err != nil {

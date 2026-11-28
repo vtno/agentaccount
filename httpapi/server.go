@@ -5,6 +5,7 @@ import (
 	"errors"
 	"html/template"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -26,6 +27,7 @@ type Server struct {
 	sales            *accounting.Sales
 	purchasePDFs     *accounting.PurchasePDFs
 	salesPDFs        *accounting.SalesPDFs
+	exports          *accounting.AccountingExports
 	attachments      *accounting.Attachments
 	settings         *accounting.CompanySettings
 	contacts         *party.Contacts
@@ -47,6 +49,7 @@ type Services struct {
 	Sales            *accounting.Sales
 	PurchasePDFs     *accounting.PurchasePDFs
 	SalesPDFs        *accounting.SalesPDFs
+	Exports          *accounting.AccountingExports
 	Attachments      *accounting.Attachments
 	Settings         *accounting.CompanySettings
 	Contacts         *party.Contacts
@@ -67,6 +70,7 @@ func New(expenses *accounting.Expenses, auth Authenticator) (*Server, error) {
 			}
 			return result
 		},
+		"contains": slices.Contains[[]string, string],
 	}).ParseFS(assets, "templates/*.html")
 	if err != nil {
 		return nil, err
@@ -93,6 +97,7 @@ func NewWithServices(services Services) (*Server, error) {
 	server.sales = services.Sales
 	server.purchasePDFs = services.PurchasePDFs
 	server.salesPDFs = services.SalesPDFs
+	server.exports = services.Exports
 	server.attachments = services.Attachments
 	server.settings = services.Settings
 	server.contacts = services.Contacts
@@ -188,6 +193,14 @@ func (s *Server) web(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case strings.HasPrefix(path, "/attachments/") && r.Method == http.MethodGet && s.attachments != nil:
 		s.webAttachment(w, r, current, strings.TrimPrefix(path, "/attachments/"))
+	case path == "/exports" && r.Method == http.MethodGet && s.exports != nil:
+		s.webExports(w, r, current)
+	case path == "/exports/preview" && r.Method == http.MethodPost && s.exports != nil:
+		s.webExportPreview(w, r, current)
+	case path == "/exports" && r.Method == http.MethodPost && s.exports != nil:
+		s.webExportCreate(w, r, current)
+	case strings.HasPrefix(path, "/exports/") && s.exports != nil:
+		s.webExport(w, r, current, strings.TrimPrefix(path, "/exports/"))
 	case path == "/contacts" && s.contacts != nil:
 		s.webContacts(w, r, current)
 	case path == "/items" && s.items != nil, path == "/projects" && s.projects != nil, path == "/categories" && s.categories != nil, path == "/payment-accounts" && s.paymentAccounts != nil:

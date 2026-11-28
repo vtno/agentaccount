@@ -123,6 +123,13 @@ type pageData struct {
 	NextURL                string
 	Key                    string
 	Next                   string
+	ExportInput            accounting.ExportFilter
+	ExportPreview          *accounting.ExportPreview
+	ExportJob              accounting.ExportJob
+	ExportCounts           []exportCountView
+	ExportSummary          []exportSummaryView
+	ExportWorksheets       []string
+	ExportAudit            []auditJSON
 }
 
 func (s *Server) browserSession(r *http.Request) (session, bool) {
@@ -451,8 +458,16 @@ func (s *Server) webError(w http.ResponseWriter, r *http.Request, current sessio
 	switch {
 	case errors.Is(err, accounting.ErrNotFound):
 		status = http.StatusNotFound
-	case errors.Is(err, expense.ErrPermission), errors.Is(err, purchase.ErrPermission), errors.Is(err, sales.ErrPermission), errors.Is(err, party.ErrPermission), errors.Is(err, accounting.ErrPaymentPermission):
+	case errors.Is(err, expense.ErrPermission), errors.Is(err, purchase.ErrPermission), errors.Is(err, sales.ErrPermission), errors.Is(err, party.ErrPermission), errors.Is(err, accounting.ErrPaymentPermission), errors.Is(err, accounting.ErrExportPermission):
 		status = http.StatusForbidden
+	case errors.Is(err, accounting.ErrExportInvalid):
+		status = http.StatusBadRequest
+	case errors.Is(err, accounting.ErrExportTooLarge):
+		status = http.StatusRequestEntityTooLarge
+	case errors.Is(err, accounting.ErrExportExpired):
+		status = http.StatusGone
+	case errors.Is(err, accounting.ErrExportNotReady), errors.Is(err, accounting.ErrConflict), errors.Is(err, accounting.ErrIdempotencyConflict):
+		status = http.StatusConflict
 	case errors.Is(err, expense.ErrInvalidTransition):
 		status = http.StatusConflict
 	case errors.Is(err, document.ErrInvalidMedia), errors.Is(err, errInvalidMultipart):
@@ -466,6 +481,9 @@ func (s *Server) webError(w http.ResponseWriter, r *http.Request, current sessio
 	}
 	if strings.HasPrefix(r.URL.Path, "/sales") {
 		section = "sales"
+	}
+	if strings.HasPrefix(r.URL.Path, "/exports") {
+		section = "exports"
 	}
 	s.render(w, status, "error", pageData{Actor: current.actor, CSRF: current.csrf, Section: section, Error: err.Error()})
 }

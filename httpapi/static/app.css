@@ -95,6 +95,9 @@ input, select, textarea { width: 100%; min-height: 36px; padding: 6px 10px; bord
 input[aria-invalid="true"], select[aria-invalid="true"], textarea[aria-invalid="true"] { border-color: var(--color-danger); }
 textarea { min-height: 72px; resize: vertical; }
 .field-error { color: var(--color-danger); font-size: 1.083rem; margin: 0; }
+#export-builder fieldset { border: 1px solid var(--color-border); }
+#export-builder label input[type="checkbox"] { width: 18px; min-width: 18px; min-height: 18px; height: 18px; margin: 0 6px 0 0; vertical-align: middle; }
+#export-builder fieldset label { display: block; margin: 10px 0; }
 .form-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-4); }
 .form-grid .wide { grid-column: span 2; }
 .compact-select { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-2); align-items: start; }

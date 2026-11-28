@@ -47,7 +47,9 @@ func TestPackageImportBoundaries(t *testing.T) {
 			// fpdf provides pure-Go multilingual PDF output with embedded TTF assets, preserving static deployment.
 			if !standardLibrary(imported) && !strings.HasPrefix(imported, "agentaccount/") &&
 				!(pkg.ImportPath == "agentaccount/sqlite" && imported == "modernc.org/sqlite") &&
-				!(pkg.ImportPath == "agentaccount/pdf" && imported == "github.com/go-pdf/fpdf") {
+				!(pkg.ImportPath == "agentaccount/pdf" && imported == "github.com/go-pdf/fpdf") &&
+				// Excelize provides pure-Go OOXML cell types, styles, merged cells, filters, and formula-safe strings.
+				!(pkg.ImportPath == "agentaccount/xlsxexport" && imported == "github.com/xuri/excelize/v2") {
 				t.Errorf("%s uses non-allowlisted external dependency %s", pkg.ImportPath, imported)
 			}
 		}

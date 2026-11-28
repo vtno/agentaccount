@@ -49,6 +49,12 @@ func (s *Server) handleAPI(w http.ResponseWriter, r *http.Request) {
 		s.apiList(w, r, actor)
 	case path == "/reports/approved-expenses" && r.Method == http.MethodGet:
 		s.apiApprovedTotal(w, r, actor)
+	case path == "/exports/preview" && r.Method == http.MethodPost && s.exports != nil:
+		s.apiExportPreview(w, r, actor)
+	case path == "/exports" && r.Method == http.MethodPost && s.exports != nil:
+		s.apiExportCreate(w, r, actor)
+	case strings.HasPrefix(path, "/exports/") && s.exports != nil:
+		s.apiExport(w, r, actor, strings.TrimPrefix(path, "/exports/"))
 	case strings.HasPrefix(path, "/attachments/") && s.attachments != nil:
 		s.apiAttachment(w, r, actor, strings.TrimPrefix(path, "/attachments/"))
 	case strings.HasPrefix(path, "/settings/company/assets") && s.attachments != nil:

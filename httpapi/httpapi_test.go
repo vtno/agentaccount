@@ -20,6 +20,7 @@ import (
 	"agentaccount/pdf"
 	"agentaccount/sqlite"
 	"agentaccount/storage"
+	"agentaccount/xlsxexport"
 )
 
 type testClock struct{}
@@ -61,6 +62,10 @@ func testServerWithPurchases(t *testing.T) (http.Handler, *accounting.Purchases)
 		"demo-unknown":         {UserID: "user-unknown", CompanyID: "company-test", Role: party.Role("viewer")},
 		"demo-other-approver":  {UserID: "user-other-approver", CompanyID: "company-other", Role: party.RoleApprover},
 		"owner-token":          {UserID: "user-owner", CompanyID: "company-test", Role: party.RoleOwner},
+		"accountant-token":     {UserID: "user-accountant", CompanyID: "company-test", Role: party.RoleAccountant},
+		"other-owner-token":    {UserID: "user-other-owner", CompanyID: "company-other", Role: party.RoleOwner},
+		"demo-accountant":      {UserID: "user-accountant", CompanyID: "company-test", Role: party.RoleAccountant},
+		"demo-other-owner":     {UserID: "user-other-owner", CompanyID: "company-other", Role: party.RoleOwner},
 	})
 	ids := &testIDs{}
 	expenses := accounting.NewExpensesWithPurchase(store, store, testClock{}, ids)
@@ -83,9 +88,10 @@ func testServerWithPurchases(t *testing.T) (http.Handler, *accounting.Purchases)
 	projects := masterdata.NewProjects(store, testClock{}, ids)
 	categories := masterdata.NewCategories(store, testClock{}, ids)
 	paymentAccounts := masterdata.NewPaymentAccounts(store, testClock{}, ids)
+	exports := accounting.NewAccountingExports(store, xlsxexport.NewRenderer(), store, testClock{}, ids)
 	server, err := httpapi.NewWithServices(httpapi.Services{
 		Expenses: expenses, Payments: payments, IncomingPayments: incomingPayments, Purchases: purchases, Sales: sales, PurchasePDFs: purchasePDFs, SalesPDFs: salesPDFs, Attachments: attachments, Settings: settings, Contacts: contacts,
-		Items: items, Projects: projects, Categories: categories, PaymentAccounts: paymentAccounts, Auth: auth,
+		Items: items, Projects: projects, Categories: categories, PaymentAccounts: paymentAccounts, Exports: exports, Auth: auth,
 	})
 	if err != nil {
 		t.Fatal(err)

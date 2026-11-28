@@ -5,9 +5,10 @@ import "strings"
 type Role string
 
 const (
-	RolePreparer Role = "preparer"
-	RoleApprover Role = "approver"
-	RoleOwner    Role = "owner"
+	RolePreparer   Role = "preparer"
+	RoleApprover   Role = "approver"
+	RoleOwner      Role = "owner"
+	RoleAccountant Role = "accountant"
 )
 
 type Actor struct {
@@ -31,6 +32,10 @@ func (a Actor) CanApprove() bool {
 
 func (a Actor) CanPay() bool {
 	return a.Authenticated() && (a.Role == RoleApprover || a.Role == RoleOwner)
+}
+
+func (a Actor) CanExport() bool {
+	return a.Authenticated() && (a.Role == RoleAccountant || a.Role == RoleOwner)
 }
 
 type SupplierSnapshot struct {

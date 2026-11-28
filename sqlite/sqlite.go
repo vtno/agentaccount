@@ -544,12 +544,24 @@ func insertLines(ctx context.Context, tx *sql.Tx, record expense.Expense) error 
 	}
 	for i, line := range record.Lines {
 		totals := lineTotals[i]
+		accountMapping := ""
+		if record.Status == expense.StatusApproved {
+			err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT account_mapping FROM categories
+				WHERE company_id = ? AND code = ? AND name = ?
+				AND (mapping_valid_from = '' OR mapping_valid_from <= ?)
+				AND (mapping_valid_to = '' OR mapping_valid_to >= ?)
+				ORDER BY id LIMIT 1), '')`, record.CompanyID, line.CategoryCode, line.CategoryName,
+				dateString(record.DocumentDate), dateString(record.DocumentDate)).Scan(&accountMapping)
+			if err != nil {
+				return err
+			}
+		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO expense_lines (company_id, expense_id, line_number, description, category_code,
 			category_name, quantity, unit, unit_price_satang, unit_price_set, discount_satang, vat_treatment, vat_rate_bp, vat_rate_set, subtotal_satang,
-			base_satang, vat_satang, gross_satang) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			base_satang, vat_satang, gross_satang, account_mapping) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			record.CompanyID, record.ID, line.Number, line.Description, line.CategoryCode, line.CategoryName, line.Quantity.String(),
 			line.Unit, line.UnitPrice.Satang(), line.UnitPriceSet || line.UnitPrice != 0, line.Discount.Satang(), line.VATTreatment, line.VATRate.BasisPoints(), line.VATRateSet || line.VATRate != 0,
-			totals.Subtotal.Satang(), totals.Base.Satang(), totals.VAT.Satang(), totals.Gross.Satang()); err != nil {
+			totals.Subtotal.Satang(), totals.Base.Satang(), totals.VAT.Satang(), totals.Gross.Satang(), accountMapping); err != nil {
 			return err
 		}
 	}
@@ -584,6 +596,8 @@ func validateSourceTx(ctx context.Context, tx *sql.Tx, companyID, recordType, re
 		query = `SELECT 1 FROM company_profiles WHERE company_id = ? AND company_id = ?`
 	case "numbering_policy":
 		query = `SELECT 1 FROM numbering_policies WHERE company_id = ? AND document_type = ?`
+	case "export_job":
+		query = `SELECT 1 FROM export_jobs WHERE company_id = ? AND id = ?`
 	default:
 		return fmt.Errorf("unsupported registered record type %q", recordType)
 	}
