@@ -6,14 +6,14 @@ Finalize every core MVP capability except OCR through small, ordered, independen
 
 ## Current state
 
-- **Execution:** Private evidence and company assets are complete in PR #58 and awaiting user review along with PR #57; adjustment browser delivery remains pending. Do not merge without explicit instruction.
-- **Latest branch:** `feat/private-evidence` in `/home/vtno/Work/kimi-accounting/mvp-private-evidence`.
-- **Latest PR head:** `6805ca6` (`39ca5d4` from PR #57 is the fixed review base).
-- **Latest PR:** [#58 — Add private evidence and company assets](https://github.com/vtno/agentaccount/pull/58)
-- **PR target:** `feat/sales-pdf` (PR #57)
-- **Stack:** PR #2 targets `main`; the open stack currently contains 56 PRs through #58, all open, pushed, and `MERGEABLE`. Nothing in the current stack has been merged.
-- **Review:** PR #57 passed independent Standards and Spec reviews. PR #58 resolved prior findings—including XRef resource budgets (`9d61d43`), XRef keyword token-kind checks, aggregate `/ObjStm` limits, embedded-file bypass names, image dimension pre-checks, sales PDF logo/status layout, browser HTML error and per-route multipart limits, API/CLI `web_url` and `next_actions`, transactional `Before`/`After` audit snapshots, and `PaymentDirectionMatches` deduplication (`6805ca6`)—and passed fresh independent Standards and Spec re-reviews on `39ca5d4...6805ca6` with zero hard violations or missing/wrong in-scope requirements. An optional long-parameter-list maintainability smell, minor baseline duplication smells, and three non-exploitable `pdf.go` token-kind edge cases remain intentionally unfixed.
-- **Verification:** PR #58 head `6805ca6` passed the pre-commit suite, three full shuffled runs (`-shuffle=5101`, `-shuffle=5202`, and serial `-p=1 -shuffle=5303`), focused `document`/`pdf`/`accounting`/`sqlite`/`agent`/`httpapi` tests, `go vet ./...`, `go build ./...`, `gofmt -l .`, and `git diff --check`. Real compiled-CLI, SQLite/local-storage, and browser workflows passed during PR verification. An unchanged real-browser test (`TestRealBrowserPurchaseReceivingWorkflow`) hit one transient timeout during an earlier parallel package run, passed on focused rerun, and passed across all final full runs. The complete cross-feature MVP acceptance run has not happened yet.
+- **Execution:** Sales adjustment browser delivery is complete in PR #59 and awaiting user review along with PR #57 and PR #58; accountant XLSX export remains next after the stack is merged. Do not merge without explicit instruction.
+- **Latest branch:** `feat/sales-adjustment-web` in `/home/vtno/Work/kimi-accounting/mvp-sales-adjustment-web`.
+- **Latest PR head:** `1cd6e54` (`6805ca6` from PR #58 is the fixed review base).
+- **Latest PR:** [#59 — Add sales adjustment browser workflows](https://github.com/vtno/agentaccount/pull/59)
+- **PR target:** `feat/private-evidence` (PR #58)
+- **Stack:** PR #2 targets `main`; the open stack currently contains 57 PRs through #59, all open, pushed, and `MERGEABLE`. Nothing in the current stack has been merged.
+- **Review:** PR #57 passed independent Standards and Spec reviews. PR #58 resolved prior findings—including XRef resource budgets (`9d61d43`), XRef keyword token-kind checks, aggregate `/ObjStm` limits, embedded-file bypass names, image dimension pre-checks, sales PDF logo/status layout, browser HTML error and per-route multipart limits, API/CLI `web_url` and `next_actions`, transactional `Before`/`After` audit snapshots, and `PaymentDirectionMatches` deduplication (`6805ca6`)—and passed fresh independent Standards and Spec re-reviews on `39ca5d4...6805ca6` with zero hard violations or missing/wrong in-scope requirements. An optional long-parameter-list maintainability smell, minor baseline duplication smells, and three non-exploitable `pdf.go` token-kind edge cases remain intentionally unfixed. PR #59 passed fresh independent Standards and Spec reviews on `6805ca6...1cd6e54` with zero hard violations, missing/wrong in-scope requirements, real bugs, or optional smells.
+- **Verification:** PR #58 head `6805ca6` passed the pre-commit suite, three full shuffled runs (`-shuffle=5101`, `-shuffle=5202`, and serial `-p=1 -shuffle=5303`), focused `document`/`pdf`/`accounting`/`sqlite`/`agent`/`httpapi` tests, `go vet ./...`, `go build ./...`, `gofmt -l .`, and `git diff --check`. Real compiled-CLI, SQLite/local-storage, and browser workflows passed during PR verification. An unchanged real-browser test (`TestRealBrowserPurchaseReceivingWorkflow`) hit one transient timeout during an earlier parallel package run, passed on focused rerun, and passed across all final full runs. PR #59 head `1cd6e54` passed the pre-commit and commit suites, three full shuffled runs (`-shuffle=6101`, `-shuffle=6202`, and serial `-p=1 -shuffle=6303`), focused HTTP/SQLite, sales-regression, and real-Chromium adjustment workflows, `go vet ./...`, `go build ./...`, `gofmt -l .`, and `git diff --check`; the independent reviewer also passed a full `go test ./... -count=1`. An unchanged supplier-payment browser assertion failed once during an earlier concurrently executed seed-`6101` attempt, then passed unchanged on the required standalone run and the reviewer’s full run. The complete cross-feature MVP acceptance run has not happened yet.
 
 ## Implemented
 
@@ -58,7 +58,7 @@ Finalize every core MVP capability except OCR through small, ordered, independen
 - `receipt` and `tax-invoice` CLI create/list/get/audit/issue/void commands through the HTTP API.
 - Permission-checked browser creation, issue/void confirmations, payment snapshots, source links, and audit history.
 
-### Sales credit/debit adjustments — domain, persistence, API, CLI, and PDF delivered
+### Sales credit/debit adjustments — domain, persistence, API, CLI, web, and PDF delivered
 
 - Credit and debit notes against same-company issued invoices and tax invoices, with `adjusts` relationships, reasons, positive delta lines, original/revised/source-line snapshots, and exact signed tax/total impact.
 - Draft → issued → void lifecycle with permissions, optimistic versions, idempotency, audit history, and transactional credit/debit-note numbering.
@@ -70,7 +70,7 @@ Finalize every core MVP capability except OCR through small, ordered, independen
 - Shared sales list/get/audit/issue/void endpoints with authorization, expected versions, audit history, and valid next actions.
 - `credit-note` and `debit-note` CLI create/list/get/audit/issue/void commands through the HTTP API, with file/stdin input and stable JSON/error behavior.
 - Real HTTP/SQLite and compiled-CLI lifecycle coverage for both adjustment types, including invoice and tax-invoice sources.
-- **Not yet delivered:** adjustment browser workflows.
+- Permission-checked browser creation with domain-backed previews and htmx line editing, source-line original/revised/difference and signed-total review, list/detail integration, audit history, issue/void confirmations, idempotent replay/conflict recovery, and real HTTP/SQLite/Chromium coverage delivered in PR #59.
 
 ### Sales and fiscal PDFs — API, CLI, and web delivered
 
@@ -93,29 +93,24 @@ Finalize every core MVP capability except OCR through small, ordered, independen
 
 ## Remaining implementation order
 
-1. **Finish sales credit/debit adjustment delivery**
-   - Domain and SQLite persistence are delivered in PR #55; dedicated API and CLI workflows are delivered in PR #56; adjustment PDFs are delivered in PR #57.
-   - Add permission-checked browser creation, list/detail, source-line and signed-total review, audit history, and issue/void confirmations using the existing adjustment use cases.
-   - Run independent Standards and Spec reviews while preserving sales and settlement invariants.
-
-2. **Implement the accountant XLSX export**
+1. **Implement the accountant XLSX export**
    - Produce one workbook with exactly these sheets: `ExpenseReport`, `Sales`, `ExpenseLines`, `Payments`, `Tax`, `Summary`, and `Manifest`.
    - Follow [references/data.md](references/data.md) exactly, including fixed `ExpenseReport` rows 1–4, grouped row 5, and 20 columns in row 6.
    - Export all matching rows across pagination with deterministic ordering, Thai text, satang precision, safe spreadsheet values, filters, and reconciliation metadata.
    - Select a maintained Go XLSX library consistent with the existing dependency policy. CSV is not part of the current MVP.
 
-3. **Finish dashboard and reporting**
+2. **Finish dashboard and reporting**
    - Reuse shared layout and UI components rather than introducing parallel page patterns.
    - Make date bases and document states explicit.
    - Count approved supplier bills/expenses only once, exclude open purchase-order commitments from expenses, and separate actual cash from outstanding and withholding amounts.
    - Reconcile dashboard results with stored records and XLSX output.
 
-4. **Add deterministic fictional demo data**
+3. **Add deterministic fictional demo data**
    - Provide an idempotent seed command with realistic synthetic Thai/English data.
    - Cover expenses, purchasing, sales, partial payments, fiscal documents, adjustments, and representative history.
    - Keep real business examples and private evidence out of fixtures.
 
-5. **Run final non-OCR acceptance**
+4. **Run final non-OCR acceptance**
    - Exercise every applicable scenario in [SPEC.md §5](SPEC.md) with real builds and synthetic fixtures.
    - Run CLI and browser workflows, authorization and invalid-transition checks, idempotency/concurrency checks, and snapshot-stability checks.
    - Inspect generated PDFs and the XLSX workbook; reconcile them with the UI and stored data.
@@ -140,4 +135,4 @@ Before real business use, the production reviews in [SPEC.md §8](SPEC.md) remai
 
 ## Next action
 
-Review and merge the ordered 56-PR stack (#2 through #58) when ready; do not merge without explicit instruction. After merging, start the **sales adjustment browser workflow** over the delivered use cases and shared sales UI conventions, including independent reviews and continued preservation of sales and settlement invariants.
+Review and merge the ordered 57-PR stack (#2 through #59) when ready; do not merge without explicit instruction. After merging, start the **accountant XLSX export** with the seven required sheets, exact `ExpenseReport` layout, deterministic complete exports, safe spreadsheet values, and reconciliation metadata.
