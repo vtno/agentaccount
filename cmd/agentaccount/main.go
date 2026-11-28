@@ -4,17 +4,22 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
 	"agentaccount/accounting"
 	"agentaccount/agent"
+	"agentaccount/demoseed"
 	"agentaccount/document"
 	"agentaccount/httpapi"
 	"agentaccount/masterdata"
@@ -45,11 +50,14 @@ func main() {
 
 func run(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: agentaccount serve [-addr 127.0.0.1:8080] [-db FILE] [-storage-dir DIR] | dashboard|expense|payment|payments|payable|purchase|sales|receipt|tax-invoice|credit-note|debit-note|settings|attachment|contacts|items|projects|categories|payment-accounts|export COMMAND [flags]")
+		fmt.Fprintln(os.Stderr, "usage: agentaccount serve [-addr 127.0.0.1:8080] [-db FILE] [-storage-dir DIR] | seed [-db FILE] [-storage-dir DIR] [-reset] [-output json|text] | dashboard|expense|payment|payments|payable|purchase|sales|receipt|tax-invoice|credit-note|debit-note|settings|attachment|contacts|items|projects|categories|payment-accounts|export COMMAND [flags]")
 		return 2
 	}
 	if args[0] == "serve" {
 		return serve(args[1:])
+	}
+	if args[0] == "seed" {
+		return seedCommand(args[1:])
 	}
 	environment := func(name, fallback string) string {
 		if value := os.Getenv(name); value != "" {
@@ -168,4 +176,136 @@ func serve(args []string) int {
 		}
 		return 0
 	}
+}
+
+func seedCommand(args []string) int {
+	flags := flag.NewFlagSet("seed", flag.ContinueOnError)
+	flags.SetOutput(os.Stderr)
+	database := flags.String("db", "agentaccount.db", "SQLite database file")
+	storageDirectory := flags.String("storage-dir", "storage", "local private attachment directory")
+	reset := flags.Bool("reset", false, "delete the target database and storage directory before seeding")
+	output := flags.String("output", "json", "output format (json or text)")
+	flags.Usage = func() {
+		fmt.Fprintln(os.Stderr, "usage: agentaccount seed [-db FILE] [-storage-dir DIR] [-reset] [-output json|text]")
+	}
+	if err := flags.Parse(args); err != nil {
+		return 2
+	}
+	if flags.NArg() != 0 || (*output != "json" && *output != "text") {
+		flags.Usage()
+		return 2
+	}
+	dbPath := strings.TrimSpace(*database)
+	storagePath := strings.TrimSpace(*storageDirectory)
+	if dbPath == "" || storagePath == "" {
+		flags.Usage()
+		return 2
+	}
+	if *reset {
+		if err := resetDemoTargets(dbPath, storagePath); err != nil {
+			fmt.Fprintln(os.Stderr, "reset:", err)
+			return 2
+		}
+	}
+	ctx := context.Background()
+	store, err := sqlite.Open(ctx, dbPath)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "open database:", err)
+		return 1
+	}
+	defer store.Close()
+	files, err := storage.OpenLocal(storagePath)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "open private storage:", err)
+		return 1
+	}
+	defer files.Close()
+
+	report, err := demoseed.Seed(ctx, demoseed.Dependencies{
+		Store:          store,
+		Files:          files,
+		ExportRenderer: xlsxexport.NewRenderer(),
+	})
+	if err != nil {
+		if errors.Is(err, demoseed.ErrNonDemoData) || errors.Is(err, accounting.ErrConflict) {
+			fmt.Fprintf(os.Stderr, "conflict: %v (pass -reset to wipe and re-seed, or use separate -db and -storage-dir paths)\n", err)
+			return 5
+		}
+		fmt.Fprintln(os.Stderr, "seed:", err)
+		return 1
+	}
+	if *output == "text" {
+		fmt.Printf("Seeded %s (%s, already_seeded=%t, source_revision=%s)\n", report.CompanyID, report.SeedVersion, report.AlreadySeeded, report.SourceRevision)
+		fmt.Printf("Counts: contacts=%d items=%d projects=%d categories=%d payment_accounts=%d purchase_orders=%d goods_receipts=%d expenses=%d sales=%d payments=%d attachments=%d exports=%d\n",
+			report.Counts.Contacts, report.Counts.Items, report.Counts.Projects, report.Counts.Categories,
+			report.Counts.PaymentAccounts, report.Counts.PurchaseOrders, report.Counts.GoodsReceipts,
+			report.Counts.Expenses, report.Counts.SalesDocuments, report.Counts.Payments,
+			report.Counts.Attachments, report.Counts.ExportJobs)
+		return 0
+	}
+	encoded, err := json.Marshal(map[string]any{"seed": report})
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "encode output:", err)
+		return 1
+	}
+	fmt.Println(string(encoded))
+	return 0
+}
+
+func resetDemoTargets(dbPath, storagePath string) error {
+	if dbPath == ":memory:" || strings.HasPrefix(dbPath, "file:") {
+		return errors.New("reset requires a file path for -db")
+	}
+	if err := validateResetDir(storagePath); err != nil {
+		return err
+	}
+	for _, candidate := range []string{dbPath, dbPath + "-wal", dbPath + "-shm"} {
+		if info, err := os.Lstat(candidate); err == nil {
+			if info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+				return fmt.Errorf("refusing to remove non-regular database file %q", candidate)
+			}
+			if err := os.Remove(candidate); err != nil {
+				return err
+			}
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
+	if info, err := os.Lstat(storagePath); err == nil {
+		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("refusing to remove non-directory storage path %q", storagePath)
+		}
+		if err := os.RemoveAll(storagePath); err != nil {
+			return err
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+func validateResetDir(storagePath string) error {
+	clean := filepath.Clean(storagePath)
+	if clean == "." || clean == ".." || clean == "/" || clean == string(filepath.Separator) {
+		return fmt.Errorf("unsafe storage directory %q for -reset", storagePath)
+	}
+	absTarget, err := filepath.Abs(clean)
+	if err != nil {
+		return err
+	}
+	if absTarget == "/" || absTarget == filepath.VolumeName(absTarget)+string(filepath.Separator) {
+		return fmt.Errorf("unsafe storage directory %q for -reset", storagePath)
+	}
+	wd, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	absWD, err := filepath.Abs(wd)
+	if err != nil {
+		return err
+	}
+	if absTarget == absWD || strings.HasPrefix(absWD, absTarget+string(filepath.Separator)) {
+		return fmt.Errorf("storage directory %q contains or matches working directory", storagePath)
+	}
+	return nil
 }
