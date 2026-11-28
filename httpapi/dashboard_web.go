@@ -38,7 +38,7 @@ type dashboardPageView struct {
 	TrendRows        []dashboardTrendRowView
 	Queues           dashboardQueuesJSON
 	ShowExports      bool
-	Links            dashboardLinksJSON
+	Links            dashboardLinks
 	Disclaimers      []string
 }
 

@@ -267,6 +267,11 @@ func TestBuildDashboardQueuesOverdueDraftSignAndExportExpiry(t *testing.T) {
 		{ID: "settled", DueDate: "2026-10-01", GrossSatang: 10000, CashSettledSatang: 9700, ConfirmedWithholdingSatang: 300},
 	}
 	for i := 1; i <= 11; i++ {
+		snap.SubmittedExpenses = append(snap.SubmittedExpenses, accounting.DashboardExpenseQueueItem{
+			ID:           "sub-" + string(rune('a'+i)),
+			DocumentDate: "2026-11-10",
+			GrossSatang:  1500,
+		})
 		snap.OverdueCandidates = append(snap.OverdueCandidates, accounting.DashboardOverdueCandidate{
 			ID:                "inv-" + string(rune('a'+i)),
 			DueDate:           "2026-11-05",
@@ -292,6 +297,10 @@ func TestBuildDashboardQueuesOverdueDraftSignAndExportExpiry(t *testing.T) {
 	if report.Queues.Drafts.TotalCount != 3 || report.Queues.Drafts.Items[0].GrossSatang != -25000 || report.Queues.Drafts.Items[1].GrossSatang != 10000 {
 		t.Fatalf("draft queue normalization = %+v", report.Queues.Drafts)
 	}
+	if report.Queues.ExpensesAwaitingReview.TotalCount != 11 || len(report.Queues.ExpensesAwaitingReview.Items) != 10 ||
+		report.Queues.ExpensesAwaitingReview.TotalGrossSatang != 16500 {
+		t.Fatalf("submitted queue aggregation = %+v", report.Queues.ExpensesAwaitingReview)
+	}
 	if report.Queues.OverdueInvoices.TotalCount != 11 || len(report.Queues.OverdueInvoices.Items) != 10 ||
 		report.Queues.OverdueInvoices.TotalOutstandingSatang != 88000 || report.Queues.OverdueInvoices.Items[0].DaysOverdue != 10 {
 		t.Fatalf("overdue queue aggregation = %+v", report.Queues.OverdueInvoices)
@@ -302,5 +311,16 @@ func TestBuildDashboardQueuesOverdueDraftSignAndExportExpiry(t *testing.T) {
 		exports.Items[1].CanDownload || !exports.Items[1].Expired ||
 		exports.Items[2].CanDownload || exports.Items[2].Expired {
 		t.Fatalf("recent exports expiry flags = %+v", exports)
+	}
+
+	overflowSubmitted := snap
+	overflowSubmitted.SubmittedExpenses = []accounting.DashboardExpenseQueueItem{
+		{ID: "sub-1", GrossSatang: math.MaxInt64},
+		{ID: "sub-2", GrossSatang: 1},
+	}
+	if _, err := accounting.BuildDashboard(accounting.DashboardFilter{
+		PeriodStart: "2026-11-01", PeriodEnd: "2026-11-30", DateBasis: "document_date", TimeZone: "Asia/Bangkok",
+	}, overflowSubmitted); !errors.Is(err, accounting.ErrDashboardInvalid) {
+		t.Fatalf("submitted queue overflow error = %v, want ErrDashboardInvalid", err)
 	}
 }

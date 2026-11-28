@@ -92,7 +92,7 @@ func (s *Store) ReadDashboardSnapshot(ctx context.Context, companyID string, fil
 	if err != nil {
 		return accounting.DashboardSnapshot{}, err
 	}
-	reviewQueue, err := readSubmittedExpenseQueue(ctx, tx, companyID)
+	submittedExpenses, err := readSubmittedExpenses(ctx, tx, companyID)
 	if err != nil {
 		return accounting.DashboardSnapshot{}, err
 	}
@@ -110,15 +110,15 @@ func (s *Store) ReadDashboardSnapshot(ctx context.Context, companyID string, fil
 	}
 
 	return accounting.DashboardSnapshot{
-		Metadata:               metadata,
-		Expenses:               expenseRows,
-		Sales:                  saleRows,
-		Payments:               payments,
-		OpenPurchases:          openPurchases,
-		Drafts:                 drafts,
-		ExpensesAwaitingReview: reviewQueue,
-		OverdueCandidates:      overdueCandidates,
-		RecentExports:          recentExports,
+		Metadata:          metadata,
+		Expenses:          expenseRows,
+		Sales:             saleRows,
+		Payments:          payments,
+		OpenPurchases:     openPurchases,
+		Drafts:            drafts,
+		SubmittedExpenses: submittedExpenses,
+		OverdueCandidates: overdueCandidates,
+		RecentExports:     recentExports,
 	}, nil
 }
 
@@ -215,27 +215,23 @@ func readDraftQueue(ctx context.Context, tx *sql.Tx, companyID string) (accounti
 	return queue, rows.Err()
 }
 
-func readSubmittedExpenseQueue(ctx context.Context, tx *sql.Tx, companyID string) (accounting.DashboardExpenseQueue, error) {
-	queue := accounting.DashboardExpenseQueue{Items: []accounting.DashboardExpenseQueueItem{}}
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(gross_satang), 0)
-		FROM expenses WHERE company_id = ? AND status = 'submitted'`, companyID).Scan(&queue.TotalCount, &queue.TotalGrossSatang); err != nil {
-		return queue, err
-	}
+func readSubmittedExpenses(ctx context.Context, tx *sql.Tx, companyID string) ([]accounting.DashboardExpenseQueueItem, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT id, supplier_document_number, supplier_legal_name, document_date, gross_satang
 		FROM expenses WHERE company_id = ? AND status = 'submitted'
-		ORDER BY document_date ASC, id ASC LIMIT 10`, companyID)
+		ORDER BY document_date ASC, id ASC`, companyID)
 	if err != nil {
-		return queue, err
+		return nil, err
 	}
 	defer rows.Close()
+	items := []accounting.DashboardExpenseQueueItem{}
 	for rows.Next() {
 		var item accounting.DashboardExpenseQueueItem
 		if err := rows.Scan(&item.ID, &item.SupplierDocumentNumber, &item.SupplierName, &item.DocumentDate, &item.GrossSatang); err != nil {
-			return queue, err
+			return nil, err
 		}
-		queue.Items = append(queue.Items, item)
+		items = append(items, item)
 	}
-	return queue, rows.Err()
+	return items, rows.Err()
 }
 
 func readOverdueInvoiceCandidates(ctx context.Context, tx *sql.Tx, companyID, asOfDate string, balances map[string]exportBalance) ([]accounting.DashboardOverdueCandidate, error) {

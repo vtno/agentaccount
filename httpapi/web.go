@@ -485,6 +485,9 @@ func (s *Server) webError(w http.ResponseWriter, r *http.Request, current sessio
 	if strings.HasPrefix(r.URL.Path, "/overview") || strings.HasPrefix(r.URL.Path, "/dashboard") {
 		section = "overview"
 	}
+	if strings.HasPrefix(r.URL.Path, "/payments") {
+		section = "payments"
+	}
 	if strings.HasPrefix(r.URL.Path, "/purchases") {
 		section = "purchases"
 	}

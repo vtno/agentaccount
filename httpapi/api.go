@@ -99,7 +99,7 @@ func (s *Server) handleAPI(w http.ResponseWriter, r *http.Request) {
 		s.apiIncomingPayment(w, r, actor, strings.TrimPrefix(path, "/payments/incoming/"))
 	case strings.HasPrefix(path, "/invoices/") && s.incomingPayments != nil:
 		s.apiInvoiceIncomingPayments(w, r, actor, strings.TrimPrefix(path, "/invoices/"))
-	case path == "/payments" && s.payments != nil:
+	case path == "/payments" && (s.payments != nil || s.dashboard != nil):
 		s.apiPayments(w, r, actor)
 	case path == "/payments/withholding-settlements" && s.payments != nil:
 		s.apiWithholdingSettlements(w, r, actor)

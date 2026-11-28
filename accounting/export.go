@@ -450,6 +450,14 @@ func addSatang(left, right int64, kind error) (int64, error) {
 	return result, nil
 }
 
+func subSatang(left, right int64, kind error) (int64, error) {
+	result := left - right
+	if (right > 0 && result > left) || (right < 0 && result < left) {
+		return 0, fmt.Errorf("%w: monetary total overflows satang", kind)
+	}
+	return result, nil
+}
+
 func addExportAmount(left, right int64) (int64, error) {
 	return addSatang(left, right, ErrExportInvalid)
 }

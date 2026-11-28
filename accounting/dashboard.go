@@ -39,6 +39,10 @@ func addDashboardAmount(left, right int64) (int64, error) {
 	return addSatang(left, right, ErrDashboardInvalid)
 }
 
+func subDashboardAmount(left, right int64) (int64, error) {
+	return subSatang(left, right, ErrDashboardInvalid)
+}
+
 func addToDashboardAmount(target *int64, delta int64) error {
 	next, err := addDashboardAmount(*target, delta)
 	if err != nil {
@@ -184,16 +188,16 @@ type DashboardExportSnapshot struct {
 
 // DashboardSnapshot holds raw persisted rows and operational queue inputs returned by DashboardReader.
 type DashboardSnapshot struct {
-	Metadata               DashboardMetadata
-	Expenses               []DashboardExpenseRow
-	Sales                  []DashboardSaleRow
-	Payments               []ExportPayment
-	OpenPurchases          []DashboardOpenPurchaseRow
-	Drafts                 DashboardDraftQueue
-	ExpensesAwaitingReview DashboardExpenseQueue
-	OverdueCandidates      []DashboardOverdueCandidate
-	RecentExports          *DashboardExportSnapshot
-	Now                    time.Time
+	Metadata          DashboardMetadata
+	Expenses          []DashboardExpenseRow
+	Sales             []DashboardSaleRow
+	Payments          []ExportPayment
+	OpenPurchases     []DashboardOpenPurchaseRow
+	Drafts            DashboardDraftQueue
+	SubmittedExpenses []DashboardExpenseQueueItem
+	OverdueCandidates []DashboardOverdueCandidate
+	RecentExports     *DashboardExportSnapshot
+	Now               time.Time
 }
 
 // DashboardSalesMeasure summarizes issued invoices and signed sales adjustments.
@@ -425,6 +429,10 @@ func BuildDashboard(filter DashboardFilter, snapshot DashboardSnapshot) (Dashboa
 	if err != nil {
 		return Dashboard{}, err
 	}
+	reviewQueue, err := buildSubmittedExpenseQueue(snapshot.SubmittedExpenses)
+	if err != nil {
+		return Dashboard{}, err
+	}
 	overdueQueue, err := buildOverdueInvoiceQueue(snapshot.Metadata.AsOfDate, snapshot.OverdueCandidates)
 	if err != nil {
 		return Dashboard{}, err
@@ -432,7 +440,7 @@ func BuildDashboard(filter DashboardFilter, snapshot DashboardSnapshot) (Dashboa
 	queues := DashboardQueues{
 		AsOfDate:               snapshot.Metadata.AsOfDate,
 		Drafts:                 buildDraftQueue(snapshot.Drafts),
-		ExpensesAwaitingReview: normalizeExpenseQueue(snapshot.ExpensesAwaitingReview),
+		ExpensesAwaitingReview: reviewQueue,
 		OverdueInvoices:        overdueQueue,
 		RecentExports:          buildRecentExportsQueue(snapshot.RecentExports, snapshot.Now),
 	}
@@ -476,14 +484,18 @@ func buildDraftQueue(raw DashboardDraftQueue) DashboardDraftQueue {
 	}
 }
 
-func normalizeExpenseQueue(raw DashboardExpenseQueue) DashboardExpenseQueue {
-	items := make([]DashboardExpenseQueueItem, len(raw.Items))
-	copy(items, raw.Items)
-	return DashboardExpenseQueue{
-		TotalCount:       raw.TotalCount,
-		TotalGrossSatang: raw.TotalGrossSatang,
-		Items:            items,
+func buildSubmittedExpenseQueue(rows []DashboardExpenseQueueItem) (DashboardExpenseQueue, error) {
+	queue := DashboardExpenseQueue{Items: []DashboardExpenseQueueItem{}}
+	for _, row := range rows {
+		queue.TotalCount++
+		if err := addToDashboardAmount(&queue.TotalGrossSatang, row.GrossSatang); err != nil {
+			return queue, err
+		}
+		if len(queue.Items) < 10 {
+			queue.Items = append(queue.Items, row)
+		}
 	}
+	return queue, nil
 }
 
 func buildOverdueInvoiceQueue(asOfDate string, candidates []DashboardOverdueCandidate) (DashboardOverdueQueue, error) {
@@ -500,7 +512,7 @@ func buildOverdueInvoiceQueue(asOfDate string, candidates []DashboardOverdueCand
 		if err != nil {
 			return queue, err
 		}
-		outstanding, err := addDashboardAmount(candidate.GrossSatang, -settled)
+		outstanding, err := subDashboardAmount(candidate.GrossSatang, settled)
 		if err != nil {
 			return queue, err
 		}
@@ -577,15 +589,15 @@ func accumulateBalance(measure *DashboardBalanceMeasure, item settlementComponen
 	if item.isOpen {
 		measure.OpenDocumentCount++
 	}
-	cashDue, err := addDashboardAmount(item.grossSatang, -item.expectedWHTSatang)
+	cashDue, err := subDashboardAmount(item.grossSatang, item.expectedWHTSatang)
 	if err != nil {
 		return err
 	}
-	outstandingCash, err := addDashboardAmount(cashDue, -item.cashSettledSatang)
+	outstandingCash, err := subDashboardAmount(cashDue, item.cashSettledSatang)
 	if err != nil {
 		return err
 	}
-	outstandingWHT, err := addDashboardAmount(item.expectedWHTSatang, -item.confirmedWHTSatang)
+	outstandingWHT, err := subDashboardAmount(item.expectedWHTSatang, item.confirmedWHTSatang)
 	if err != nil {
 		return err
 	}
@@ -746,7 +758,7 @@ func aggregateCashMovement(payments []ExportPayment) (DashboardCashMeasure, erro
 		}
 	}
 	var err error
-	cash.NetCashMovementSatang, err = addDashboardAmount(cash.IncomingCashSatang, -cash.OutgoingCashSatang)
+	cash.NetCashMovementSatang, err = subDashboardAmount(cash.IncomingCashSatang, cash.OutgoingCashSatang)
 	if err != nil {
 		return cash, err
 	}
@@ -831,7 +843,7 @@ func buildDashboardTrend(filter DashboardFilter, salesRows []ExportSale, expense
 	buckets := make([]DashboardTrendBucket, 0, len(keys))
 	for _, key := range keys {
 		entry := *byKey[key]
-		entry.NetCashMovementSatang, err = addDashboardAmount(entry.IncomingCashSatang, -entry.OutgoingCashSatang)
+		entry.NetCashMovementSatang, err = subDashboardAmount(entry.IncomingCashSatang, entry.OutgoingCashSatang)
 		if err != nil {
 			return DashboardTrend{}, err
 		}
@@ -898,7 +910,7 @@ func (d Dashboard) Validate() error {
 		return fmt.Errorf("%w: open purchase commitments must remain excluded from expenses", ErrDashboardInvalid)
 	}
 	cash := d.Measures.CashMovement
-	netCash, err := addDashboardAmount(cash.IncomingCashSatang, -cash.OutgoingCashSatang)
+	netCash, err := subDashboardAmount(cash.IncomingCashSatang, cash.OutgoingCashSatang)
 	if err != nil || netCash != cash.NetCashMovementSatang {
 		return fmt.Errorf("%w: cash movement net total does not reconcile", ErrDashboardInvalid)
 	}
@@ -960,7 +972,7 @@ func validateTrendMatch(d Dashboard) error {
 			return fmt.Errorf("%w: trend buckets are out of order", ErrDashboardInvalid)
 		}
 		previous = bucket.Bucket
-		bucketNet, err := addDashboardAmount(bucket.IncomingCashSatang, -bucket.OutgoingCashSatang)
+		bucketNet, err := subDashboardAmount(bucket.IncomingCashSatang, bucket.OutgoingCashSatang)
 		if err != nil || bucketNet != bucket.NetCashMovementSatang {
 			return fmt.Errorf("%w: trend bucket %s net cash does not reconcile", ErrDashboardInvalid, bucket.Bucket)
 		}

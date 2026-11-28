@@ -255,14 +255,16 @@ func TestHTTPDashboardAPIReconciliationRolesValidationAndIsolation(t *testing.T)
 	}
 }
 
-type overflowDashboardReader struct{}
+type overflowDashboardReader struct {
+	submittedOverflow bool
+}
 
 func (overflowDashboardReader) ExportTimeZone(context.Context, string) (string, error) {
 	return "Asia/Bangkok", nil
 }
 
-func (overflowDashboardReader) ReadDashboardSnapshot(_ context.Context, companyID string, _ accounting.DashboardFilter, asOfDate string, _ bool) (accounting.DashboardSnapshot, error) {
-	return accounting.DashboardSnapshot{
+func (r overflowDashboardReader) ReadDashboardSnapshot(_ context.Context, companyID string, _ accounting.DashboardFilter, asOfDate string, _ bool) (accounting.DashboardSnapshot, error) {
+	snap := accounting.DashboardSnapshot{
 		Metadata: accounting.DashboardMetadata{
 			CompanyID:        companyID,
 			CompanyLegalName: "Overflow Co.",
@@ -272,15 +274,31 @@ func (overflowDashboardReader) ReadDashboardSnapshot(_ context.Context, companyI
 			SourceTimestamp:  testClock{}.Now(),
 			SourceRevision:   "test",
 		},
-		Expenses: []accounting.DashboardExpenseRow{
-			{Expense: accounting.ExportExpense{DocumentID: "exp-ovf-1", DocumentDate: "2026-11-10", Status: "approved", GrossSatang: math.MaxInt64}},
-			{Expense: accounting.ExportExpense{DocumentID: "exp-ovf-2", DocumentDate: "2026-11-11", Status: "approved", GrossSatang: 1}},
-		},
-	}, nil
+	}
+	if r.submittedOverflow {
+		snap.SubmittedExpenses = []accounting.DashboardExpenseQueueItem{
+			{ID: "sub-ovf-1", GrossSatang: math.MaxInt64},
+			{ID: "sub-ovf-2", GrossSatang: 1},
+		}
+		return snap, nil
+	}
+	snap.Expenses = []accounting.DashboardExpenseRow{
+		{Expense: accounting.ExportExpense{DocumentID: "exp-ovf-1", DocumentDate: "2026-11-10", Status: "approved", GrossSatang: math.MaxInt64}},
+		{Expense: accounting.ExportExpense{DocumentID: "exp-ovf-2", DocumentDate: "2026-11-11", Status: "approved", GrossSatang: 1}},
+	}
+	return snap, nil
 }
 
 func (overflowDashboardReader) ReadPaymentActivity(context.Context, string, accounting.PaymentActivityFilter) (accounting.DashboardMetadata, []accounting.ExportPayment, error) {
-	return accounting.DashboardMetadata{}, nil, nil
+	return accounting.DashboardMetadata{
+		CompanyID:        "company-test",
+		CompanyLegalName: "Overflow Co.",
+		CompanyTaxID:     "0105551111111",
+		Currency:         "THB",
+		AsOfDate:         "2026-11-15",
+		SourceTimestamp:  testClock{}.Now(),
+		SourceRevision:   "test",
+	}, []accounting.ExportPayment{}, nil
 }
 
 func TestHTTPDashboardSatangOverflowMapsToValidationFailed(t *testing.T) {
@@ -288,24 +306,50 @@ func TestHTTPDashboardSatangOverflowMapsToValidationFailed(t *testing.T) {
 		"owner-token": {UserID: "user-owner", CompanyID: "company-test", Role: party.RoleOwner},
 		"demo-owner":  {UserID: "user-owner", CompanyID: "company-test", Role: party.RoleOwner},
 	})
-	server, err := httpapi.NewWithServices(httpapi.Services{
+	for _, tc := range []struct {
+		name   string
+		reader overflowDashboardReader
+	}{
+		{name: "approved_expenses", reader: overflowDashboardReader{}},
+		{name: "submitted_queue", reader: overflowDashboardReader{submittedOverflow: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server, err := httpapi.NewWithServices(httpapi.Services{
+				Dashboard: accounting.NewDashboard(tc.reader, testClock{}),
+				Auth:      auth,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			handler := server.Handler()
+
+			resp, body := apiRequest(t, handler, http.MethodGet, "/api/v1/dashboard?from=2026-11-01&to=2026-11-30", "owner-token", "", "")
+			if resp.Code != http.StatusBadRequest || errorFrom(t, body)["code"] != "validation_failed" {
+				t.Fatalf("overflow dashboard API = %d %s", resp.Code, resp.Body.String())
+			}
+
+			owner := loginWeb(t, handler, "demo-owner")
+			webResp := webRequest(t, handler, http.MethodGet, "/overview?from=2026-11-01&to=2026-11-30", owner, nil)
+			if webResp.Code != http.StatusBadRequest || !strings.Contains(webResp.Body.String(), `id="dashboard-error"`) {
+				t.Fatalf("overflow dashboard web = %d %s", webResp.Code, webResp.Body.String())
+			}
+		})
+	}
+
+	// Verify /api/v1/payments works when Dashboard is wired without Payments service.
+	dashOnlyServer, err := httpapi.NewWithServices(httpapi.Services{
 		Dashboard: accounting.NewDashboard(overflowDashboardReader{}, testClock{}),
 		Auth:      auth,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	handler := server.Handler()
-
-	resp, body := apiRequest(t, handler, http.MethodGet, "/api/v1/dashboard?from=2026-11-01&to=2026-11-30", "owner-token", "", "")
-	if resp.Code != http.StatusBadRequest || errorFrom(t, body)["code"] != "validation_failed" {
-		t.Fatalf("overflow dashboard API = %d %s", resp.Code, resp.Body.String())
+	dashOnlyHandler := dashOnlyServer.Handler()
+	if resp, _ := apiRequest(t, dashOnlyHandler, http.MethodGet, "/api/v1/payments?from=2026-11-01&to=2026-11-30", "owner-token", "", ""); resp.Code != http.StatusOK {
+		t.Fatalf("dashboard-only GET /api/v1/payments = %d %s", resp.Code, resp.Body.String())
 	}
-
-	owner := loginWeb(t, handler, "demo-owner")
-	webResp := webRequest(t, handler, http.MethodGet, "/overview?from=2026-11-01&to=2026-11-30", owner, nil)
-	if webResp.Code != http.StatusBadRequest || !strings.Contains(webResp.Body.String(), `id="dashboard-error"`) {
-		t.Fatalf("overflow dashboard web = %d %s", webResp.Code, webResp.Body.String())
+	if postResp, _ := apiRequest(t, dashOnlyHandler, http.MethodPost, "/api/v1/payments", "owner-token", "", "{}"); postResp.Code != http.StatusMethodNotAllowed || postResp.Header().Get("Allow") != http.MethodGet {
+		t.Fatalf("dashboard-only POST /api/v1/payments status=%d allow=%q", postResp.Code, postResp.Header().Get("Allow"))
 	}
 }
 

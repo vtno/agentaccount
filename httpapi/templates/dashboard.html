@@ -6,7 +6,7 @@
     <p class="muted">{{if .Dashboard}}{{.Dashboard.CompanyLegalName}} · {{.Dashboard.Currency}} · {{.Dashboard.Filter.PeriodStart}} through {{.Dashboard.Filter.PeriodEnd}} ({{.Dashboard.Filter.TimeZone}}) · sales basis: {{.Dashboard.Filter.DateBasis}}{{else}}Company {{.Actor.CompanyID}} · THB reporting overview{{end}}</p>
   </div>
   <div class="button-row">
-    {{if .Actor.CanPrepare}}<a class="button button-primary" href="/sales/new">Create invoice</a><a class="button" href="/expenses/new">Add expense manually</a>{{else if .Actor.CanExport}}<a class="button button-primary" href="/exports">Accountant export</a>{{end}}
+    {{if .Actor.CanPrepare}}<a class="button button-primary" href="/sales/new?type=invoice">Create invoice</a><a class="button" href="/expenses/new">Add expense manually</a>{{else if .Actor.CanExport}}<a class="button button-primary" href="/exports">Accountant export</a>{{end}}
   </div>
 </div>
 
@@ -176,7 +176,7 @@
   <div class="empty">
     <h3>No activity recorded in this period</h3>
     <p class="muted">Create an invoice or enter an approved expense within {{.Dashboard.Filter.PeriodStart}} through {{.Dashboard.Filter.PeriodEnd}}.</p>
-    {{if .Actor.CanPrepare}}<div class="button-row"><a class="button button-primary" href="/sales/new">Create invoice</a><a class="button" href="/expenses/new">Add expense manually</a></div>{{end}}
+    {{if .Actor.CanPrepare}}<div class="button-row"><a class="button button-primary" href="/sales/new?type=invoice">Create invoice</a><a class="button" href="/expenses/new">Add expense manually</a></div>{{end}}
   </div>
   {{end}}
 </section>
@@ -243,7 +243,7 @@
         <table>
           <thead><tr><th>Export</th><th>Period &amp; basis</th><th>Status</th><th>Action</th></tr></thead>
           <tbody>
-            {{range .Dashboard.Queues.RecentExports.Items}}<tr><td data-label="Export"><a href="{{.WebURL}}"><strong>{{.ID}}</strong></a></td><td data-label="Period">{{.PeriodStart}} to {{.PeriodEnd}}<br><span class="small muted">{{.DateBasis}}</span></td><td data-label="Status"><span class="status status-{{.Status}}">{{.Status}}</span></td><td data-label="Action">{{if .ContentURL}}<a href="/exports/{{.ID}}/download" hx-boost="false" download>Download</a>{{else if .Expired}}<span class="small muted">Expired</span>{{else}}<a href="{{.WebURL}}">View</a>{{end}}</td></tr>{{end}}
+            {{range .Dashboard.Queues.RecentExports.Items}}<tr><td data-label="Export"><a href="{{.WebURL}}"><strong>{{.ID}}</strong></a></td><td data-label="Period">{{.PeriodStart}} to {{.PeriodEnd}}<br><span class="small muted">{{.DateBasis}}</span></td><td data-label="Status"><span class="status status-{{.Status}}">{{.Status}}</span></td><td data-label="Action">{{if .DownloadURL}}<a href="{{.DownloadURL}}" hx-boost="false" download>Download</a>{{else if .Expired}}<span class="small muted">Expired</span>{{else}}<a href="{{.WebURL}}">View</a>{{end}}</td></tr>{{end}}
           </tbody>
         </table>
       </div>

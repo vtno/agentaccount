@@ -11,24 +11,24 @@ import (
 	"agentaccount/party"
 )
 
-type dashboardLinksJSON struct {
-	Overview                       string `json:"overview"`
-	IssuedSales                    string `json:"issued_sales"`
-	InvoiceReceivables             string `json:"invoice_receivables"`
-	ApprovedExpenses               string `json:"approved_expenses"`
-	SubmittedExpenses              string `json:"submitted_expenses"`
-	DraftExpenses                  string `json:"draft_expenses"`
-	DraftPurchases                 string `json:"draft_purchases"`
-	DraftSales                     string `json:"draft_sales"`
-	IncomingPayments               string `json:"incoming_payments"`
-	OutgoingPayments               string `json:"outgoing_payments"`
-	NetCashPayments                string `json:"net_cash_payments"`
-	CompanyWideIssuedInvoices      string `json:"company_wide_issued_invoices"`
-	CompanyWideOutstandingPayables string `json:"company_wide_outstanding_payables"`
-	Payables                       string `json:"payables"`
-	OutstandingPayables            string `json:"outstanding_payables"`
-	OpenPurchases                  string `json:"open_purchases"`
-	Exports                        string `json:"exports,omitempty"`
+type dashboardLinks struct {
+	Overview                       string
+	IssuedSales                    string
+	InvoiceReceivables             string
+	ApprovedExpenses               string
+	SubmittedExpenses              string
+	DraftExpenses                  string
+	DraftPurchases                 string
+	DraftSales                     string
+	IncomingPayments               string
+	OutgoingPayments               string
+	NetCashPayments                string
+	CompanyWideIssuedInvoices      string
+	CompanyWideOutstandingPayables string
+	Payables                       string
+	OutstandingPayables            string
+	OpenPurchases                  string
+	Exports                        string
 }
 
 type dashboardJSON struct {
@@ -243,6 +243,7 @@ type dashboardExportItemJSON struct {
 	Expired     bool                       `json:"expired"`
 	WebURL      string                     `json:"web_url"`
 	ContentURL  string                     `json:"content_url,omitempty"`
+	DownloadURL string                     `json:"-"`
 }
 
 type paymentActivityJSON struct {
@@ -327,7 +328,7 @@ func paymentActivityWebURL(row accounting.ExportPayment) (string, string, string
 	return "/payments/" + escapedPayment, "expense", "/expenses/" + escapedDoc
 }
 
-func buildDashboardLinks(filter accounting.DashboardFilter, canExport bool) dashboardLinksJSON {
+func buildDashboardLinks(filter accounting.DashboardFilter, canExport bool) dashboardLinks {
 	paymentURL := func(direction string) string {
 		return queryWithParams("/payments", map[string]string{
 			"direction": direction,
@@ -336,7 +337,7 @@ func buildDashboardLinks(filter accounting.DashboardFilter, canExport bool) dash
 			"time_zone": filter.TimeZone,
 		})
 	}
-	links := dashboardLinksJSON{
+	links := dashboardLinks{
 		Overview: queryWithParams("/overview", map[string]string{
 			"from": filter.PeriodStart, "to": filter.PeriodEnd, "date_basis": filter.DateBasis, "time_zone": filter.TimeZone,
 		}),
@@ -536,7 +537,7 @@ func toPaymentActivityJSON(activity accounting.PaymentActivity) paymentActivityJ
 	}
 }
 
-func toDashboardQueuesJSON(queues accounting.DashboardQueues, links dashboardLinksJSON) dashboardQueuesJSON {
+func toDashboardQueuesJSON(queues accounting.DashboardQueues, links dashboardLinks) dashboardQueuesJSON {
 	draftItems := make([]dashboardDraftJSON, len(queues.Drafts.Items))
 	for i, item := range queues.Drafts.Items {
 		draftItems[i] = dashboardDraftJSON{
@@ -566,15 +567,17 @@ func toDashboardQueuesJSON(queues accounting.DashboardQueues, links dashboardLin
 		for i, item := range queues.RecentExports.Items {
 			escaped := url.PathEscape(item.ID)
 			contentURL := ""
+			downloadURL := ""
 			if item.CanDownload {
 				contentURL = "/api/v1/exports/" + escaped + "/content"
+				downloadURL = "/exports/" + escaped + "/download"
 			}
 			items[i] = dashboardExportItemJSON{
 				ID: item.ID, Status: item.Status, PeriodStart: item.PeriodStart, PeriodEnd: item.PeriodEnd,
 				DateBasis: item.DateBasis, Filename: item.Filename,
 				CreatedAt: item.CreatedAt.UTC().Format("2006-01-02T15:04:05Z"),
 				ExpiresAt: item.ExpiresAt.UTC().Format("2006-01-02T15:04:05Z"),
-				Expired:   item.Expired, WebURL: "/exports/" + escaped, ContentURL: contentURL,
+				Expired:   item.Expired, WebURL: "/exports/" + escaped, ContentURL: contentURL, DownloadURL: downloadURL,
 			}
 		}
 		exportsQueue = &dashboardExportQueueJSON{
@@ -607,7 +610,7 @@ func toDashboardQueuesJSON(queues accounting.DashboardQueues, links dashboardLin
 	}
 }
 
-func toDashboardJSON(report accounting.Dashboard, links dashboardLinksJSON) dashboardJSON {
+func toDashboardJSON(report accounting.Dashboard, links dashboardLinks) dashboardJSON {
 	summary := make([]dashboardSummaryRowJSON, len(report.ExportSummary))
 	for i, row := range report.ExportSummary {
 		summary[i] = dashboardSummaryRowJSON{

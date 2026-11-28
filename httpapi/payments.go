@@ -101,6 +101,11 @@ func (s *Server) apiPayments(w http.ResponseWriter, r *http.Request, actor party
 		s.apiPaymentActivity(w, r, actor)
 		return
 	}
+	if s.payments == nil {
+		w.Header().Set("Allow", http.MethodGet)
+		writeError(w, r, http.StatusMethodNotAllowed, "method_not_allowed", "Method not allowed.", nil)
+		return
+	}
 	if r.Method != http.MethodPost {
 		allow := http.MethodPost
 		if s.dashboard != nil {
