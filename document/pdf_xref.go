@@ -2,9 +2,18 @@ package document
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"strconv"
 )
+
+const (
+	maxPDFXRefSections     = 64
+	maxPDFXRefDecodedBytes = 1 << 20
+	maxPDFXRefEntries      = 100_000
+)
+
+var errPDFXRefResourceLimit = errors.New("xref resource limit")
 
 type pdfReference struct {
 	number     int64
@@ -12,10 +21,18 @@ type pdfReference struct {
 }
 
 type pdfLengthResolver struct {
-	content []byte
-	offsets map[pdfReference]int64
-	loaded  bool
-	err     error
+	content          []byte
+	offsets          map[pdfReference]int64
+	xrefDecodedBytes int64
+	xrefEntries      int64
+	loaded           bool
+	err              error
+}
+
+type pdfXRefLayout struct {
+	rowSize int64
+	rows    int64
+	index   []int64
 }
 
 type pdfXRefLinks struct {
@@ -49,8 +66,8 @@ func (r *pdfLengthResolver) load() error {
 	queue := []int64{offset}
 	seen := map[int64]bool{}
 	for sections := 0; len(queue) > 0; sections++ {
-		if sections >= 64 {
-			return fmt.Errorf("too many xref sections")
+		if sections >= maxPDFXRefSections {
+			return fmt.Errorf("%w: too many xref sections", errPDFXRefResourceLimit)
 		}
 		offset := queue[0]
 		queue = queue[1:]
@@ -134,9 +151,16 @@ func (r *pdfLengthResolver) readClassicXRef(scanner *pdfScanner) (pdfXRefLinks, 
 		}
 		start, startErr := strconv.ParseInt(first.text, 10, 64)
 		count, countErr := strconv.ParseInt(second.text, 10, 64)
-		if startErr != nil || countErr != nil || start < 0 || start > 1<<62 || count < 0 || count > int64(len(r.content)) {
+		if startErr != nil || countErr != nil || start < 0 || start > 1<<62 || count < 0 {
 			return pdfXRefLinks{}, fmt.Errorf("xref subsection size is invalid")
 		}
+		if count > maxPDFXRefEntries-r.xrefEntries {
+			return pdfXRefLinks{}, fmt.Errorf("%w: too many xref entries", errPDFXRefResourceLimit)
+		}
+		if count > int64(len(r.content)) {
+			return pdfXRefLinks{}, fmt.Errorf("xref subsection size is invalid")
+		}
+		r.xrefEntries += count
 		for index := int64(0); index < count; index++ {
 			offsetToken, offsetOK, offsetErr := scanner.next()
 			generationToken, generationOK, generationErr := scanner.next()
@@ -198,43 +222,84 @@ func (r *pdfLengthResolver) readStreamXRef(offset int64) (pdfXRefLinks, error) {
 	if err != nil {
 		return pdfXRefLinks{}, err
 	}
-	decoded, err := decodePDFStream(data, dictionary)
+	layout, err := parsePDFXRefLayout(dictionary)
 	if err != nil {
 		return pdfXRefLinks{}, err
 	}
-	if err := r.readXRefEntries(decoded, dictionary); err != nil {
+	if err := r.reserveXRefEntries(layout.rows); err != nil {
+		return pdfXRefLinks{}, err
+	}
+	remainingBytes := maxPDFXRefDecodedBytes - r.xrefDecodedBytes
+	if layout.rows > remainingBytes/layout.rowSize {
+		return pdfXRefLinks{}, fmt.Errorf("%w: xref stream decoded size exceeds limit", errPDFXRefResourceLimit)
+	}
+	decoded, err := decodePDFStreamLimit(data, dictionary, remainingBytes)
+	if err != nil {
+		if errors.Is(err, errPDFStreamTooLarge) {
+			return pdfXRefLinks{}, fmt.Errorf("%w: %v", errPDFXRefResourceLimit, err)
+		}
+		return pdfXRefLinks{}, err
+	}
+	r.xrefDecodedBytes += int64(len(decoded))
+	if err := r.readXRefEntries(decoded, dictionary, layout); err != nil {
 		return pdfXRefLinks{}, err
 	}
 	return pdfXRefLinks{previous: dictionary.previous, hasPrevious: dictionary.hasPrevious}, nil
 }
 
-func (r *pdfLengthResolver) readXRefEntries(content []byte, dictionary pdfStreamDictionary) error {
+func parsePDFXRefLayout(dictionary pdfStreamDictionary) (pdfXRefLayout, error) {
 	if len(dictionary.widths) != 3 || dictionary.size < 0 {
-		return fmt.Errorf("xref stream fields are invalid")
+		return pdfXRefLayout{}, fmt.Errorf("xref stream fields are invalid")
 	}
 	rowSize := int64(0)
 	for _, width := range dictionary.widths {
 		if width < 0 || width > 8 {
-			return fmt.Errorf("xref stream field width is invalid")
+			return pdfXRefLayout{}, fmt.Errorf("xref stream field width is invalid")
 		}
 		rowSize += width
 	}
 	if rowSize == 0 {
-		return fmt.Errorf("xref stream row is empty")
+		return pdfXRefLayout{}, fmt.Errorf("xref stream row is empty")
 	}
 	index := dictionary.index
 	if len(index) == 0 {
 		index = []int64{0, dictionary.size}
 	}
 	if len(index)%2 != 0 {
-		return fmt.Errorf("xref stream index is invalid")
+		return pdfXRefLayout{}, fmt.Errorf("xref stream index is invalid")
 	}
-	position := 0
+	rows := int64(0)
 	for section := 0; section < len(index); section += 2 {
 		start, count := index[section], index[section+1]
-		if start < 0 || start > 1<<62 || count < 0 || count > int64(len(content)-position)/rowSize {
-			return fmt.Errorf("xref stream subsection is invalid")
+		if start < 0 || start > 1<<62 || count < 0 {
+			return pdfXRefLayout{}, fmt.Errorf("xref stream subsection is invalid")
 		}
+		if count > maxPDFXRefEntries-rows {
+			return pdfXRefLayout{}, fmt.Errorf("%w: too many xref entries", errPDFXRefResourceLimit)
+		}
+		rows += count
+	}
+	return pdfXRefLayout{rowSize: rowSize, rows: rows, index: index}, nil
+}
+
+func (r *pdfLengthResolver) reserveXRefEntries(count int64) error {
+	if count < 0 {
+		return fmt.Errorf("xref subsection size is invalid")
+	}
+	if count > maxPDFXRefEntries-r.xrefEntries {
+		return fmt.Errorf("%w: too many xref entries", errPDFXRefResourceLimit)
+	}
+	r.xrefEntries += count
+	return nil
+}
+
+func (r *pdfLengthResolver) readXRefEntries(content []byte, dictionary pdfStreamDictionary, layout pdfXRefLayout) error {
+	if int64(len(content)) != layout.rows*layout.rowSize {
+		return fmt.Errorf("xref stream data length is invalid")
+	}
+	position := 0
+	for section := 0; section < len(layout.index); section += 2 {
+		start, count := layout.index[section], layout.index[section+1]
 		for row := int64(0); row < count; row++ {
 			fields := [3]uint64{}
 			for field, width := range dictionary.widths {

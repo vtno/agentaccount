@@ -3,6 +3,7 @@ package document
 import (
 	"bytes"
 	"compress/zlib"
+	"errors"
 	"fmt"
 	"io"
 	"strconv"
@@ -124,12 +125,21 @@ func validatePDFObjectStream(data []byte, dictionary pdfStreamDictionary, depth 
 	return validatePDFObjects(decoded, depth+1)
 }
 
+var errPDFStreamTooLarge = errors.New("decoded stream is too large")
+
 func decodePDFStream(data []byte, dictionary pdfStreamDictionary) ([]byte, error) {
+	return decodePDFStreamLimit(data, dictionary, EvidenceMaxBytes)
+}
+
+func decodePDFStreamLimit(data []byte, dictionary pdfStreamDictionary, limit int64) ([]byte, error) {
 	if dictionary.hasDecodeParms {
 		return nil, fmt.Errorf("stream decode parameters are unsupported")
 	}
 	if dictionary.hasFilter && (len(dictionary.filters) != 1 || dictionary.filters[0] != "FlateDecode") {
 		return nil, fmt.Errorf("stream filter is unsupported")
+	}
+	if limit < 0 {
+		return nil, errPDFStreamTooLarge
 	}
 	decoded := data
 	if dictionary.hasFilter {
@@ -137,14 +147,14 @@ func decodePDFStream(data []byte, dictionary pdfStreamDictionary) ([]byte, error
 		if err != nil {
 			return nil, fmt.Errorf("stream cannot be inflated")
 		}
-		decoded, err = io.ReadAll(io.LimitReader(reader, EvidenceMaxBytes+1))
+		decoded, err = io.ReadAll(io.LimitReader(reader, limit+1))
 		closeErr := reader.Close()
 		if err != nil || closeErr != nil {
 			return nil, fmt.Errorf("stream cannot be inflated")
 		}
 	}
-	if int64(len(decoded)) > EvidenceMaxBytes {
-		return nil, fmt.Errorf("decoded stream is too large")
+	if int64(len(decoded)) > limit {
+		return nil, errPDFStreamTooLarge
 	}
 	return decoded, nil
 }
