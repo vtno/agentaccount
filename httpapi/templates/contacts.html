@@ -4,7 +4,7 @@
 <div class="page-header"><div><h1>Contacts</h1><p class="muted">Customers and suppliers used by your buying and selling records.</p></div>
 {{if .Actor.CanPrepare}}
 <details class="contact-create" id="contact-create-panel" {{if .Error}}open{{end}}>
-  <summary class="button button-primary">Create contact</summary>
+  <summary class="button add-menu-trigger" aria-label="Add contact" title="Add contact">+</summary>
   <form id="contact-create-form" class="settings-form" method="post" action="/contacts" hx-boost="false" data-pending-form data-pending-status="contact-create-pending" aria-labelledby="contact-create-heading">
     <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="idempotency_key" value="{{.Key}}">
     <h2 id="contact-create-heading">New contact</h2>
@@ -19,7 +19,7 @@
       <div class="field"><label for="contact-phone">Phone</label><input id="contact-phone" name="phone" type="tel" value="{{.ContactInput.Phone}}"></div>
       <div class="field"><label for="contact-payment-terms">Default payment terms</label><input id="contact-payment-terms" name="default_payment_terms" value="{{.ContactInput.DefaultPaymentTerms}}"></div>
     </div>
-    <div class="button-row"><button class="button button-primary" id="create-contact" type="submit" data-pending-submit>Create contact</button><span class="muted" id="contact-create-pending" role="status" aria-live="polite"></span></div>
+    <div class="button-row"><button class="button button-primary" id="create-contact" type="submit" data-pending-submit>Add contact</button><button class="button" type="button" data-close-create>Cancel</button><span class="muted" id="contact-create-pending" role="status" aria-live="polite"></span></div>
   </form>
 </details>
 {{else}}<p class="muted" id="contacts-read-only">Your role can view contacts but cannot create them.</p>{{end}}

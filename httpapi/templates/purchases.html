@@ -1,5 +1,5 @@
 {{define "purchase-list"}}{{template "header" (dict "Title" "Purchases")}}{{template "navigation" .}}
-<div class="page-header"><div><h1>Purchases</h1><p class="muted">Purchase order document date · commitments are not expenses or payments.</p></div>{{if .Actor.CanPrepare}}<a class="button button-primary" id="new-purchase" href="/purchases/new">New purchase</a>{{end}}</div>
+<div class="page-header"><div><h1>Purchases</h1><p class="muted">Purchase order document date · commitments are not expenses or payments.</p></div>{{if .Actor.CanPrepare}}<a class="button button-primary" id="new-purchase" href="/purchases/new">Add purchase</a>{{end}}</div>
 <section class="card" id="purchase-results" data-list-table="purchases" data-table-company="{{.Actor.CompanyID}}" data-table-user="{{.Actor.UserID}}">
   <h2>Find purchase orders</h2>
   {{if .Error}}<div class="alert" role="alert" id="purchase-error-summary"><strong>Filters could not be applied.</strong><br>{{.Error}}</div>{{end}}

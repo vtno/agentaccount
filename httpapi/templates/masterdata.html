@@ -5,7 +5,7 @@
 <div class="page-header"><div><h1>{{if eq $kind "items"}}Items{{else if eq $kind "projects"}}Projects{{else if eq $kind "categories"}}Categories{{else}}Payment accounts{{end}}</h1><p class="muted">Reusable records for your company’s accounting workflows.</p></div>
 {{if .Actor.CanPrepare}}
 <details class="master-data-create" id="master-data-create-panel" {{if .Error}}open{{end}}>
-  <summary class="button button-primary">Create record</summary>
+  <summary class="button add-menu-trigger" aria-label="Add record" title="Add record">+</summary>
   <form id="{{$kind}}-create-form" class="settings-form" method="post" action="/{{$kind}}" hx-boost="false" data-pending-form data-pending-status="master-data-create-pending" aria-labelledby="master-data-create-heading">
     <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="idempotency_key" value="{{.Key}}">
     <h2 id="master-data-create-heading">New record</h2>
@@ -34,7 +34,7 @@
       <div class="field wide"><label for="payment-account-bank">Bank details (optional)</label><textarea id="payment-account-bank" name="bank_details" autocomplete="off" aria-describedby="payment-account-bank-help"></textarea><p class="muted small" id="payment-account-bank-help">Stored securely for creation only. Bank details are never shown in lists or responses; re-enter them after a validation error.</p></div>
     {{end}}
     </div>
-    <div class="button-row"><button class="button button-primary" id="create-master-data" type="submit" data-pending-submit>Create record</button><span class="muted" id="master-data-create-pending" role="status" aria-live="polite"></span></div>
+    <div class="button-row"><button class="button button-primary" id="create-master-data" type="submit" data-pending-submit>Add record</button><button class="button" type="button" data-close-create>Cancel</button><span class="muted" id="master-data-create-pending" role="status" aria-live="polite"></span></div>
   </form>
 </details>
 {{else}}<p class="muted" id="master-data-read-only">Your role can view these records but cannot create them.</p>{{end}}

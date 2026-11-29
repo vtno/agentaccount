@@ -4,6 +4,15 @@ htmx.config.getCacheBusterParam = true;
 htmx.config.historyCacheSize = 0;
 htmx.config.refreshOnHistoryMiss = true;
 
+document.addEventListener("click", event => {
+  const cancel = event.target.closest("[data-close-create]");
+  if (!cancel) return;
+  const panel = cancel.closest("details");
+  if (!panel) return;
+  panel.open = false;
+  panel.querySelector(":scope > summary")?.focus();
+});
+
 htmx.onLoad(element => {
   const list = element.matches("[data-list-table]") ? element : element.querySelector("[data-list-table]");
   const panel = list?.querySelector("[data-list-columns]");

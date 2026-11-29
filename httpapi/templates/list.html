@@ -1,7 +1,7 @@
 {{define "list"}}{{template "header" (dict "Title" "Expenses")}}{{template "navigation" .}}
 <div class="page-header">
   <div><h1>Expenses</h1><p class="muted">Supplier document date · approved totals exclude drafts, submitted, and rejected records.</p></div>
-  {{if .Actor.CanPrepare}}<a class="button button-primary" href="/expenses/new">Add expense manually</a>{{end}}
+  {{if .Actor.CanPrepare}}<a class="button button-primary" href="/expenses/new">Add expense</a>{{end}}
 </div>
 {{if .Error}}<div class="alert" role="alert">{{.Error}}</div>{{end}}
 <section class="card" id="expense-results" data-list-table="expenses" data-table-company="{{.Actor.CompanyID}}" data-table-user="{{.Actor.UserID}}">
@@ -24,7 +24,7 @@
   <div class="table-wrap payable-table list-table">
     {{if .Expenses}}<table><thead><tr><th>Supplier document</th><th>Date</th><th data-expand-column>Supplier / project</th><th>Status</th><th class="money">Gross THB</th><th data-column-optional class="money">Withholding THB</th></tr></thead><tbody>
       {{range .Expenses}}<tr><td data-label="Supplier document"><a href="{{.WebURL}}"><strong>{{.ID}}</strong></a></td><td data-label="Date">{{.DocumentDate}}</td><td data-expand-column data-label="Supplier / project">{{.Supplier.LegalName}}{{if .Project}}<br><span class="small muted">{{.Project}}</span>{{end}}</td><td data-label="Status"><span class="status status-{{.Status}}">{{.Status}}</span></td><td class="money" data-label="Gross THB">{{.Totals.Gross}}</td><td class="money" data-label="Withholding THB">{{.Totals.Withholding}}</td></tr>{{end}}
-    </tbody></table>{{else}}<div class="empty"><h3>No matching expenses</h3><p class="muted">Adjust the filters or enter a supplier bill manually.</p>{{if .Actor.CanPrepare}}<a class="button button-primary" href="/expenses/new">Create expense</a>{{end}}</div>{{end}}
+    </tbody></table>{{else}}<div class="empty"><h3>No matching expenses</h3><p class="muted">Adjust the filters or enter a supplier bill manually.</p>{{if .Actor.CanPrepare}}<a class="button button-primary" href="/expenses/new">Add expense</a>{{end}}</div>{{end}}
   </div>
   <nav class="pagination" aria-label="Expense pages"><span>{{if .PrevURL}}<a class="button" rel="prev" href="{{.PrevURL}}">Previous</a>{{end}}</span><span>Page {{.Pagination.Page}}</span><span>{{if .NextURL}}<a class="button" rel="next" href="{{.NextURL}}">Next</a>{{end}}</span></nav>
 </section>

@@ -5,8 +5,8 @@
     <h1>Overview</h1>
     <p class="muted">{{if .Dashboard}}{{.Dashboard.CompanyLegalName}}{{else}}Company {{.Actor.CompanyID}}{{end}}</p>
   </div>
-  <div class="button-row">
-    {{if .Actor.CanPrepare}}<a class="button button-primary" href="/sales/new?type=invoice">Create invoice</a><a class="button" href="/expenses/new">Add expense manually</a>{{else if .Actor.CanExport}}<a class="button button-primary" href="/exports">Accountant export</a>{{end}}
+  <div class="page-header-actions">
+    {{if .Actor.CanPrepare}}<details class="add-menu" id="overview-add-menu"><summary class="button add-menu-trigger" aria-label="Add" title="Add">+</summary><div class="add-menu-options"><a href="/sales/new?type=invoice">Add invoice</a><a href="/expenses/new">Add expense</a></div></details>{{else if .Actor.CanExport}}<a class="button button-primary" href="/exports">Accountant export</a>{{end}}
   </div>
 </div>
 
@@ -202,8 +202,8 @@
   {{else}}
   <div class="empty">
     <h3>No activity recorded in this period</h3>
-    <p class="muted">Create an invoice or enter an approved expense within {{.Dashboard.Filter.PeriodStart}} through {{.Dashboard.Filter.PeriodEnd}}.</p>
-    {{if .Actor.CanPrepare}}<div class="button-row"><a class="button button-primary" href="/sales/new?type=invoice">Create invoice</a><a class="button" href="/expenses/new">Add expense manually</a></div>{{end}}
+    <p class="muted">Add an invoice or expense within {{.Dashboard.Filter.PeriodStart}} through {{.Dashboard.Filter.PeriodEnd}}.</p>
+    {{if .Actor.CanPrepare}}<div class="button-row"><a class="button button-primary" href="/sales/new?type=invoice">Add invoice</a><a class="button" href="/expenses/new">Add expense</a></div>{{end}}
   </div>
   {{end}}
 </section>

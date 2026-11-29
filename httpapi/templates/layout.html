@@ -35,7 +35,7 @@
   </div>
   <div class="nav-footer">
     <div class="identity">Signed in as<br><strong>{{.Actor.UserID}}</strong><br>{{.Actor.Role}}</div>
-    <form method="post" action="/logout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="button" type="submit">Sign out</button></form>
+    <form method="post" action="/logout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="button nav-signout" type="submit">Sign out</button></form>
   </div>
 </nav>
 <main class="main">{{end}}
