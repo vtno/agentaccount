@@ -37,26 +37,27 @@
   <p class="small muted">As of {{.PaymentActivity.AsOfDate}} · source snapshot {{.PaymentActivity.SourceTimestamp}} · revision {{.PaymentActivity.SourceRevision}}</p>
 </section>
 
-<div class="summary" id="payment-activity-summary">
-  <section class="card metric-accent">
-    <div class="small muted">Net cash movement · payment_date · Not a bank balance</div>
-    <div class="metric">{{.PaymentActivity.Summary.NetCashMovement}} THB</div>
+<div class="payment-activity-summary" id="payment-activity-summary">
+  <section class="card metric-accent payment-net-movement">
+    <div class="payment-metric-label">Net cash movement</div>
+    <div class="metric">{{.PaymentActivity.Summary.NetCashMovement}} <span>THB</span></div>
     <p class="small muted">{{.PaymentActivity.Summary.PaymentAllocationCount}} allocation &amp; reversal events</p>
+    <span class="payment-summary-note">Based on payment date · Not a bank balance</span>
   </section>
-  <section class="card">
-    <div class="small muted">Incoming cash ({{.PaymentActivity.Summary.IncomingCount}})</div>
-    <div class="metric">{{.PaymentActivity.Summary.IncomingCash}} THB</div>
-    <p class="small muted">Confirmed WHT: {{.PaymentActivity.Summary.IncomingConfirmedWithholding}} THB</p>
+  <section class="card payment-direction-card">
+    <div class="payment-direction-heading"><span class="payment-direction-mark incoming-mark" aria-hidden="true">↓</span><div><h3>Incoming cash</h3><p class="small muted">{{.PaymentActivity.Summary.IncomingCount}} events</p></div></div>
+    <div class="metric">{{.PaymentActivity.Summary.IncomingCash}} <span>THB</span></div>
+    <p class="payment-wht-note"><span>Confirmed withholding</span><strong>{{.PaymentActivity.Summary.IncomingConfirmedWithholding}} THB</strong></p>
   </section>
-  <section class="card">
-    <div class="small muted">Outgoing cash ({{.PaymentActivity.Summary.OutgoingCount}})</div>
-    <div class="metric">{{.PaymentActivity.Summary.OutgoingCash}} THB</div>
-    <p class="small muted">Confirmed WHT: {{.PaymentActivity.Summary.OutgoingConfirmedWithholding}} THB</p>
+  <section class="card payment-direction-card">
+    <div class="payment-direction-heading"><span class="payment-direction-mark outgoing-mark" aria-hidden="true">↑</span><div><h3>Outgoing cash</h3><p class="small muted">{{.PaymentActivity.Summary.OutgoingCount}} events</p></div></div>
+    <div class="metric">{{.PaymentActivity.Summary.OutgoingCash}} <span>THB</span></div>
+    <p class="payment-wht-note"><span>Confirmed withholding</span><strong>{{.PaymentActivity.Summary.OutgoingConfirmedWithholding}} THB</strong></p>
   </section>
-  <section class="card">
-    <div class="small muted">Confirmed withholding ({{.PaymentActivity.Summary.ConfirmedWithholdingCount}})</div>
-    <div class="metric">{{.PaymentActivity.Summary.ConfirmedWithholding}} THB</div>
-    <p class="small muted">Actual withholding certificates/settlements</p>
+  <section class="card payment-withholding-card">
+    <div class="payment-direction-heading"><span class="payment-direction-mark withholding-mark" aria-hidden="true">%</span><div><h3>Confirmed withholding</h3><p class="small muted">{{.PaymentActivity.Summary.ConfirmedWithholdingCount}} events</p></div></div>
+    <div class="metric">{{.PaymentActivity.Summary.ConfirmedWithholding}} <span>THB</span></div>
+    <p class="small muted">Actual withholding certificates and settlements</p>
   </section>
 </div>
 
