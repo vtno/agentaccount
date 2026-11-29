@@ -12,7 +12,27 @@
 {{define "navigation"}}<div class="shell">
 <nav class="nav" aria-label="Main navigation">
   <a class="brand" href="/expenses"><span class="brand-mark">K</span>Kimi</a>
-  <div class="nav-links"><a {{if eq .Section "overview"}}class="active" aria-current="page"{{end}} href="/overview">Overview</a><a {{if and (ne .Section "overview") (ne .Section "payments") (ne .Section "payables") (ne .Section "purchases") (ne .Section "sales") (ne .Section "contacts") (ne .Section "master-data") (ne .Section "exports") (ne .Section "settings")}}class="active" aria-current="page"{{end}} href="/expenses">Expenses</a>{{if .Actor.CanExport}}<a {{if eq .Section "exports"}}class="active" aria-current="page"{{end}} href="/exports">Exports</a>{{end}}<a {{if eq .Section "sales"}}class="active" aria-current="page"{{end}} href="/sales">Sales</a><a {{if eq .Section "purchases"}}class="active" aria-current="page"{{end}} href="/purchases">Purchases</a><a {{if eq .Section "payables"}}class="active" aria-current="page"{{end}} href="/payables">Payables</a><a {{if eq .Section "payments"}}class="active" aria-current="page"{{end}} href="/payments">Payments</a><a {{if eq .Section "contacts"}}class="active" aria-current="page"{{end}} href="/contacts">Contacts</a><details class="master-data-nav" {{if eq .Section "master-data"}}open{{end}}><summary {{if eq .Section "master-data"}}class="active" aria-current="page"{{end}}>Master data</summary><div><a href="/items">Items</a><a href="/projects">Projects</a><a href="/categories">Categories</a><a href="/payment-accounts">Payment accounts</a></div></details><a {{if eq .Section "settings"}}class="active" aria-current="page"{{end}} href="/settings/company">Settings</a></div>
+  {{/* Stable IDs let htmx transition active classes during boosted navigation. */}}
+  <div class="nav-links">
+    <a id="nav-overview" {{if eq .Section "overview"}}class="active" aria-current="page"{{end}} href="/overview">Overview</a>
+    <a id="nav-expenses" {{if and (ne .Section "overview") (ne .Section "payments") (ne .Section "payables") (ne .Section "purchases") (ne .Section "sales") (ne .Section "contacts") (ne .Section "master-data") (ne .Section "exports") (ne .Section "settings")}}class="active" aria-current="page"{{end}} href="/expenses">Expenses</a>
+    {{if .Actor.CanExport}}<a id="nav-exports" {{if eq .Section "exports"}}class="active" aria-current="page"{{end}} href="/exports">Exports</a>{{end}}
+    <a id="nav-sales" {{if eq .Section "sales"}}class="active" aria-current="page"{{end}} href="/sales">Sales</a>
+    <a id="nav-purchases" {{if eq .Section "purchases"}}class="active" aria-current="page"{{end}} href="/purchases">Purchases</a>
+    <a id="nav-payables" {{if eq .Section "payables"}}class="active" aria-current="page"{{end}} href="/payables">Payables</a>
+    <a id="nav-payments" {{if eq .Section "payments"}}class="active" aria-current="page"{{end}} href="/payments">Payments</a>
+    <a id="nav-contacts" {{if eq .Section "contacts"}}class="active" aria-current="page"{{end}} href="/contacts">Contacts</a>
+    <details class="master-data-nav" {{if eq .Section "master-data"}}open{{end}}>
+      <summary id="nav-master-data" {{if eq .Section "master-data"}}class="active"{{end}}>Master data</summary>
+      <div>
+        <a href="/items"{{if eq .MasterDataKind "items"}} aria-current="page"{{end}}>Items</a>
+        <a href="/projects"{{if eq .MasterDataKind "projects"}} aria-current="page"{{end}}>Projects</a>
+        <a href="/categories"{{if eq .MasterDataKind "categories"}} aria-current="page"{{end}}>Categories</a>
+        <a href="/payment-accounts"{{if eq .MasterDataKind "payment-accounts"}} aria-current="page"{{end}}>Payment accounts</a>
+      </div>
+    </details>
+    <a id="nav-settings" {{if eq .Section "settings"}}class="active" aria-current="page"{{end}} href="/settings/company">Settings</a>
+  </div>
   <div class="nav-footer">
     <div class="identity">Signed in as<br><strong>{{.Actor.UserID}}</strong><br>{{.Actor.Role}}</div>
     <form method="post" action="/logout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="button" type="submit">Sign out</button></form>

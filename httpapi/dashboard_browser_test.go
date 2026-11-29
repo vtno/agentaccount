@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/chromedp"
 )
 
@@ -37,11 +38,21 @@ func TestRealBrowserDashboardWorkflowHTMXDrilldownsRolesAndMobile(t *testing.T) 
 
 	login("demo-owner")
 	run(
+		chromedp.EmulateViewport(1280, 800),
+		emulation.SetEmulatedMedia().WithFeatures([]*emulation.MediaFeature{{Name: "prefers-reduced-motion", Value: "no-preference"}}),
 		chromedp.Evaluate(`window.cspViolations = []; document.addEventListener('securitypolicyviolation', e => window.cspViolations.push(e.violatedDirective))`, nil),
+		chromedp.Evaluate(`window.navHeightTransitions = new Set();
+			document.addEventListener('transitionend', event => {
+				if (event.target.matches('.nav-links a') && event.propertyName.startsWith('padding-')) {
+					window.navHeightTransitions.add(event.target.id);
+				}
+			})`, nil),
 		chromedp.Click(`.nav-links a[href="/overview"]`),
 		chromedp.WaitVisible("#dashboard-content"),
 		chromedp.WaitVisible("#metric-commitments"),
 		chromedp.WaitVisible("#queue-exports"),
+		chromedp.Poll(`window.navHeightTransitions.has('nav-overview') && window.navHeightTransitions.has('nav-expenses') &&
+			document.querySelector('#nav-overview').offsetHeight === 42 && document.querySelector('#nav-expenses').offsetHeight === 36`, nil),
 	)
 
 	var overviewCheck struct {
@@ -155,22 +166,56 @@ func TestRealBrowserDashboardWorkflowHTMXDrilldownsRolesAndMobile(t *testing.T) 
 		t.Fatalf("payables drilldown location = %q", drillLocation)
 	}
 
+	// A short desktop viewport keeps Sign out visible while the menu and page scroll separately.
+	run(chromedp.EmulateViewport(1024, 540),
+		chromedp.Navigate(server.URL+"/overview?from=2026-11-01&to=2026-11-30"), chromedp.WaitVisible("#dashboard-content"))
+	var sidebar struct {
+		FooterVisible bool `json:"footer_visible"`
+		MenuScrolled  bool `json:"menu_scrolled"`
+		FooterPinned  bool `json:"footer_pinned"`
+	}
+	run(chromedp.Evaluate(`(() => {
+		const links = document.querySelector('.nav-links');
+		const footer = document.querySelector('.nav-footer');
+		const initialFooter = footer.getBoundingClientRect();
+		const initialPageScroll = window.scrollY;
+		links.querySelector('details').open = true;
+		links.scrollTop = links.scrollHeight;
+		const settings = links.querySelector('a[href="/settings/company"]').getBoundingClientRect();
+		const menu = links.getBoundingClientRect();
+		const menuScrolled = links.scrollTop > 0 && window.scrollY === initialPageScroll &&
+			settings.top >= menu.top && settings.bottom <= menu.bottom + 1;
+		window.scrollBy(0, 450);
+		return {
+			footer_visible: initialFooter.top >= 0 && initialFooter.bottom <= window.innerHeight,
+			menu_scrolled: menuScrolled,
+			footer_pinned: window.scrollY > initialPageScroll &&
+				Math.abs(footer.getBoundingClientRect().top - initialFooter.top) < 1
+		};
+	})()`, &sidebar))
+	if !sidebar.FooterVisible || !sidebar.MenuScrolled || !sidebar.FooterPinned {
+		t.Fatalf("desktop sidebar layout issues: %+v", sidebar)
+	}
+
 	// Mobile viewport responsiveness: zero horizontal overflow and >=44px interactive touch targets.
-	run(chromedp.Navigate(server.URL+"/overview?from=2026-11-01&to=2026-11-30"), chromedp.WaitVisible("#dashboard-content"), chromedp.EmulateViewport(390, 844))
+	run(chromedp.EmulateViewport(390, 844),
+		chromedp.Navigate(server.URL+"/overview?from=2026-11-01&to=2026-11-30"), chromedp.WaitVisible("#dashboard-content"))
 	var mobileIssues struct {
-		Overflow bool     `json:"overflow"`
-		Width    int      `json:"scroll_width"`
-		TooSmall []string `json:"too_small"`
+		Overflow      bool     `json:"overflow"`
+		Width         int      `json:"scroll_width"`
+		TooSmall      []string `json:"too_small"`
+		FooterVisible bool     `json:"footer_visible"`
 	}
 	run(chromedp.Evaluate(`({
 		overflow: document.documentElement.scrollWidth > window.innerWidth,
 		scroll_width: document.documentElement.scrollWidth,
+		footer_visible: document.querySelector('.nav-footer').getBoundingClientRect().bottom <= window.innerHeight,
 		too_small: Array.from(document.querySelectorAll('button,input:not([type=hidden]):not([type=radio]):not([type=checkbox]),select,textarea,.nav-links a,#dashboard-content a'))
 			.filter(el => el.getBoundingClientRect().width > 0 && el.getBoundingClientRect().height > 0)
 			.filter(el => el.getBoundingClientRect().width < 44 || el.getBoundingClientRect().height < 44)
 			.map(el => el.id || el.textContent.trim() || el.tagName)
 	})`, &mobileIssues))
-	if mobileIssues.Overflow || len(mobileIssues.TooSmall) != 0 {
+	if mobileIssues.Overflow || len(mobileIssues.TooSmall) != 0 || !mobileIssues.FooterVisible {
 		t.Fatalf("mobile layout issues: %+v", mobileIssues)
 	}
 
