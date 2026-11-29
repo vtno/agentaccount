@@ -17,7 +17,7 @@ func TestWebPayableCashPaymentsFiltersHistoryReplayAndReversal(t *testing.T) {
 	preparer := loginWeb(t, handler, "demo-preparer")
 
 	page := webRequest(t, handler, http.MethodGet, "/payables?party=sup-001&status=unpaid&from=2026-11-14&to=2026-11-14&sort=gross_desc&page_size=1", approver, nil)
-	assertBodyContains(t, page, "Expected withholding", "Confirmed withholding", "Outstanding cash", "Outstanding total", "not bank balances", "○ Unpaid", "1127.30", "32.70", "Record cash", "Search supplier ID or exact legal name")
+	assertBodyContains(t, page, "Expected withholding", "Confirmed withholding", "Outstanding cash", "Outstanding total", "not bank balances", "○ Unpaid", "1,127.30", "32.70", "Record cash", "Search supplier ID or exact legal name", "WEB-PAYABLE-001", "Table options", "View allocation history")
 	if strings.Contains(page.Body.String(), "bank balance</h1>") {
 		t.Fatal("payables described an outstanding balance as a bank balance")
 	}
@@ -72,7 +72,7 @@ func TestWebPayableCashPaymentsFiltersHistoryReplayAndReversal(t *testing.T) {
 		t.Fatalf("second web payment = %d %s", created.Code, created.Body.String())
 	}
 	settled := webRequest(t, handler, http.MethodGet, "/payables?status=settled&party=sup-001", approver, nil)
-	assertBodyContains(t, settled, "✓ Settled", "1127.30", "0.00", "No settlement action")
+	assertBodyContains(t, settled, "✓ Settled", "1,127.30", "0.00", "No settlement action")
 	history := webRequest(t, handler, http.MethodGet, "/expenses/"+expenseID+"/payments", preparer, nil)
 	assertBodyContains(t, history, "WEB-PAYMENT-1", "WEB-PAYMENT-2", `id="history-outstanding-total">0.00`)
 	if count := strings.Count(history.Body.String(), `class="card payment-history-record"`); count != 2 {
@@ -97,7 +97,7 @@ func TestWebPayableCashPaymentsFiltersHistoryReplayAndReversal(t *testing.T) {
 	reversedDetail := webRequest(t, handler, http.MethodGet, paymentURL, approver, nil)
 	assertBodyContains(t, reversedDetail, "↶ Reversed", "Duplicate observed transfer", "-100.00", "Append-only reversal history")
 	afterReverse := webRequest(t, handler, http.MethodGet, "/payables?status=partially_paid", approver, nil)
-	assertBodyContains(t, afterReverse, "◐ Partially paid", "1027.30", "100.00")
+	assertBodyContains(t, afterReverse, "◐ Partially paid", "1,027.30", "100.00")
 	historyAfterReverse := webRequest(t, handler, http.MethodGet, "/expenses/"+expenseID+"/payments", preparer, nil)
 	assertBodyContains(t, historyAfterReverse, "Negative reversal", "-100.00", "Duplicate observed transfer", `id="history-outstanding-total">100.00`)
 	if count := strings.Count(historyAfterReverse.Body.String(), `class="card payment-history-record"`); count != 2 {
@@ -134,7 +134,7 @@ func TestWebMultipleAllocationsAndZeroCashWithholdingSettlement(t *testing.T) {
 	secondPage := webRequest(t, handler, http.MethodGet, "/payables?sort=document_date_asc&page=2&page_size=1", approver, nil)
 	assertBodyContains(t, secondPage, `data-expense-id="`+firstID+`"`, `rel="prev"`, "page 2 of 2")
 	filtered := webRequest(t, handler, http.MethodGet, "/payables?party=sup-002&status=partially_paid", approver, nil)
-	assertBodyContains(t, filtered, secondID, "1160.00", "1027.30", "1060.00")
+	assertBodyContains(t, filtered, secondID, "1,160.00", "1,027.30", "1,060.00")
 	if strings.Contains(filtered.Body.String(), `data-expense-id="`+firstID+`"`) {
 		t.Fatal("party/status filter included another payable")
 	}
@@ -161,7 +161,7 @@ func TestWebMultipleAllocationsAndZeroCashWithholdingSettlement(t *testing.T) {
 	assertBodyContains(t, withheldOnly, withheldID)
 	allPayables := webRequest(t, handler, http.MethodGet, "/payables", owner, nil)
 	assertPayableRowWithholding(t, allPayables.Body.String(), firstID, "32.70", "32.70")
-	assertPayableRowWithholding(t, allPayables.Body.String(), withheldID, "1090.00", "0.00")
+	assertPayableRowWithholding(t, allPayables.Body.String(), withheldID, "1,090.00", "0.00")
 	withheldHistory := webRequest(t, handler, http.MethodGet, "/expenses/"+withheldID+"/payments", owner, nil)
 	assertBodyContains(t, withheldHistory, `id="history-expected-withholding">1090.00`, `id="history-outstanding-withholding">0.00`, `id="history-outstanding-cash">0.00`)
 }
@@ -277,7 +277,7 @@ func assertPayableRowWithholding(t *testing.T, html, expenseID, expected, outsta
 		t.Fatalf("payable row %s is not closed: %s", expenseID, html)
 	}
 	row := html[start : start+end]
-	for _, value := range []string{`data-label="Expected withholding THB">` + expected, `data-label="Outstanding withholding THB">` + outstanding} {
+	for _, value := range []string{`<dt>Expected withholding</dt><dd>` + expected + `</dd>`, `<dt>Outstanding withholding</dt><dd>` + outstanding + `</dd>`} {
 		if !strings.Contains(row, value) {
 			t.Errorf("payable row %s does not contain %q: %s", expenseID, value, row)
 		}

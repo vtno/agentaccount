@@ -30,6 +30,9 @@ func TestRealBrowserSupplierPaymentWorkflow(t *testing.T) {
 		}
 		handler.ServeHTTP(w, r)
 		if r.Method == http.MethodGet && r.URL.Path == "/payables" && r.URL.Query().Get("party") != "" {
+			if r.Header.Get("HX-Target") != "payable-results" {
+				t.Error("browser payable filter did not target the results fragment")
+			}
 			filterRequests <- r.URL.Query()
 		}
 	}))
@@ -82,12 +85,20 @@ func TestRealBrowserSupplierPaymentWorkflow(t *testing.T) {
 			t.Fatalf("browser ended before payable filter completed: %v", browser.Err())
 		}
 	}
+	toolbarReady := func() chromedp.Action {
+		return chromedp.Poll(`(() => {
+			const results = document.getElementById('payable-results');
+			return results?.getBoundingClientRect().height > 0 && !!results.querySelector('.payable-toolbar')?.['htmx-internal-data'] &&
+				!results.matches('.htmx-swapping, .htmx-settling');
+		})()`, nil, chromedp.WithPollingTimeout(0))
+	}
 	filter := func(party, status, rowID string) {
 		t.Helper()
-		setValues(fmt.Sprintf(`document.querySelector('#party').value = %q; document.querySelector('#status').value = %q;`, party, status))
-		click("#apply-payable-filters")
+		run(toolbarReady(), chromedp.Click("#payable-options-toggle"), chromedp.WaitVisible("#payable-options"), chromedp.Click("#payable-filter-options > summary"),
+			chromedp.SetValue("#party", party), chromedp.SetValue("#status", status), chromedp.Click("#apply-payable-options"))
 		waitFilter(party, status)
-		run(chromedp.WaitVisible(`tr[data-expense-id="` + rowID + `"]`))
+		run(chromedp.Poll(fmt.Sprintf(`new URLSearchParams(location.search).get('party') === %q && new URLSearchParams(location.search).get('status') === %q`, party, status), nil),
+			toolbarReady(), chromedp.WaitVisible(`tr[data-expense-id="`+rowID+`"]`))
 		var location string
 		run(chromedp.Location(&location))
 		if !strings.Contains(location, "party="+party) || !strings.Contains(location, "status="+status) {
@@ -107,7 +118,7 @@ func TestRealBrowserSupplierPaymentWorkflow(t *testing.T) {
 		run(chromedp.Poll(fmt.Sprintf(`document.querySelector('#preview-payment-cash').textContent === %q && document.querySelector('#preview-allocated-cash').textContent === %q && document.querySelector('#preview-cash-difference').textContent === %q && document.querySelector('#preview-confirmed-withholding').textContent === %q`, cash, allocated, difference, withholding), nil, chromedp.WithPollingTimeout(0)))
 	}
 
-	run(chromedp.Navigate(server.URL+"/login"), chromedp.WaitVisible("#identity"), chromedp.SetValue("#identity", "demo-approver"))
+	run(chromedp.EmulateViewport(1280, 800), chromedp.Navigate(server.URL+"/login"), chromedp.WaitVisible("#identity"), chromedp.SetValue("#identity", "demo-approver"))
 	var loginGap float64
 	run(chromedp.Evaluate(`document.querySelector('.login button[type=submit]').getBoundingClientRect().top - document.querySelector('#identity').getBoundingClientRect().bottom`, &loginGap))
 	if loginGap < 24 {
@@ -119,7 +130,7 @@ func TestRealBrowserSupplierPaymentWorkflow(t *testing.T) {
 		t.Fatalf("login button-to-footer gap = %.2fpx, want at least 24px", loginFooterGap)
 	}
 	click("button[type=submit]")
-	run(chromedp.WaitVisible("#expense-results"), chromedp.Navigate(server.URL+"/payables"), chromedp.WaitVisible("#payable-results"))
+	run(chromedp.WaitVisible("#expense-results"), chromedp.Navigate(server.URL+"/payables"), toolbarReady())
 	var payablesNavLines int
 	run(chromedp.Evaluate(`(() => { const range = document.createRange(); range.selectNodeContents(document.querySelector('.nav-links a[href="/payables"]')); return range.getClientRects().length })()`, &payablesNavLines))
 	if payablesNavLines != 1 {
@@ -130,47 +141,65 @@ func TestRealBrowserSupplierPaymentWorkflow(t *testing.T) {
 	if !cacheDisabled {
 		t.Fatal("htmx cache configuration was not applied in the real browser")
 	}
-	assertText(`tr[data-expense-id="`+expenseID+`"] td[data-label="Expected withholding THB"]`, "32.70")
-	assertText(`tr[data-expense-id="`+expenseID+`"] td[data-label="Outstanding withholding THB"]`, "32.70")
-	assertText(`tr[data-expense-id="`+withheldID+`"] td[data-label="Expected withholding THB"]`, "1090.00")
-	assertText(`tr[data-expense-id="`+withheldID+`"] td[data-label="Outstanding withholding THB"]`, "1090.00")
+	var defaultTable struct {
+		Columns string `json:"columns"`
+		Fits    bool   `json:"fits"`
+	}
+	run(chromedp.Evaluate(`(() => {
+		const ledger = document.querySelector('.payable-ledger');
+		return {columns: Array.from(ledger.querySelectorAll('th:not([hidden])'), header => header.textContent.trim()).join('|'),
+			fits: ledger.scrollWidth <= ledger.clientWidth};
+	})()`, &defaultTable))
+	if defaultTable.Columns != "Supplier / Bill|Document date|Status|Outstanding (THB)|Action" || !defaultTable.Fits {
+		t.Fatalf("default payable table = %+v", defaultTable)
+	}
+	run(chromedp.Click("#payable-options-toggle"), chromedp.WaitVisible("#payable-options"),
+		chromedp.Click(".payable-column-settings > summary"),
+		chromedp.Click(`input[data-payable-column-toggle][value="date"]`),
+		chromedp.Click(`input[data-payable-column-toggle][value="expected-withholding"]`),
+		chromedp.Click(`input[data-payable-column-toggle][value="outstanding-withholding"]`),
+		chromedp.Click(".payable-options-close"))
+	assertText(`tr[data-expense-id="`+expenseID+`"] td[data-payable-column="expected-withholding"]`, "32.70")
+	assertText(`tr[data-expense-id="`+withheldID+`"] td[data-payable-column="outstanding-withholding"]`, "1,090.00")
+	run(chromedp.Reload(), chromedp.WaitVisible(`#payable-results th[data-payable-column="expected-withholding"]`),
+		chromedp.WaitNotVisible(`#payable-results th[data-payable-column="date"]`))
 	filter("sup-001", "unpaid", expenseID)
 	var noiseCards int
 	run(chromedp.Evaluate(`document.querySelectorAll('.summary, .metric').length`, &noiseCards))
 	if noiseCards != 0 {
 		t.Fatalf("payables page contains %d overview metric elements", noiseCards)
 	}
-	var condensedToolbar bool
-	run(chromedp.Evaluate(`document.querySelectorAll('form.search-bar').length === 1 && document.querySelectorAll('form.search-bar > .field').length === 0 && document.querySelectorAll('form.search-bar .filter-menu').length === 1`, &condensedToolbar))
-	if !condensedToolbar {
-		t.Fatal("payables filters are not a single condensed search/filter bar")
-	}
 	var compactControls bool
-	run(chromedp.Evaluate(`parseFloat(getComputedStyle(document.documentElement).fontSize) === 12 && parseFloat(getComputedStyle(document.body).fontSize) === 12 && document.querySelector('#party').getBoundingClientRect().height === 36 && document.querySelectorAll('.dropdown').length === 2 && document.querySelectorAll('select#sort').length === 0 && getComputedStyle(document.querySelector('.sort-menu summary')).fontSize === getComputedStyle(document.querySelector('.filter-menu summary')).fontSize && document.querySelector('.sort-menu summary').getBoundingClientRect().width === document.querySelector('.filter-menu summary').getBoundingClientRect().width && document.querySelector('.sort-menu summary').getBoundingClientRect().height === document.querySelector('.filter-menu summary').getBoundingClientRect().height`, &compactControls))
+	run(chromedp.Evaluate(`document.querySelectorAll('form.search-bar').length === 1 && document.querySelectorAll('form.search-bar > .field').length === 0 && document.querySelector('#party').getBoundingClientRect().height === 36 && document.querySelectorAll('#payable-options-toggle').length === 1 && !document.querySelector('#payable-options').matches(':popover-open')`, &compactControls))
 	if !compactControls {
-		t.Fatal("toolbar does not use the 12px/rem scale, compact inputs, and matching sort/filter controls")
+		t.Fatal("payables toolbar does not keep its options behind a single control")
 	}
 	var mainTop float64
 	run(chromedp.Evaluate(`document.querySelector('.main').getBoundingClientRect().top`, &mainTop))
 	if mainTop != 0 {
 		t.Fatalf("main content starts %.2fpx from the top, want 0", mainTop)
 	}
-	click(".sort-menu summary")
-	run(chromedp.WaitVisible(".sort-menu .dropdown-panel"))
-	click(`input[name="sort"][value="supplier_asc"]`)
+	run(chromedp.Click("#payable-options-toggle"), chromedp.WaitVisible("#payable-options"), chromedp.SetValue("#payable-sort", "supplier_asc"))
 	var selectedSort string
 	run(chromedp.Evaluate(`new FormData(document.querySelector('form.search-bar')).get('sort')`, &selectedSort))
 	if selectedSort != "supplier_asc" {
 		t.Fatalf("custom sort FormData = %q, want supplier_asc", selectedSort)
 	}
-	click(".sort-menu .dropdown-apply")
+	run(chromedp.Click("#apply-payable-options"))
 	waitFilter("sup-001", "unpaid")
-	run(chromedp.WaitVisible(`tr[data-expense-id="` + expenseID + `"]`))
+	run(chromedp.Poll(`new URLSearchParams(location.search).get('sort') === 'supplier_asc'`, nil),
+		toolbarReady(), chromedp.WaitVisible(`tr[data-expense-id="`+expenseID+`"]`))
 	var sortLocation string
 	run(chromedp.Location(&sortLocation))
 	if !strings.Contains(sortLocation, "sort=supplier_asc") {
 		t.Fatalf("custom sort did not update the URL: %s", sortLocation)
 	}
+	run(chromedp.WaitVisible(`#payable-results th[data-payable-column="expected-withholding"]`),
+		chromedp.WaitNotVisible(`#payable-results th[data-payable-column="date"]`),
+		chromedp.Click("#payable-options-toggle"), chromedp.Click(".payable-column-settings > summary"),
+		chromedp.Click("#reset-payable-columns"), chromedp.Click(".payable-options-close"),
+		chromedp.WaitVisible(`#payable-results th[data-payable-column="date"]`),
+		chromedp.WaitNotVisible(`#payable-results th[data-payable-column="expected-withholding"]`))
 	click(`tr[data-expense-id="` + expenseID + `"] a[href^='/payments/new']`)
 	run(chromedp.WaitVisible("#payment-form"), chromedp.Poll(`document.readyState === 'complete' && typeof htmx !== 'undefined' && !!document.querySelector('#preview-payment')['htmx-internal-data']`, nil, chromedp.WithPollingTimeout(0)))
 	setValues(`document.querySelector('#reference').value = 'BROWSER-PAYMENT-1'; document.querySelector('#cash').value = '100.00'; document.querySelector('#allocation_0_cash').value = '100.00';`)
@@ -191,9 +220,11 @@ func TestRealBrowserSupplierPaymentWorkflow(t *testing.T) {
 	run(chromedp.WaitVisible("#payment-detail"))
 	assertText("#payment-detail .total-row.grand strong", "1027.30")
 
-	run(chromedp.Navigate(server.URL+"/payables"), chromedp.WaitVisible("#payable-results"))
+	run(chromedp.Navigate(server.URL+"/payables"), toolbarReady())
 	filter("sup-001", "settled", expenseID)
 	assertText(".status-settled", "✓ Settled")
+	run(chromedp.Click(`tr[data-expense-id="`+expenseID+`"] .payable-details > summary`),
+		chromedp.WaitVisible(`a[href='/expenses/`+expenseID+`/payments']`))
 	click(`a[href='/expenses/` + expenseID + `/payments']`)
 	run(chromedp.WaitVisible(".payment-history-record"))
 	var historyCount int
@@ -223,9 +254,9 @@ func TestRealBrowserSupplierPaymentWorkflow(t *testing.T) {
 	assertText("#history-outstanding-withholding", "0.00")
 	assertText("#history-outstanding-total", "100.00")
 
-	run(chromedp.Navigate(server.URL+"/payables"), chromedp.WaitVisible("#payable-results"))
+	run(chromedp.Navigate(server.URL+"/payables"), toolbarReady())
 	filter("sup-001", "partially_paid", expenseID)
-	run(chromedp.Navigate(server.URL+"/payables"), chromedp.WaitVisible("#payable-results"))
+	run(chromedp.Navigate(server.URL+"/payables"), toolbarReady())
 	filter("sup-wht", "unpaid", withheldID)
 	click(`tr[data-expense-id="` + withheldID + `"] a[href^='/payments/new']`)
 	run(chromedp.WaitVisible("#payment-form"), chromedp.Poll(`document.readyState === 'complete' && typeof htmx !== 'undefined' && !!document.querySelector('#preview-payment')['htmx-internal-data']`, nil, chromedp.WithPollingTimeout(0)))
@@ -239,13 +270,13 @@ func TestRealBrowserSupplierPaymentWorkflow(t *testing.T) {
 		t.Fatal("zero-cash withholding detail rendered cash transfer controls")
 	}
 	assertText("#payment-detail .total-row.grand strong", "0.00")
-	run(chromedp.Navigate(server.URL+"/payables"), chromedp.WaitVisible("#payable-results"))
+	run(chromedp.Navigate(server.URL+"/payables"), toolbarReady())
 	filter("sup-wht", "settled", withheldID)
 
 	click(".nav-footer button[type=submit]")
 	run(chromedp.WaitVisible("#identity"), chromedp.SetValue("#identity", "demo-preparer"))
 	click("button[type=submit]")
-	run(chromedp.WaitVisible("#expense-results"), chromedp.Navigate(server.URL+"/payables"), chromedp.WaitVisible("#payable-results"))
+	run(chromedp.WaitVisible("#expense-results"), chromedp.Navigate(server.URL+"/payables"), toolbarReady())
 	var paymentActions int
 	run(chromedp.Evaluate(`document.querySelectorAll('a[href^="/payments/new"], #reverse-payment').length`, &paymentActions))
 	if paymentActions != 0 {
@@ -258,15 +289,35 @@ func TestRealBrowserSupplierPaymentWorkflow(t *testing.T) {
 		t.Fatalf("preparer direct payment route was not denied: %q", denial)
 	}
 
-	run(chromedp.Navigate(server.URL+"/payables"), chromedp.WaitVisible("#payable-results"), chromedp.EmulateViewport(390, 844))
-	assertText(`tr[data-expense-id="`+expenseID+`"] td[data-label="Expected withholding THB"]`, "32.70")
-	assertText(`tr[data-expense-id="`+expenseID+`"] td[data-label="Outstanding withholding THB"]`, "0.00")
-	assertText(`tr[data-expense-id="`+withheldID+`"] td[data-label="Expected withholding THB"]`, "1090.00")
-	assertText(`tr[data-expense-id="`+withheldID+`"] td[data-label="Outstanding withholding THB"]`, "0.00")
-	var mobileWithholdingLabel string
-	run(chromedp.Evaluate(`getComputedStyle(document.querySelector('td[data-label="Outstanding withholding THB"]'), '::before').content`, &mobileWithholdingLabel))
-	if mobileWithholdingLabel != `"Outstanding withholding THB"` {
-		t.Fatalf("mobile outstanding withholding label = %q", mobileWithholdingLabel)
+	run(chromedp.EmulateViewport(390, 844), chromedp.Navigate(server.URL+"/payables"), toolbarReady())
+	var mobileLayout struct {
+		CardHeight  float64 `json:"cardHeight"`
+		Overflow    bool    `json:"overflow"`
+		DetailsOpen bool    `json:"detailsOpen"`
+	}
+	run(chromedp.Evaluate(`(() => {
+		const row = document.querySelector('.payable-ledger tbody tr');
+		return {cardHeight: row.getBoundingClientRect().height, overflow: document.documentElement.scrollWidth > innerWidth,
+			detailsOpen: row.querySelector('.payable-details').open};
+	})()`, &mobileLayout))
+	if mobileLayout.CardHeight > 250 || mobileLayout.Overflow || mobileLayout.DetailsOpen {
+		t.Fatalf("mobile payable cards are not compact: %+v", mobileLayout)
+	}
+	run(chromedp.Click("#payable-options-toggle"), chromedp.WaitVisible("#payable-options"))
+	var optionsAtBottom bool
+	run(chromedp.Evaluate(`Math.abs(document.querySelector('#payable-options').getBoundingClientRect().bottom - innerHeight) <= 1`, &optionsAtBottom))
+	if !optionsAtBottom {
+		t.Fatal("mobile table options did not open as a bottom sheet")
+	}
+	run(chromedp.Click(".payable-options-close"), chromedp.WaitNotVisible("#payable-options"))
+	for _, record := range []struct{ id, expected string }{{expenseID, "32.70"}, {withheldID, "1,090.00"}} {
+		row := `tr[data-expense-id="` + record.id + `"]`
+		run(chromedp.Click(row + " .payable-details > summary"))
+		var breakdown map[string]string
+		run(chromedp.Evaluate(fmt.Sprintf(`Object.fromEntries(Array.from(document.querySelectorAll(%q), label => [label.textContent, label.nextElementSibling.textContent]))`, row+" .payable-breakdown dt"), &breakdown))
+		if breakdown["Expected withholding"] != record.expected || breakdown["Outstanding withholding"] != "0.00" {
+			t.Fatalf("mobile balance details for %s = %+v", record.id, breakdown)
+		}
 	}
 	var tooSmall []string
 	run(chromedp.Evaluate(`
@@ -277,12 +328,5 @@ func TestRealBrowserSupplierPaymentWorkflow(t *testing.T) {
 	`, &tooSmall))
 	if len(tooSmall) != 0 {
 		t.Fatalf("mobile payment controls below 44px: %v", tooSmall)
-	}
-	var mobileLayout string
-	var horizontalOverflow bool
-	run(chromedp.Evaluate(`getComputedStyle(document.querySelector('.payable-table tbody tr')).display`, &mobileLayout),
-		chromedp.Evaluate(`document.documentElement.scrollWidth > window.innerWidth`, &horizontalOverflow))
-	if mobileLayout != "block" || horizontalOverflow {
-		t.Fatalf("mobile payable cards/overflow invalid: display=%q overflow=%v", mobileLayout, horizontalOverflow)
 	}
 }

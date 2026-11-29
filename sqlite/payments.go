@@ -504,7 +504,7 @@ const payableBase = `WITH allocation_effects AS (
 	SELECT company_id, document_id, SUM(cash_satang) AS cash_paid, SUM(confirmed_withholding_satang) AS confirmed_withholding
 	FROM allocation_effects GROUP BY company_id, document_id
 ), payables AS (
-	SELECT e.company_id, e.id AS expense_id, e.document_date, e.supplier_id, e.supplier_legal_name,
+	SELECT e.company_id, e.id AS expense_id, e.supplier_document_number, e.document_date, e.supplier_id, e.supplier_legal_name,
 		e.gross_satang AS gross, e.withholding_satang AS expected_withholding,
 		COALESCE(t.cash_paid, 0) AS cash_paid, COALESCE(t.confirmed_withholding, 0) AS confirmed_withholding,
 		e.gross_satang - e.withholding_satang - COALESCE(t.cash_paid, 0) AS outstanding_cash,
@@ -561,7 +561,7 @@ func (s *Store) ListPayables(ctx context.Context, companyID string, filter accou
 		order = orders["document_date_desc"]
 	}
 	queryArgs := append(append([]any(nil), args...), page.PageSize, (page.Page-1)*page.PageSize)
-	rows, err := s.db.QueryContext(ctx, payableBase+`SELECT document_date, expense_id, supplier_id, supplier_legal_name, gross,
+	rows, err := s.db.QueryContext(ctx, payableBase+`SELECT document_date, expense_id, supplier_document_number, supplier_id, supplier_legal_name, gross,
 		expected_withholding, cash_paid, confirmed_withholding FROM payables`+where+` ORDER BY `+order+` LIMIT ? OFFSET ?`, queryArgs...)
 	if err != nil {
 		return accounting.PayablePage{}, err
@@ -572,7 +572,7 @@ func (s *Store) ListPayables(ctx context.Context, companyID string, filter accou
 		var item accounting.Payable
 		var documentDate string
 		var gross, expected, cash, confirmed int64
-		if err := rows.Scan(&documentDate, &item.ExpenseID, &item.SupplierID, &item.SupplierName, &gross, &expected, &cash, &confirmed); err != nil {
+		if err := rows.Scan(&documentDate, &item.ExpenseID, &item.DocumentNumber, &item.SupplierID, &item.SupplierName, &gross, &expected, &cash, &confirmed); err != nil {
 			return accounting.PayablePage{}, err
 		}
 		if item.DocumentDate, err = time.Parse("2006-01-02", documentDate); err != nil {

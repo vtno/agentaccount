@@ -160,7 +160,8 @@ func TestRealBrowserDashboardWorkflowHTMXDrilldownsRolesAndMobile(t *testing.T) 
 	}
 
 	run(chromedp.Navigate(server.URL+"/overview?from=2026-11-01&to=2026-11-30"), chromedp.Poll(`document.readyState === 'complete'`, nil, chromedp.WithPollingTimeout(0)), chromedp.WaitVisible("#metric-payables"))
-	run(chromedp.Click("#metric-payables a.metric-link"), chromedp.Poll(`window.location.pathname === '/payables/outstanding'`, nil), chromedp.WaitVisible("#payable-results"))
+	run(chromedp.Click("#metric-payables a.metric-link"), chromedp.Poll(`window.location.pathname === '/payables/outstanding' &&
+		document.querySelector('#payable-records')?.getBoundingClientRect().height > 0`, nil))
 	run(chromedp.Location(&drillLocation))
 	if !strings.Contains(drillLocation, "/payables/outstanding") {
 		t.Fatalf("payables drilldown location = %q", drillLocation)

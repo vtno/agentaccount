@@ -68,6 +68,7 @@ type paymentJSON struct {
 
 type payableJSON struct {
 	ExpenseID              string       `json:"expense_id"`
+	DocumentNumber         string       `json:"-"`
 	DocumentDate           string       `json:"document_date"`
 	SupplierID             string       `json:"supplier_id"`
 	SupplierName           string       `json:"supplier_name"`
@@ -311,7 +312,7 @@ func fromPaymentAllocations(allocations []payment.Allocation) []paymentAllocatio
 
 func fromPayable(payable accounting.Payable, actor party.Actor) payableJSON {
 	result := payableJSON{
-		ExpenseID: payable.ExpenseID, DocumentDate: localDate(payable.DocumentDate), SupplierID: payable.SupplierID,
+		ExpenseID: payable.ExpenseID, DocumentNumber: payable.DocumentNumber, DocumentDate: localDate(payable.DocumentDate), SupplierID: payable.SupplierID,
 		SupplierName: payable.SupplierName, Status: string(payable.Status), Gross: payable.Gross.String(),
 		ExpectedWithholding: payable.ExpectedWithholding.String(), CashPaid: payable.CashPaid.String(),
 		ConfirmedWithholding: payable.ConfirmedWithholding.String(), OutstandingCash: payable.OutstandingCash.String(),

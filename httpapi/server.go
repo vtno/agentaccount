@@ -72,7 +72,8 @@ func New(expenses *accounting.Expenses, auth Authenticator) (*Server, error) {
 			}
 			return result
 		},
-		"contains": slices.Contains[[]string, string],
+		"contains":      slices.Contains[[]string, string],
+		"payableAmount": formatPayableAmount,
 	}).ParseFS(assets, "templates/*.html")
 	if err != nil {
 		return nil, err
@@ -118,6 +119,13 @@ func (s *Server) Handler() http.Handler {
 		_, _ = w.Write([]byte("ok\n"))
 	})
 	mux.HandleFunc("GET /static/app.css", s.staticCSS)
+	for _, font := range []string{"NotoSansThai-Regular.ttf", "NotoSansThai-Bold.ttf", "NotoSans-Regular.ttf", "NotoSans-Bold.ttf"} {
+		mux.HandleFunc("GET /static/"+font, func(w http.ResponseWriter, _ *http.Request) {
+			content, _ := assets.ReadFile("static/" + font)
+			w.Header().Set("Content-Type", "font/ttf")
+			_, _ = w.Write(content)
+		})
+	}
 	mux.HandleFunc("GET /static/app.js", s.staticAppJS)
 	mux.HandleFunc("GET /static/htmx.min.js", s.staticHTMX)
 	mux.HandleFunc("GET /login", s.loginPage)
