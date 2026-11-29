@@ -59,10 +59,11 @@ p { margin: 0 0 var(--space-3); }
 .button-dark { background: var(--color-dark-surface); color: var(--color-on-dark); border-color: var(--color-dark-surface); }
 .button-danger { color: var(--color-danger); border-color: #e4b4ae; }
 .button-row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
-.card { background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-lg); padding: var(--space-5); box-shadow: var(--shadow-card); }
+.card { background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-lg); padding: var(--space-5); box-shadow: var(--shadow-card); min-width: 0; }
 .summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin-bottom: var(--space-5); }
 .summary .card { padding: 20px; }
-.metric { font-size: clamp(2rem, 3vw, 2.833rem); font-weight: 750; letter-spacing: -.04em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.metric { font-size: clamp(1.75rem, 2.2vw, 2.4rem); font-weight: 750; letter-spacing: -.035em; line-height: 1.15; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.summary .metric { font-size: clamp(1.5rem, 1.8vw, 2.05rem); }
 .metric-accent { background: var(--color-dark-surface); color: var(--color-on-dark); }
 .metric-accent .muted { color: #d9ddd5; }
 .filters.search-bar { display: flex; gap: var(--space-3); align-items: center; margin-bottom: 20px; padding: var(--space-2); border: 1px solid var(--color-border); border-radius: var(--radius-pill); background: var(--color-surface-subtle); }
@@ -108,10 +109,11 @@ textarea { min-height: 72px; resize: vertical; }
 .total-row.grand { border-top: 1px solid var(--color-border); margin-top: var(--space-2); padding-top: var(--space-4); font-size: 1.833rem; font-weight: 750; }
 .table-wrap { position: relative; overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; font-size: 1.167rem; }
-th { color: var(--color-ink-muted); font-size: 1rem; text-align: left; padding: var(--space-3); background: var(--color-surface-subtle); }
-td { padding: 14px 12px; border-bottom: 1px solid var(--color-border); vertical-align: top; }
+th { color: var(--color-ink-muted); font-size: 1rem; text-align: left; padding: 10px; background: var(--color-surface-subtle); }
+td { padding: 12px 10px; border-bottom: 1px solid var(--color-border); vertical-align: top; }
 .table-wrap a { min-height: 36px; display: inline-flex; align-items: center; }
 .money, .number { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+th.money, th.number { white-space: normal; }
 .status { display: inline-block; border-radius: var(--radius-pill); padding: 4px 10px; font-size: 1rem; font-weight: 700; background: #ecefe8; }
 .status-approved { color: var(--color-success); background: #e4f4e9; }
 .status-rejected { color: var(--color-danger); background: #fbe9e6; }
@@ -128,7 +130,7 @@ td { padding: 14px 12px; border-bottom: 1px solid var(--color-border); vertical-
 .line-heading legend { font-weight: 700; }
 .line-grid { display: grid; grid-template-columns: 2fr 1.4fr .7fr .7fr 1fr 1fr; gap: 10px; }
 .line-grid .tax { grid-column: span 2; }
-.detail-grid { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 20px; align-items: start; }
+.detail-grid { display: grid; grid-template-columns: minmax(0, 1fr) 310px; gap: 20px; align-items: start; }
 .detail-stack { display: grid; gap: 20px; min-width: 0; }
 .detail-stack > * { min-width: 0; }
 .audit { list-style: none; padding: 0; margin: 0; display: grid; gap: var(--space-4); }
@@ -229,6 +231,8 @@ form[data-pending-form][data-pending="true"] .button { cursor: wait; opacity: .6
 .commitment-card { border-left: 5px solid var(--color-warning); margin-bottom: var(--space-5); }
 .metric-link { display: inline-flex; align-items: center; min-height: 36px; font-weight: 650; }
 .dashboard-section { margin-bottom: var(--space-5); }
+.dashboard-table td:first-child { overflow-wrap: anywhere; }
+.dashboard-table .status, .dashboard-table td:last-child a { white-space: nowrap; }
 .trend-bars { display: grid; gap: var(--space-2); min-width: 140px; }
 .trend-bar-row { display: grid; grid-template-columns: 64px minmax(72px, 1fr); gap: var(--space-2); align-items: center; font-size: 1rem; }
 .trend-bar { width: 100%; height: 10px; display: block; }

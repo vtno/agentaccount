@@ -195,7 +195,7 @@
         <table>
           <thead><tr><th>Record</th><th>Party</th><th>Date</th><th class="money">Gross THB</th></tr></thead>
           <tbody>
-            {{range .Dashboard.Queues.Drafts.Items}}<tr><td data-label="Record"><a href="{{.WebURL}}"><strong>{{if .DocumentNumber}}{{.DocumentNumber}}{{else}}{{.ID}}{{end}}</strong></a><br><span class="small muted">{{.RecordType}}</span></td><td data-label="Party">{{if .CounterpartyName}}{{.CounterpartyName}}{{else}}Unassigned{{end}}</td><td data-label="Date">{{if .DocumentDate}}{{.DocumentDate}}{{else}}No date{{end}}</td><td class="money" data-label="Gross THB">{{.Gross}}</td></tr>{{end}}
+            {{range .Dashboard.Queues.Drafts.Items}}<tr><td data-label="Record"><a href="{{.WebURL}}"><strong>{{if .DocumentNumber}}{{.DocumentNumber}}{{else}}Draft {{.RecordType}}{{end}}</strong></a><br><span class="small muted">{{if .DocumentNumber}}{{.RecordType}}{{else}}{{.ID}}{{end}}</span></td><td data-label="Party">{{if .CounterpartyName}}{{.CounterpartyName}}{{else}}Unassigned{{end}}</td><td data-label="Date">{{if .DocumentDate}}{{.DocumentDate}}{{else}}No date{{end}}</td><td class="money" data-label="Gross THB">{{.Gross}}</td></tr>{{end}}
           </tbody>
         </table>
       </div>
