@@ -57,10 +57,12 @@ func TestSalesRendererAllDocumentTypesAndFrozenText(t *testing.T) {
 			if strings.Contains(inspection.text, document.InternalNotes) {
 				t.Fatal("internal notes leaked into extracted PDF text")
 			}
-			if !strings.Contains(inspection.info, "(A4)") || !strings.Contains(strings.ToLower(inspection.fonts), "notosansthai") || !strings.Contains(inspection.fonts, "yes no  yes") {
-				t.Fatalf("wrong page or font inspection:\n%s\n%s", inspection.info, inspection.fonts)
+			if !strings.Contains(inspection.info, "(A4)") {
+				t.Fatalf("wrong page size:\n%s", inspection.info)
 			}
+			assertEmbeddedNotoFonts(t, inspection.fonts)
 			assertTextWithinPage(t, inspection.bbox)
+			assertNoWordOverlap(t, inspection.bbox)
 		})
 	}
 }
