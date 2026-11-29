@@ -80,10 +80,27 @@ func TestPurchaseRendererTextLayoutFontsAndDeterminism(t *testing.T) {
 	if !strings.Contains(inspection.info, "Page size:") || !strings.Contains(inspection.info, "(A4)") {
 		t.Errorf("not A4:\n%s", inspection.info)
 	}
-	if !strings.Contains(strings.ToLower(inspection.fonts), "notosansthai") || !strings.Contains(inspection.fonts, "yes no  yes") {
-		t.Errorf("Thai font not embedded with Unicode mapping:\n%s", inspection.fonts)
-	}
+	assertEmbeddedNotoFonts(t, inspection.fonts)
 	assertTextWithinPage(t, inspection.bbox)
+}
+
+func TestPurchaseRendererSupportsMixedSymbolsAndNoOverlap(t *testing.T) {
+	order := issuedOrder()
+	order.Lines[0].Description = "บริการออกแบบ & UI/UX — ฿1,234.56 • €99.00 (Phase #1)"
+	order.Remarks = "ชำระเป็น THB/฿ หรือ 1,234.56 บาท — \"Siam Demo\" 100%"
+	data, err := pdf.NewRenderer().Render(order)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inspection := inspectPDF(t, data)
+	for _, expected := range []string{"บริการออกแบบ", "UI/UX", "฿1,234.56", "€99.00", "Phase #1", "\"Siam Demo\"", "100%"} {
+		if !strings.Contains(inspection.text, expected) {
+			t.Errorf("extracted text missing %q:\n%s", expected, inspection.text)
+		}
+	}
+	assertEmbeddedNotoFonts(t, inspection.fonts)
+	assertTextWithinPage(t, inspection.bbox)
+	assertNoWordOverlap(t, inspection.bbox)
 }
 
 func TestPurchaseRendererStatusesThaiWordsAndDraftCalculation(t *testing.T) {
@@ -336,6 +353,32 @@ func commandOutput(t *testing.T, name string, args ...string) string {
 		t.Fatalf("%s %v: %v\n%s", name, args, err, output)
 	}
 	return string(output)
+}
+
+func assertEmbeddedNotoFonts(t *testing.T, fontsOutput string) {
+	t.Helper()
+	var hasLatin, hasThai bool
+	for _, line := range strings.Split(fontsOutput, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+		name := strings.ToLower(fields[0])
+		switch {
+		case strings.Contains(name, "notosansthai"):
+			hasThai = true
+		case strings.Contains(name, "notosans"):
+			hasLatin = true
+		default:
+			continue
+		}
+		if !strings.Contains(line, "yes no  yes") {
+			t.Errorf("embedded font %q missing emb=yes sub=no uni=yes: %s", fields[0], line)
+		}
+	}
+	if !hasLatin || !hasThai {
+		t.Errorf("expected both NotoSans and NotoSansThai embedded fonts:\n%s", fontsOutput)
+	}
 }
 
 func assertTextWithinPage(t *testing.T, bbox string) {

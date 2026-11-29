@@ -1,16 +1,13 @@
 package pdf
 
 import (
-	"bytes"
 	"fmt"
 	"strconv"
 	"strings"
-	"time"
 
 	"agentaccount/accounting"
 	"agentaccount/money"
 	"agentaccount/sales"
-	"github.com/go-pdf/fpdf"
 )
 
 var _ accounting.SalesPDFRenderer = (*Renderer)(nil)
@@ -50,40 +47,23 @@ func (r *Renderer) RenderSales(document sales.Document, copy bool) ([]byte, erro
 		}
 	}
 
-	doc := fpdf.NewCustom(&fpdf.InitType{OrientationStr: "P", UnitStr: "mm", SizeStr: "A4", FontDirStr: ""})
-	doc.SetMargins(margin, margin, margin)
-	doc.SetAutoPageBreak(false, 0)
-	doc.SetCompression(true)
-	doc.SetCatalogSort(true)
-	doc.SetTitle(title+" "+salesDocumentNumber(document), true)
-	doc.SetAuthor(document.Issuer.LegalName, true)
 	created := document.CreatedAt
 	if !document.IssuedAt.IsZero() {
 		created = document.IssuedAt
 	}
-	if created.IsZero() {
-		created = time.Date(1970, 1, 1, 0, 0, 0, 0, time.UTC)
+	doc, base, err := newPDFDocument(title+" "+salesDocumentNumber(document), document.Issuer.LegalName, created)
+	if err != nil {
+		return nil, fmt.Errorf("render sales PDF: %w", err)
 	}
-	doc.SetCreationDate(created.UTC())
-	doc.SetModificationDate(created.UTC())
-	doc.AddUTF8FontFromBytes("NotoSansThai", "", bytes.Clone(regularFont))
-	doc.AddUTF8FontFromBytes("NotoSansThai", "B", bytes.Clone(boldFont))
-	doc.AliasNbPages("{nb}")
-	layout.pageLayout = &pageLayout{doc: doc}
+	layout.pageLayout = base
 	doc.SetHeaderFunc(layout.header)
 	doc.SetFooterFunc(layout.footer)
 	layout.render()
-	if err := doc.Error(); err != nil {
+	data, err := base.outputPDF()
+	if err != nil {
 		return nil, fmt.Errorf("render sales PDF: %w", err)
 	}
-	var output bytes.Buffer
-	if err := doc.Output(&output); err != nil {
-		return nil, fmt.Errorf("render sales PDF: %w", err)
-	}
-	if err := doc.Error(); err != nil {
-		return nil, fmt.Errorf("render sales PDF: %w", err)
-	}
-	return output.Bytes(), nil
+	return data, nil
 }
 
 func salesPDFLineTotals(document sales.Document) ([]sales.LineTotals, error) {
@@ -162,12 +142,10 @@ func (l *salesLayout) header() {
 		return
 	}
 	d := l.doc
-	d.SetFont("NotoSansThai", "B", 48)
 	d.SetTextColor(215, 70, 70)
 	d.TransformBegin()
 	d.TransformRotate(35, pageWidth/2, pageHeight/2)
-	d.SetXY(25, 140)
-	d.CellFormat(160, 20, label, "", 0, "C", false, 0, "")
+	l.drawCell(25, 140, 160, 20, label, "B", 48, "", 0, "C", false)
 	d.TransformEnd()
 	d.SetTextColor(35, 42, 52)
 }
@@ -177,15 +155,14 @@ func (l *salesLayout) footer() {
 	d.SetY(-15)
 	d.SetDrawColor(100, 110, 120)
 	d.Line(margin, d.GetY(), pageWidth-margin, d.GetY())
-	d.SetFont("NotoSansThai", "", 7.5)
 	d.SetTextColor(75, 82, 90)
 	left := "Sales document • THB • Expected net is not actual cash received"
 	if l.document.Type == sales.TypeReceipt {
 		left = "Receipt • THB • Actual payment allocations only"
 	}
 	d.SetXY(margin, -13)
-	d.CellFormat(145, 5, tr(left), "", 0, "L", false, 0, "")
-	d.CellFormat(37, 5, tr(fmt.Sprintf("Page %d of {nb}", d.PageNo())), "", 0, "R", false, 0, "")
+	l.cell(145, 5, left, "", 7.5, "", 0, "L", false)
+	l.cell(37, 5, fmt.Sprintf("Page %d of {nb}", d.PageNo()), "", 7.5, "", 0, "R", false)
 	d.SetTextColor(35, 42, 52)
 }
 
@@ -227,22 +204,16 @@ func (l *salesLayout) heading() {
 		if hasLogo {
 			x, width = margin+27, 50.0
 		}
-		d.SetXY(x, 12)
-		d.SetFont("NotoSansThai", "B", 12)
 		d.SetTextColor(190, 35, 35)
-		d.CellFormat(width, 7, label, "", 0, "L", false, 0, "")
+		l.drawCell(x, 12, width, 7, label, "B", 12, "", 0, "L", false)
 		d.SetTextColor(35, 42, 52)
 	}
-	d.SetXY(margin, 11)
-	d.SetFont("NotoSansThai", "B", 16)
-	d.CellFormat(contentWide, 9, tr(l.title), "", 0, "R", false, 0, "")
-	d.SetFont("NotoSansThai", "B", 9)
+	l.drawCell(margin, 11, contentWide, 9, l.title, "B", 16, "", 0, "R", false)
 	copyLabel := "ต้นฉบับ / ORIGINAL"
 	if l.copy {
 		copyLabel = "สำเนา / COPY"
 	}
-	d.SetXY(margin, 22)
-	d.CellFormat(contentWide, 5, tr(copyLabel), "", 0, "R", false, 0, "")
+	l.drawCell(margin, 22, contentWide, 5, copyLabel, "B", 9, "", 0, "R", false)
 	d.SetY(31)
 }
 
@@ -279,10 +250,8 @@ func (l *salesLayout) metadata() {
 		height := float64(len(lines)) * 4.7
 		l.ensureSpace(height)
 		y := l.doc.GetY()
-		l.doc.SetXY(margin, y)
-		l.doc.SetFont("NotoSansThai", "B", 7.5)
-		l.doc.CellFormat(58, 4.7, tr(value[0]), "", 0, "L", false, 0, "")
-		l.textAt(margin+58, y, lines, 124, 4.7)
+		l.drawCell(margin, y, 58, 4.7, value[0], "B", 7.5, "", 0, "L", false)
+		l.textAt(margin+58, y, lines, 124, 4.7, "", 8)
 		l.doc.SetY(y + height)
 	}
 	l.doc.Ln(4)
@@ -304,13 +273,10 @@ func (l *salesLayout) parties() {
 	d.SetFillColor(241, 245, 248)
 	d.Rect(margin, y, 89, height, "F")
 	d.Rect(margin+93, y, 89, height, "F")
-	d.SetXY(margin+2, y+1.5)
-	d.SetFont("NotoSansThai", "B", 8)
-	d.CellFormat(84, 4.5, "ISSUER / ผู้ออกเอกสาร", "", 0, "L", false, 0, "")
-	d.SetXY(margin+95, y+1.5)
-	d.CellFormat(84, 4.5, "CUSTOMER / ลูกค้า", "", 0, "L", false, 0, "")
-	l.textAt(margin+2, y+7, left, 84, 4.2)
-	l.textAt(margin+95, y+7, right, 84, 4.2)
+	l.drawCell(margin+2, y+1.5, 84, 4.5, "ISSUER / ผู้ออกเอกสาร", "B", 8, "", 0, "L", false)
+	l.drawCell(margin+95, y+1.5, 84, 4.5, "CUSTOMER / ลูกค้า", "B", 8, "", 0, "L", false)
+	l.textAt(margin+2, y+7, left, 84, 4.2, "", 7.7)
+	l.textAt(margin+95, y+7, right, 84, 4.2, "", 7.7)
 	d.SetY(y + height + 4)
 }
 
@@ -331,7 +297,6 @@ var salesTableColumns = []struct {
 func (l *salesLayout) tableHeader() {
 	d := l.doc
 	l.ensureSpace(8)
-	d.SetFont("NotoSansThai", "B", 6.8)
 	d.SetFillColor(225, 234, 240)
 	d.SetX(margin)
 	for i, column := range salesTableColumns {
@@ -339,7 +304,7 @@ func (l *salesLayout) tableHeader() {
 		if i == len(salesTableColumns)-1 && l.document.IsAdjustment() {
 			title = "Difference (THB)"
 		}
-		d.CellFormat(column.width, 7, tr(title), "1", 0, column.align, true, 0, "")
+		l.cell(column.width, 7, title, "B", 6.8, "1", 0, column.align, true)
 	}
 	d.Ln(-1)
 }
@@ -366,13 +331,14 @@ func (l *salesLayout) tableLine(line sales.Line, totals sales.LineTotals) {
 	sign := money.Money(l.adjustmentSignOrOne())
 	values := []string{strconv.Itoa(line.Number), description, quantity, formatMoney(sign * line.UnitPrice), formatMoney(sign * line.Discount), vat, formatMoney(sign * totals.Base)}
 	cells := make([][]string, len(values))
+	sizes := make([]float64, len(values))
 	rows := 0
 	for i, value := range values {
-		size := 6.6
+		sizes[i] = 6.6
 		if i == 1 {
-			size = 7.4
+			sizes[i] = 7.4
 		}
-		cells[i] = l.wrap(value, salesTableColumns[i].width-3, "", size)
+		cells[i] = l.wrap(value, salesTableColumns[i].width-3, "", sizes[i])
 		rows = max(rows, len(cells[i]))
 	}
 	for start := 0; start < rows; {
@@ -392,7 +358,7 @@ func (l *salesLayout) tableLine(line sales.Line, totals sales.LineTotals) {
 			if start < end {
 				lines = cells[i][start:end]
 			}
-			l.alignedTextAt(x+1.5, y+0.5, lines, column.width-3, 4.7, column.align)
+			l.alignedTextAt(x+1.5, y+0.5, lines, column.width-3, 4.7, "", sizes[i], column.align)
 			x += column.width
 		}
 		d.SetY(y + height)
@@ -414,9 +380,8 @@ func (l *salesLayout) paymentAllocations() {
 	l.ensureSpace(17)
 	d := l.doc
 	d.Ln(4)
-	d.SetFont("NotoSansThai", "B", 9)
 	d.SetX(margin)
-	d.CellFormat(contentWide, 6, "ACTUAL PAYMENT ALLOCATIONS / การรับเงินจริง", "", 1, "L", false, 0, "")
+	l.cell(contentWide, 6, "ACTUAL PAYMENT ALLOCATIONS / การรับเงินจริง", "B", 9, "", 1, "L", false)
 	columns := []struct {
 		title string
 		width float64
@@ -445,11 +410,10 @@ func (l *salesLayout) paymentHeader(columns []struct {
 }) {
 	d := l.doc
 	l.ensureSpace(8)
-	d.SetFont("NotoSansThai", "B", 6.8)
 	d.SetFillColor(225, 234, 240)
 	d.SetX(margin)
 	for _, column := range columns {
-		d.CellFormat(column.width, 7, tr(column.title), "1", 0, column.align, true, 0, "")
+		l.cell(column.width, 7, column.title, "B", 6.8, "1", 0, column.align, true)
 	}
 	d.Ln(-1)
 }
@@ -483,7 +447,7 @@ func (l *salesLayout) paymentRow(columns []struct {
 			if start < end {
 				lines = cells[i][start:end]
 			}
-			l.alignedTextAt(x+1.5, y+0.5, lines, column.width-3, 4.5, column.align)
+			l.alignedTextAt(x+1.5, y+0.5, lines, column.width-3, 4.5, "", 6.8, column.align)
 			x += column.width
 		}
 		d.SetY(y + float64(count)*4.5)
@@ -530,8 +494,8 @@ func (l *salesLayout) totalRows(rows []summaryRow) {
 		height := float64(max(len(labelLines), len(valueLines))) * 5
 		l.ensureSpace(height)
 		y := l.doc.GetY()
-		l.textAt(92, y, labelLines, 61, 5)
-		l.alignedTextAt(155, y, valueLines, 41, 5, "R")
+		l.textAt(92, y, labelLines, 61, 5, style, 8)
+		l.alignedTextAt(155, y, valueLines, 41, 5, style, 8, "R")
 		l.doc.SetY(y + height)
 	}
 }
@@ -539,11 +503,10 @@ func (l *salesLayout) totalRows(rows []summaryRow) {
 func (l *salesLayout) adjustmentSummary() {
 	l.ensureSpace(13)
 	d := l.doc
-	d.SetFont("NotoSansThai", "B", 7.5)
 	d.SetXY(72, d.GetY())
-	d.CellFormat(41, 6, "Original", "1", 0, "R", false, 0, "")
-	d.CellFormat(41, 6, "Revised", "1", 0, "R", false, 0, "")
-	d.CellFormat(42, 6, "Signed impact", "1", 0, "R", false, 0, "")
+	l.cell(41, 6, "Original", "B", 7.5, "1", 0, "R", false)
+	l.cell(41, 6, "Revised", "B", 7.5, "1", 0, "R", false)
+	l.cell(42, 6, "Signed impact", "B", 7.5, "1", 0, "R", false)
 	d.Ln(-1)
 	rows := []struct {
 		label    string
@@ -569,10 +532,10 @@ func (l *salesLayout) adjustmentSummary() {
 		height := float64(max(max(len(cells[0]), len(cells[1])), max(len(cells[2]), len(cells[3])))) * 4.8
 		l.ensureSpace(height)
 		y := d.GetY()
-		l.textAt(margin, y, cells[0], 54, 4.8)
-		l.alignedTextAt(72, y, cells[1], 41, 4.8, "R")
-		l.alignedTextAt(113, y, cells[2], 41, 4.8, "R")
-		l.alignedTextAt(154, y, cells[3], 42, 4.8, "R")
+		l.textAt(margin, y, cells[0], 54, 4.8, "", 7.5)
+		l.alignedTextAt(72, y, cells[1], 41, 4.8, "", 7.5, "R")
+		l.alignedTextAt(113, y, cells[2], 41, 4.8, "", 7.5, "R")
+		l.alignedTextAt(154, y, cells[3], 42, 4.8, "", 7.5, "R")
 		d.SetY(y + height)
 	}
 }
@@ -585,16 +548,15 @@ func (l *salesLayout) labeledBlock(label, value string) {
 	}
 	for start := 0; start < len(lines); {
 		l.ensureSpace(9)
-		d.SetFont("NotoSansThai", "B", 8)
 		d.SetX(margin)
-		d.CellFormat(contentWide, 5, tr(label), "", 1, "L", false, 0, "")
+		l.cell(contentWide, 5, label, "B", 8, "", 1, "L", false)
 		available := int((bodyBottom - d.GetY()) / 4.5)
 		if available < 1 {
 			l.continuationPage()
 			available = int((bodyBottom - d.GetY()) / 4.5)
 		}
 		count := min(available, len(lines)-start)
-		l.textAt(margin+2, d.GetY(), lines[start:start+count], contentWide-4, 4.5)
+		l.textAt(margin+2, d.GetY(), lines[start:start+count], contentWide-4, 4.5, "", 8)
 		d.SetY(d.GetY() + float64(count)*4.5 + 3)
 		start += count
 	}
@@ -607,16 +569,12 @@ func (l *salesLayout) signatures() {
 	if l.document.Issuer.IncludeSignature {
 		l.image(l.document.Assets.Signature, margin+17, y-4, 50, 14)
 		d.Line(margin+10, y+10, margin+75, y+10)
-		d.SetXY(margin+10, y+11)
-		d.SetFont("NotoSansThai", "", 8)
-		d.CellFormat(65, 5, "Authorized signature / date", "", 0, "C", false, 0, "")
+		l.drawCell(margin+10, y+11, 65, 5, "Authorized signature / date", "", 8, "", 0, "C", false)
 	}
 	if l.document.Issuer.IncludeStamp {
 		l.image(l.document.Assets.Stamp, 130, y-4, 50, 14)
 		d.Line(122, y+10, 187, y+10)
-		d.SetXY(122, y+11)
-		d.SetFont("NotoSansThai", "", 8)
-		d.CellFormat(65, 5, "Company stamp / date", "", 0, "C", false, 0, "")
+		l.drawCell(122, y+11, 65, 5, "Company stamp / date", "", 8, "", 0, "C", false)
 	}
 	d.SetY(y + 18)
 }
@@ -629,8 +587,7 @@ func (l *salesLayout) newTablePage() {
 func (l *salesLayout) continuationPage() {
 	l.doc.AddPage()
 	l.doc.SetY(18)
-	l.doc.SetFont("NotoSansThai", "B", 10)
-	l.doc.CellFormat(contentWide, 6, tr(l.title+" (continued)"), "", 1, "L", false, 0, "")
+	l.cell(contentWide, 6, l.title+" (continued)", "B", 10, "", 1, "L", false)
 	l.doc.Ln(2)
 }
 
