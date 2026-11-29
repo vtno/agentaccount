@@ -1,10 +1,10 @@
 {{define "master-data"}}{{template "header" (dict "Title" "Master data")}}{{template "navigation" .}}
 {{$kind := .MasterDataKind}}
-<div class="page-header"><div><h1>{{if eq $kind "items"}}Items{{else if eq $kind "projects"}}Projects{{else if eq $kind "categories"}}Categories{{else}}Payment accounts{{end}}</h1><p class="muted">Reusable records for your company’s accounting workflows.</p></div></div>
 {{if .Success}}<div class="draft-notice" role="status" id="master-data-create-success">{{.Success}}</div>{{end}}
 {{if .Error}}<div class="alert" role="alert" id="master-data-create-error"><strong>Record needs attention.</strong><br>{{.Error}}</div>{{end}}
+<div class="page-header"><div><h1>{{if eq $kind "items"}}Items{{else if eq $kind "projects"}}Projects{{else if eq $kind "categories"}}Categories{{else}}Payment accounts{{end}}</h1><p class="muted">Reusable records for your company’s accounting workflows.</p></div>
 {{if .Actor.CanPrepare}}
-<details class="card master-data-create" id="master-data-create-panel" {{if .Error}}open{{end}}>
+<details class="master-data-create" id="master-data-create-panel" {{if .Error}}open{{end}}>
   <summary class="button button-primary">Create record</summary>
   <form id="{{$kind}}-create-form" class="settings-form" method="post" action="/{{$kind}}" hx-boost="false" data-pending-form data-pending-status="master-data-create-pending" aria-labelledby="master-data-create-heading">
     <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="idempotency_key" value="{{.Key}}">
@@ -38,6 +38,7 @@
   </form>
 </details>
 {{else}}<p class="muted" id="master-data-read-only">Your role can view these records but cannot create them.</p>{{end}}
+</div>
 <section class="card" id="master-data-results" aria-labelledby="master-data-list-heading">
   <h2 id="master-data-list-heading">All records <span class="muted">({{if eq $kind "items"}}{{len .Items}}{{else if eq $kind "projects"}}{{len .Projects}}{{else if eq $kind "categories"}}{{len .Categories}}{{else}}{{len .PaymentAccounts}}{{end}})</span></h2>
   <div class="table-wrap master-data-table"><table><thead><tr>
