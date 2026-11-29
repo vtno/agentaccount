@@ -178,6 +178,8 @@ p { margin: 0 0 var(--space-3); }
 .field { display: grid; gap: 6px; min-width: 0; grid-template-rows: max-content max-content; }
 .field label, .label { font-size: 1.083rem; font-weight: 650; color: var(--color-ink-muted); }
 input, select, textarea { width: 100%; min-height: 36px; padding: 6px 10px; border: 1px solid #cbd1c5; border-radius: var(--radius-md); background: var(--color-surface); color: var(--color-ink); font: inherit; }
+select { appearance: none; padding-right: 40px; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='m1 1 5 5 5-5' fill='none' stroke='%2362675f' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.6'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 14px center; background-size: 12px 8px; }
+select::-ms-expand { display: none; }
 input[aria-invalid="true"], select[aria-invalid="true"], textarea[aria-invalid="true"] { border-color: var(--color-danger); }
 textarea { min-height: 72px; resize: vertical; }
 .field-error { color: var(--color-danger); font-size: 1.083rem; margin: 0; }
@@ -240,7 +242,7 @@ body.login-page, body:has(> main.login) { min-height: 100vh; min-height: 100dvh;
 .login-card form { display: grid; gap: 26px; margin: 0; }
 .login-card .field { display: grid; gap: 8px; }
 .login-card .field label { font-weight: 700; }
-.login-card select { width: 100%; min-height: 48px; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface); padding: 0 14px; font: inherit; color: inherit; }
+.login-card select { width: 100%; min-height: 48px; border: 1px solid var(--color-border); background-color: var(--color-surface); padding: 0 40px 0 14px; font: inherit; color: inherit; }
 .field-hint { color: var(--color-ink-muted); font-size: .95rem; }
 .login-submit { width: 100%; min-height: 50px; justify-content: space-between; padding-inline: 20px; border-radius: var(--radius-md); }
 .login-submit span { font-size: 1.4rem; }
@@ -606,6 +608,8 @@ form[data-pending-form][data-pending="true"] .button { cursor: wait; opacity: .6
 .table-card-header .table-column-toolbar { margin-inline-start: auto; }
 .table-column-toolbar .payable-options-toggle { anchor-name: none; min-height: 0; height: 28px; padding: 3px 12px; font-size: .95rem; line-height: 1.2; }
 .payable-options-toggle { min-height: 28px; height: 28px; padding-block: 3px; }
+input[type="checkbox"] { width: 16px; min-width: 16px; height: 16px; min-height: 16px; flex: 0 0 16px; margin: 0; padding: 0; }
+.checkbox-field label { gap: var(--space-2); }
 .table-column-panel { position-anchor: auto; }
 [data-table-enhanced] [hidden] { display: none; }
 table [data-table-date] { white-space: nowrap; width: 1%; }
