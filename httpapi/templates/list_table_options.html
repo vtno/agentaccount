@@ -1,0 +1,18 @@
+{{define "list-table-options-start"}}
+<button class="button payable-options-toggle" id="document-table-options-toggle" type="button" popovertarget="document-table-options">Table options</button>
+<div class="payable-options-panel list-options-panel" id="document-table-options" popover role="dialog" aria-labelledby="document-table-options-title">
+  <header class="payable-options-header">
+    <h3 id="document-table-options-title">Table options</h3>
+    <button class="button payable-options-close" type="button" popovertarget="document-table-options" popovertargetaction="hide">Close</button>
+  </header>
+  <div class="payable-options-body">
+{{end}}
+{{define "list-table-options-end"}}
+    <details class="payable-option-section" data-list-columns hidden>
+      <summary>Columns</summary>
+      <fieldset class="payable-column-choices"><legend class="sr-only">Visible columns</legend></fieldset>
+      <button class="button" type="button" data-reset-list-columns>Reset columns</button>
+    </details>
+  </div>
+</div>
+{{end}}

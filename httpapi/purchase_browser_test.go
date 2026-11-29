@@ -80,7 +80,11 @@ func TestRealBrowserPurchaseReadWorkflow(t *testing.T) {
 	}
 	assertSort := func(expected string) {
 		t.Helper()
-		assertText(".sort-menu summary", expected)
+		var label string
+		run(chromedp.Evaluate(`document.querySelector('.sort-menu summary').textContent.trim()`, &label))
+		if label != expected {
+			t.Fatalf("purchase sort = %q, want %q", label, expected)
+		}
 		var closed bool
 		run(chromedp.Evaluate(`!document.querySelector('.sort-menu').open`, &closed))
 		if !closed {
@@ -126,7 +130,8 @@ func TestRealBrowserPurchaseReadWorkflow(t *testing.T) {
 		document.querySelectorAll('#purchase-results form.search-bar > .field').length === 0 &&
 		document.querySelectorAll('#purchase-results .dropdown').length === 2 &&
 		document.querySelector('#active-purchase-filters') === null &&
-		document.querySelector('#party').getBoundingClientRect().height === 36 &&
+		document.querySelector('#q').getBoundingClientRect().height === 36 &&
+		!document.querySelector('#document-table-options').matches(':popover-open') &&
 		Array.from(['q','party','project','status','from','to','page_size']).every(id => !!document.querySelector('label[for="' + id + '"]'))
 	`, &compactReadOnlyList))
 	if !compactReadOnlyList {
@@ -162,6 +167,13 @@ func TestRealBrowserPurchaseReadWorkflow(t *testing.T) {
 	assertText(`#purchase-filtered-totals td[data-total="gross"]`, "1160.00")
 	assertText(`#purchase-filtered-totals td[data-total="withholding"]`, "32.70")
 
+	click("#document-table-options-toggle")
+	run(chromedp.WaitVisible("#document-table-options"))
+	click("[data-list-columns] > summary")
+	run(chromedp.Poll(`document.querySelector('.list-table th[data-column-optional]').hidden`, nil))
+	click(`[data-list-columns] input[value="Expected net THB"]`)
+	run(chromedp.Poll(`!Array.from(document.querySelectorAll('.list-table th')).find(cell => cell.textContent.trim() === 'Expected net THB').hidden`, nil))
+	click("[data-reset-list-columns]")
 	click(".sort-menu summary")
 	run(chromedp.WaitVisible(".sort-menu .dropdown-panel"))
 	click(`input[name="sort"][value="document_date_asc"]`)

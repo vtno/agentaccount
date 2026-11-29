@@ -280,6 +280,16 @@ form[data-pending-form][data-pending="true"] .button { cursor: wait; opacity: .6
   .payable-options-panel { position: static; width: 100%; max-height: none; box-shadow: none; }
 }
 .payable-result-count { margin: 0 0 var(--space-3); }
+.list-table [hidden] { display: none; }
+.list-options-panel .dropdown-summary { width: fit-content; }
+.list-options-panel .dropdown-panel { position: static; width: 100%; min-width: 0; padding: var(--space-3) 0 0; border: 0; box-shadow: none; }
+.list-options-panel .filter-panel { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (width > 700px) {
+  .list-table th:not([data-expand-column]) { width: 1%; white-space: nowrap; }
+  .list-table [data-expand-column] { min-width: 170px; overflow-wrap: anywhere; }
+  .list-table th:first-child { min-width: 135px; }
+  .list-table tr:not(:has([data-expand-column]:not([hidden]))) > :first-child { width: auto; }
+}
 .payable-ledger td { padding: var(--space-4) var(--space-3); }
 .payable-ledger tbody tr:last-child > td { border-bottom: 0; }
 .payable-ledger .payable-bill { min-width: 170px; }

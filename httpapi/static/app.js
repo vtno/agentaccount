@@ -5,6 +5,55 @@ htmx.config.historyCacheSize = 0;
 htmx.config.refreshOnHistoryMiss = true;
 
 htmx.onLoad(element => {
+  const list = element.matches("[data-list-table]") ? element : element.querySelector("[data-list-table]");
+  const panel = list?.querySelector("[data-list-columns]");
+  const table = list?.querySelector(".list-table table");
+  if (!panel?.hidden || !table) return;
+
+  const key = "kimi:list-columns:" + JSON.stringify([list.dataset.tableCompany, list.dataset.tableUser, list.dataset.listTable]);
+  let saved;
+  try {
+    saved = JSON.parse(localStorage.getItem(key));
+  } catch {
+    // Use the defaults when storage is unavailable.
+  }
+  const fields = panel.querySelector("fieldset");
+  const rows = Array.from(table.tBodies[0].rows);
+  const columns = Array.from(table.tHead.rows[0].cells).slice(1).map((header, index) => {
+    const label = document.createElement("label");
+    label.className = "payable-column-option";
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.value = header.textContent.trim();
+    input.defaultChecked = !header.hasAttribute("data-column-optional");
+    input.checked = Array.isArray(saved) ? saved.includes(input.value) : input.defaultChecked;
+    label.append(input, input.value);
+    fields.append(label);
+    return {input, cells: [header, ...rows.map(row => row.cells[index + 1])]};
+  });
+  const apply = () => {
+    for (const {input, cells} of columns) {
+      for (const cell of cells) cell.hidden = !input.checked;
+    }
+  };
+  const save = () => {
+    apply();
+    try {
+      localStorage.setItem(key, JSON.stringify(columns.filter(({input}) => input.checked).map(({input}) => input.value)));
+    } catch {
+      // The current selection still applies to the visible table.
+    }
+  };
+  panel.addEventListener("change", save);
+  panel.querySelector("[data-reset-list-columns]").addEventListener("click", () => {
+    for (const {input} of columns) input.checked = input.defaultChecked;
+    save();
+  });
+  apply();
+  panel.hidden = false;
+});
+
+htmx.onLoad(element => {
   const results = element.matches("#payable-results") ? element : element.querySelector("#payable-results");
   const settings = results?.querySelector("[data-payable-columns]");
   if (!settings || !settings.hidden) {
