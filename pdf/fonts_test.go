@@ -13,7 +13,7 @@ func TestFontWidthMatchesFPDF(t *testing.T) {
 		t.Fatalf("loadFontRegistry: %v", err)
 	}
 	doc := fpdf.NewCustom(&fpdf.InitType{OrientationStr: "P", UnitStr: "mm", SizeStr: "A4"})
-	registerDocumentFonts(doc)
+	fonts.registerDocumentFonts(doc)
 
 	samples := []struct {
 		family string

@@ -13,6 +13,7 @@ import (
 type pageLayout struct {
 	doc           *fpdf.Fpdf
 	fonts         *fontRegistry
+	emittedThai   map[shapedKey]shapedRun
 	imageSequence int
 }
 
@@ -33,9 +34,27 @@ func newPDFDocument(title, author string, createdAt time.Time) (*fpdf.Fpdf, *pag
 	}
 	doc.SetCreationDate(createdAt.UTC())
 	doc.SetModificationDate(createdAt.UTC())
-	registerDocumentFonts(doc)
+	fonts.registerDocumentFonts(doc)
 	doc.AliasNbPages("{nb}")
-	return doc, &pageLayout{doc: doc, fonts: fonts}, nil
+	return doc, &pageLayout{
+		doc:         doc,
+		fonts:       fonts,
+		emittedThai: make(map[shapedKey]shapedRun),
+	}, nil
+}
+
+func (l *pageLayout) outputPDF() ([]byte, error) {
+	if err := l.doc.Error(); err != nil {
+		return nil, err
+	}
+	var output bytes.Buffer
+	if err := l.doc.Output(&output); err != nil {
+		return nil, err
+	}
+	if err := l.doc.Error(); err != nil {
+		return nil, err
+	}
+	return finalizeShapedPDF(output.Bytes(), l.fonts, l.emittedThai)
 }
 
 func (l *pageLayout) image(asset document.AssetImage, x, y, maxWidth, maxHeight float64) bool {
@@ -102,6 +121,17 @@ func (l *pageLayout) cell(width, height float64, text, style string, size float6
 	l.drawCell(l.doc.GetX(), l.doc.GetY(), width, height, text, style, size, border, ln, align, fill)
 }
 
+func (l *pageLayout) prepareRunText(family, style, text string) string {
+	if family != fontNotoSansThai {
+		return text
+	}
+	shaped := l.fonts.thaiShaper(style).shape(text)
+	if shaped.needsPDFRewrite {
+		l.emittedThai[shapedKey{bold: style == "B", rawRunes: shaped.rawRunes}] = shaped
+	}
+	return shaped.rawRunes
+}
+
 func (l *pageLayout) drawCell(x, y, width, height float64, text, style string, size float64, border string, ln int, align string, fill bool) {
 	d := l.doc
 	if text == "" {
@@ -119,15 +149,16 @@ func (l *pageLayout) drawCell(x, y, width, height float64, text, style string, s
 	}
 	runs := l.fonts.splitRuns(text, style)
 	if len(runs) == 1 {
+		prepared := l.prepareRunText(runs[0].family, style, runs[0].text)
 		d.SetFont(runs[0].family, style, size)
 		d.SetXY(x, y)
-		d.CellFormat(width, height, runs[0].text, "", ln, align, false, 0, "")
+		d.CellFormat(width, height, prepared, "", ln, align, false, 0, "")
 		return
 	}
 
 	var totalWidth float64
 	for _, run := range runs {
-		totalWidth += l.fonts.metrics(run.family, style).stringWidth(run.text, size)
+		totalWidth += l.fonts.runWidth(run, style, size)
 	}
 	cellMargin := d.GetCellMargin()
 	curX := x + cellMargin
@@ -139,10 +170,11 @@ func (l *pageLayout) drawCell(x, y, width, height float64, text, style string, s
 	}
 	d.SetCellMargin(0)
 	for _, run := range runs {
-		runWidth := l.fonts.metrics(run.family, style).stringWidth(run.text, size)
+		runWidth := l.fonts.runWidth(run, style, size)
+		prepared := l.prepareRunText(run.family, style, run.text)
 		d.SetFont(run.family, style, size)
 		d.SetXY(curX, y)
-		d.CellFormat(runWidth, height, run.text, "", 0, "L", false, 0, "")
+		d.CellFormat(runWidth, height, prepared, "", 0, "L", false, 0, "")
 		curX += runWidth
 	}
 	d.SetCellMargin(cellMargin)

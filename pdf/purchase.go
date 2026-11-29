@@ -1,7 +1,6 @@
 package pdf
 
 import (
-	"bytes"
 	"fmt"
 	"strconv"
 	"strings"
@@ -53,18 +52,11 @@ func (r *Renderer) Render(order purchase.Order) ([]byte, error) {
 	doc.SetHeaderFunc(layout.header)
 	doc.SetFooterFunc(layout.footer)
 	layout.render()
-	if err := doc.Error(); err != nil {
+	data, err := base.outputPDF()
+	if err != nil {
 		return nil, fmt.Errorf("render purchase PDF: %w", err)
 	}
-
-	var output bytes.Buffer
-	if err := doc.Output(&output); err != nil {
-		return nil, fmt.Errorf("render purchase PDF: %w", err)
-	}
-	if err := doc.Error(); err != nil {
-		return nil, fmt.Errorf("render purchase PDF: %w", err)
-	}
-	return output.Bytes(), nil
+	return data, nil
 }
 
 type purchaseLayout struct {
