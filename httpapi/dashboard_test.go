@@ -419,7 +419,7 @@ func TestWebDashboardRenderingFiltersClickThroughsAndRedirect(t *testing.T) {
 		t.Fatalf("missing #dashboard-queues")
 	} else {
 		queueHTML := html[queueIdx:]
-		if endIdx := strings.Index(queueHTML, `id="dashboard-meaning"`); endIdx > 0 {
+		if endIdx := strings.Index(queueHTML, `aria-labelledby="dashboard-activity-heading"`); endIdx > 0 {
 			queueHTML = queueHTML[:endIdx]
 		}
 		queueLinks := regexp.MustCompile(`<a [^>]*href="([^"]+)"`).FindAllStringSubmatch(queueHTML, -1)

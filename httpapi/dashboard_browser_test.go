@@ -84,6 +84,7 @@ func TestRealBrowserDashboardWorkflowHTMXDrilldownsRolesAndMobile(t *testing.T) 
 	// HTMX filter swap preserves focus/page and pushes URL cleanly.
 	run(
 		chromedp.Poll(`document.readyState === 'complete' && typeof htmx !== 'undefined' && !!document.querySelector('#dashboard-filters')?.['htmx-internal-data'] && document.querySelectorAll('.htmx-request').length === 0`, nil, chromedp.WithPollingTimeout(0)),
+		chromedp.Click("#dashboard-period > summary"),
 		chromedp.SetValue("#dashboard-from", "2026-11-17"),
 		chromedp.SetValue("#dashboard-to", "2026-11-17"),
 		chromedp.SetValue("#dashboard-date-basis", "tax_date"),
@@ -103,7 +104,7 @@ func TestRealBrowserDashboardWorkflowHTMXDrilldownsRolesAndMobile(t *testing.T) 
 		chromedp.WaitVisible("#dashboard-meaning"),
 	)
 	var pushedURL, salesText string
-	run(chromedp.Location(&pushedURL), chromedp.Text("#metric-issued-sales", &salesText))
+	run(chromedp.Location(&pushedURL), chromedp.Click("#metric-issued-sales summary"), chromedp.Text("#metric-issued-sales", &salesText))
 	if !strings.Contains(pushedURL, "date_basis=tax_date") || !strings.Contains(salesText, "1 CN") {
 		t.Fatalf("htmx filtered dashboard url=%q sales=%q", pushedURL, salesText)
 	}
@@ -114,7 +115,7 @@ func TestRealBrowserDashboardWorkflowHTMXDrilldownsRolesAndMobile(t *testing.T) 
 		chromedp.Poll(`document.readyState === 'complete'`, nil, chromedp.WithPollingTimeout(0)),
 		chromedp.WaitVisible("#dashboard-content"),
 	)
-	run(chromedp.Text("#metric-issued-sales", &salesText))
+	run(chromedp.Click("#metric-issued-sales summary"), chromedp.Text("#metric-issued-sales", &salesText))
 	if !strings.Contains(salesText, "1 inv / 1 CN") {
 		t.Fatalf("native filtered sales = %q", salesText)
 	}

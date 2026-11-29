@@ -3,7 +3,7 @@
 <div class="page-header">
   <div>
     <h1>Overview</h1>
-    <p class="muted">{{if .Dashboard}}{{.Dashboard.CompanyLegalName}} · {{.Dashboard.Currency}} · {{.Dashboard.Filter.PeriodStart}} through {{.Dashboard.Filter.PeriodEnd}} ({{.Dashboard.Filter.TimeZone}}) · sales basis: {{.Dashboard.Filter.DateBasis}}{{else}}Company {{.Actor.CompanyID}} · THB reporting overview{{end}}</p>
+    <p class="muted">{{if .Dashboard}}{{.Dashboard.CompanyLegalName}}{{else}}Company {{.Actor.CompanyID}}{{end}}</p>
   </div>
   <div class="button-row">
     {{if .Actor.CanPrepare}}<a class="button button-primary" href="/sales/new?type=invoice">Create invoice</a><a class="button" href="/expenses/new">Add expense manually</a>{{else if .Actor.CanExport}}<a class="button button-primary" href="/exports">Accountant export</a>{{end}}
@@ -12,8 +12,15 @@
 
 {{if .Error}}<div class="alert" role="alert" id="dashboard-error">{{.Error}}</div>{{end}}
 
-<section class="card dashboard-section">
-  <form id="dashboard-filters" method="get" action="/overview" hx-get="/overview" hx-target="#dashboard-content" hx-select="#dashboard-content" hx-swap="outerHTML" hx-push-url="true">
+<details class="dashboard-period" id="dashboard-period" {{if .Error}}open{{end}}>
+  <summary>
+    <span class="button dashboard-period-button">Reporting period</span>
+    {{if .Dashboard}}<span class="dashboard-period-selection">
+      <strong>{{.Dashboard.Filter.PeriodStart}} to {{.Dashboard.Filter.PeriodEnd}}</strong>
+      <span class="muted">{{.Dashboard.Filter.TimeZone}} · {{if eq .Dashboard.Filter.DateBasis "tax_date"}}Sales by tax date where available{{else}}Sales by document date{{end}}</span>
+    </span>{{end}}
+  </summary>
+  <form class="card" id="dashboard-filters" method="get" action="/overview" hx-get="/overview" hx-target="#dashboard-content" hx-select="#dashboard-content" hx-swap="outerHTML" hx-push-url="true">
     <div class="dashboard-filter-grid">
       <div class="field"><label for="dashboard-from">Period start</label><input id="dashboard-from" name="from" type="date" required value="{{.DashboardFilter.PeriodStart}}"></div>
       <div class="field"><label for="dashboard-to">Period end (inclusive)</label><input id="dashboard-to" name="to" type="date" required value="{{.DashboardFilter.PeriodEnd}}"></div>
@@ -25,74 +32,15 @@
       <a class="button" id="reset-dashboard-filters" href="/overview">Current month</a>
     </div>
   </form>
-</section>
+</details>
 
 {{if .Dashboard}}
-<section class="draft-notice" id="dashboard-meaning">
-  <strong>Reporting definitions and exclusions</strong>
-  <ul>
-    {{range .Dashboard.Disclaimers}}<li>{{.}}</li>{{end}}
-    {{if .Dashboard.SalesBasisNote}}<li>Sales measures currently use tax date where present; approved expenses remain on supplier document date, and linked expense lists filter on document date.</li>{{end}}
-  </ul>
-  <p class="small muted">As of {{.Dashboard.AsOfDate}} · source snapshot {{.Dashboard.SourceTimestamp}} · revision {{.Dashboard.SourceRevision}}</p>
-</section>
-
-<div class="summary" id="dashboard-measures">
-  <section class="card metric-accent" id="metric-issued-sales">
-    <div class="small muted">Issued sales · {{.Dashboard.Sales.DateBasis}} · issued invoices &amp; signed adjustments</div>
-    <div class="metric">{{.Dashboard.Sales.Gross}} THB</div>
-    <div class="dashboard-breakdown small">
-      <div class="dashboard-row"><span>Documents ({{.Dashboard.Sales.InvoiceCount}} inv / {{.Dashboard.Sales.CreditNoteCount}} CN / {{.Dashboard.Sales.DebitNoteCount}} DN)</span><span>{{.Dashboard.Sales.Count}}</span></div>
-      <div class="dashboard-row"><span>Taxable base</span><span>{{.Dashboard.Sales.TaxableBase}} THB</span></div>
-      <div class="dashboard-row"><span>VAT</span><span>{{.Dashboard.Sales.VAT}} THB</span></div>
-      <div class="dashboard-row"><span>Expected WHT</span><span>{{.Dashboard.Sales.ExpectedWithholding}} THB</span></div>
-    </div>
-    <a class="metric-link" href="{{.Dashboard.Links.IssuedSales}}">View issued sales &amp; adjustments</a>
-  </section>
-
-  <section class="card" id="metric-approved-expenses">
-    <div class="small muted">Approved expenses · {{.Dashboard.Expenses.DateBasis}} · approved bills counted once</div>
-    <div class="metric">{{.Dashboard.Expenses.Gross}} THB</div>
-    <div class="dashboard-breakdown small">
-      <div class="dashboard-row"><span>Approved supplier bills</span><span>{{.Dashboard.Expenses.Count}}</span></div>
-      <div class="dashboard-row"><span>Taxable base</span><span>{{.Dashboard.Expenses.TaxableBase}} THB</span></div>
-      <div class="dashboard-row"><span>VAT</span><span>{{.Dashboard.Expenses.VAT}} THB</span></div>
-      <div class="dashboard-row"><span>Expected WHT</span><span>{{.Dashboard.Expenses.ExpectedWithholding}} THB</span></div>
-    </div>
-    <a class="metric-link" href="{{.Dashboard.Links.ApprovedExpenses}}">View approved expenses</a>
-  </section>
-
-  <section class="card" id="metric-cash-flow">
-    <div class="small muted">Actual cash allocations · Incoming / Outgoing · {{.Dashboard.Cash.DateBasis}}</div>
-    <div class="metric">{{.Dashboard.Cash.IncomingCash}} / {{.Dashboard.Cash.OutgoingCash}} THB</div>
-    <div class="dashboard-breakdown small">
-      <div class="dashboard-row"><span>Incoming customer cash ({{.Dashboard.Cash.IncomingCount}})</span><span>{{.Dashboard.Cash.IncomingCash}} THB</span></div>
-      <div class="dashboard-row"><span>Outgoing supplier cash ({{.Dashboard.Cash.OutgoingCount}})</span><span>{{.Dashboard.Cash.OutgoingCash}} THB</span></div>
-      <div class="dashboard-row"><span>Confirmed WHT ({{.Dashboard.Cash.ConfirmedWithholdingCount}})</span><span>{{.Dashboard.Cash.ConfirmedWithholding}} THB</span></div>
-    </div>
-    <div class="button-row">
-      <a class="metric-link" href="{{.Dashboard.Links.IncomingPayments}}">Incoming payments</a>
-      <a class="metric-link" href="{{.Dashboard.Links.OutgoingPayments}}">Outgoing payments</a>
-    </div>
-  </section>
-
-  <section class="card" id="metric-net-cash">
-    <div class="small muted">Net cash movement · {{.Dashboard.Cash.DateBasis}} · Not a bank balance</div>
-    <div class="metric">{{.Dashboard.Cash.NetCashMovement}} THB</div>
-    <div class="dashboard-breakdown small">
-      <div class="dashboard-row"><span>Allocation &amp; reversal events</span><span>{{.Dashboard.Cash.PaymentAllocationCount}}</span></div>
-      <div class="dashboard-row"><span>Incoming confirmed WHT</span><span>{{.Dashboard.Cash.IncomingConfirmedWithholding}} THB</span></div>
-      <div class="dashboard-row"><span>Outgoing confirmed WHT</span><span>{{.Dashboard.Cash.OutgoingConfirmedWithholding}} THB</span></div>
-    </div>
-    <a class="metric-link" href="{{.Dashboard.Links.NetCashPayments}}">View cash &amp; reversal allocations</a>
-  </section>
-</div>
-
-<div class="dashboard-grid" id="dashboard-balances">
-  <section class="card" id="metric-receivables">
-    <div class="small muted">Outstanding invoice receivables · {{.Dashboard.Receivables.DateBasis}} · issued invoices</div>
+<div class="dashboard-grid dashboard-key-metrics" id="dashboard-balances">
+<section class="card" id="metric-receivables">
+    <div class="small muted">Outstanding receivables</div>
     <div class="metric">{{.Dashboard.Receivables.OutstandingTotal}} THB</div>
-    <div class="dashboard-breakdown small">
+    <p class="small muted dashboard-metric-note">{{.Dashboard.Receivables.OpenDocumentCount}} open invoices</p>
+    <details class="dashboard-disclosure"><summary>Breakdown</summary><div class="dashboard-breakdown small">
       <div class="dashboard-row"><span>Open invoices / period invoices</span><span>{{.Dashboard.Receivables.OpenDocumentCount}} / {{.Dashboard.Receivables.DocumentCount}}</span></div>
       <div class="dashboard-row"><span>Cash received</span><span>{{.Dashboard.Receivables.CashSettled}} THB</span></div>
       <div class="dashboard-row"><span>Expected vs confirmed WHT</span><span>{{.Dashboard.Receivables.ExpectedWithholding}} / {{.Dashboard.Receivables.ConfirmedWithholding}} THB</span></div>
@@ -100,41 +48,120 @@
       <div class="dashboard-row"><span>Outstanding WHT</span><span>{{.Dashboard.Receivables.OutstandingWithholding}} THB</span></div>
       <div class="dashboard-row"><span>Period signed CN/DN adjustments</span><span>{{.Dashboard.Receivables.SignedAdjustments}} THB</span></div>
       <div class="dashboard-row"><span>Export-reconciled net (after CN/DN)</span><span><strong>{{.Dashboard.Receivables.NetAfterAdjustments}} THB</strong></span></div>
-    </div>
+    </div></details>
     <a class="metric-link" href="{{.Dashboard.Links.InvoiceReceivables}}">Open issued invoices</a>
   </section>
-
-  <section class="card" id="metric-payables">
-    <div class="small muted">Outstanding payables · {{.Dashboard.Payables.DateBasis}} · period approved bills</div>
+<section class="card" id="metric-payables">
+    <div class="small muted">Outstanding payables</div>
     <div class="metric">{{.Dashboard.Payables.OutstandingTotal}} THB</div>
-    <div class="dashboard-breakdown small">
+    <p class="small muted dashboard-metric-note">{{.Dashboard.Payables.OpenDocumentCount}} open bills</p>
+    <details class="dashboard-disclosure"><summary>Breakdown</summary><div class="dashboard-breakdown small">
       <div class="dashboard-row"><span>Open bills / approved bills</span><span>{{.Dashboard.Payables.OpenDocumentCount}} / {{.Dashboard.Payables.DocumentCount}}</span></div>
       <div class="dashboard-row"><span>Cash paid</span><span>{{.Dashboard.Payables.CashSettled}} THB</span></div>
       <div class="dashboard-row"><span>Expected vs confirmed WHT</span><span>{{.Dashboard.Payables.ExpectedWithholding}} / {{.Dashboard.Payables.ConfirmedWithholding}} THB</span></div>
       <div class="dashboard-row"><span>Outstanding cash</span><span>{{.Dashboard.Payables.OutstandingCash}} THB</span></div>
       <div class="dashboard-row"><span>Outstanding WHT</span><span>{{.Dashboard.Payables.OutstandingWithholding}} THB</span></div>
-    </div>
+    </div></details>
     <a class="metric-link" href="{{.Dashboard.Links.OutstandingPayables}}">Open outstanding payables</a>
   </section>
+<section class="card metric-accent" id="metric-net-cash">
+    <div class="small muted">Net cash movement</div>
+    <div class="metric">{{.Dashboard.Cash.NetCashMovement}} THB</div>
+    <p class="small muted dashboard-metric-note">Not a bank balance</p>
+    <details class="dashboard-disclosure"><summary>Breakdown</summary><div class="dashboard-breakdown small">
+      <div class="dashboard-row"><span>Allocation &amp; reversal events</span><span>{{.Dashboard.Cash.PaymentAllocationCount}}</span></div>
+      <div class="dashboard-row"><span>Incoming confirmed WHT</span><span>{{.Dashboard.Cash.IncomingConfirmedWithholding}} THB</span></div>
+      <div class="dashboard-row"><span>Outgoing confirmed WHT</span><span>{{.Dashboard.Cash.OutgoingConfirmedWithholding}} THB</span></div>
+    </div></details>
+    <a class="metric-link" href="{{.Dashboard.Links.NetCashPayments}}">View cash &amp; reversal allocations</a>
+  </section>
 </div>
+<section class="card dashboard-section" id="dashboard-queues">
+  <h2>Needs attention</h2>
+  <p class="small muted">Company-wide as of {{.Dashboard.Queues.AsOfDate}}</p>
+<section class="dashboard-queue-row" id="queue-overdue">
+      <details class="dashboard-queue"><summary><span>Overdue invoices</span><span class="dashboard-count">{{.Dashboard.Queues.OverdueInvoices.TotalCount}}</span></summary>
+      <p class="small muted">Total overdue {{.Dashboard.Queues.OverdueInvoices.TotalOutstanding}} THB · <a href="{{.Dashboard.Links.CompanyWideIssuedInvoices}}">View issued invoices</a> · <a href="{{.Dashboard.Links.CompanyWideOutstandingPayables}}">Open supplier payables</a> ({{.Dashboard.Queues.OverdueInvoices.Note}})</p>
+      {{if .Dashboard.Queues.OverdueInvoices.Items}}
+      <div class="table-wrap dashboard-table">
+        <table>
+          <thead><tr><th>Invoice</th><th>Customer</th><th>Due date</th><th class="money">Outstanding THB</th></tr></thead>
+          <tbody>
+            {{range .Dashboard.Queues.OverdueInvoices.Items}}<tr><td data-label="Invoice"><a href="{{.WebURL}}"><strong>{{if .DocumentNumber}}{{.DocumentNumber}}{{else}}{{.ID}}{{end}}</strong></a></td><td data-label="Customer">{{.CustomerName}}</td><td data-label="Due date">{{.DueDate}} ({{.DaysOverdue}}d)</td><td class="money" data-label="Outstanding THB">{{.Outstanding}}</td></tr>{{end}}
+          </tbody>
+        </table>
+      </div>
+      {{else}}<p class="muted small">No issued customer invoices are past due as of {{.Dashboard.Queues.AsOfDate}}.</p>{{end}}
+    </details></section>
+<section class="dashboard-queue-row" id="queue-awaiting-review">
+      <details class="dashboard-queue"><summary><span>Expenses awaiting review</span><span class="dashboard-count">{{.Dashboard.Queues.ExpensesAwaitingReview.TotalCount}}</span></summary>
+      <p class="small muted">Submitted total {{.Dashboard.Queues.ExpensesAwaitingReview.TotalGross}} THB · <a href="{{.Dashboard.Links.SubmittedExpenses}}">View review queue</a></p>
+      {{if .Dashboard.Queues.ExpensesAwaitingReview.Items}}
+      <div class="table-wrap dashboard-table">
+        <table>
+          <thead><tr><th>Expense</th><th>Supplier</th><th>Date</th><th class="money">Gross THB</th></tr></thead>
+          <tbody>
+            {{range .Dashboard.Queues.ExpensesAwaitingReview.Items}}<tr><td data-label="Expense"><a href="{{.WebURL}}"><strong>{{.ID}}</strong></a>{{if .SupplierDocumentNumber}}<br><span class="small muted">{{.SupplierDocumentNumber}}</span>{{end}}</td><td data-label="Supplier">{{.SupplierName}}</td><td data-label="Date">{{.DocumentDate}}</td><td class="money" data-label="Gross THB">{{.Gross}}</td></tr>{{end}}
+          </tbody>
+        </table>
+      </div>
+      {{else}}<p class="muted small">No submitted expenses are waiting for approval.</p>{{end}}
+    </details></section>
+<section class="dashboard-queue-row" id="queue-drafts">
+      <details class="dashboard-queue"><summary><span>Drafts</span><span class="dashboard-count">{{.Dashboard.Queues.Drafts.TotalCount}}</span></summary>
+      <p class="small muted"><a href="{{.Dashboard.Links.DraftExpenses}}">{{.Dashboard.Queues.Drafts.ExpenseCount}} expenses</a> · <a href="{{.Dashboard.Links.DraftPurchases}}">{{.Dashboard.Queues.Drafts.PurchaseOrderCount}} purchase orders</a> · <a href="{{.Dashboard.Links.DraftSales}}">{{.Dashboard.Queues.Drafts.SalesCount}} sales documents</a></p>
+      {{if .Dashboard.Queues.Drafts.Items}}
+      <div class="table-wrap dashboard-table">
+        <table>
+          <thead><tr><th>Record</th><th>Party</th><th>Date</th><th class="money">Gross THB</th></tr></thead>
+          <tbody>
+            {{range .Dashboard.Queues.Drafts.Items}}<tr><td data-label="Record"><a href="{{.WebURL}}"><strong>{{if .DocumentNumber}}{{.DocumentNumber}}{{else}}Draft {{.RecordType}}{{end}}</strong></a><br><span class="small muted">{{if .DocumentNumber}}{{.RecordType}}{{else}}{{.ID}}{{end}}</span></td><td data-label="Party">{{if .CounterpartyName}}{{.CounterpartyName}}{{else}}Unassigned{{end}}</td><td data-label="Date">{{if .DocumentDate}}{{.DocumentDate}}{{else}}No date{{end}}</td><td class="money" data-label="Gross THB">{{.Gross}}</td></tr>{{end}}
+          </tbody>
+        </table>
+      </div>
+      {{else}}<p class="muted small">No unfinished drafts in this company.</p>{{end}}
+    </details></section>
 
-<section class="card commitment-card" id="metric-commitments">
-  <div class="page-header">
-    <div>
-      <h2>Open purchase commitments</h2>
-      <p class="small muted">Issued purchase orders · {{.Dashboard.Commitments.DateBasis}} · {{.Dashboard.Commitments.Count}} open orders ({{.Dashboard.Commitments.LinkedBillCount}} already linked to an approved supplier bill)</p>
-    </div>
-    <span class="status status-submitted">Excluded from approved expenses</span>
-  </div>
-  <div class="dashboard-breakdown small">
-    <div class="dashboard-row"><span>Taxable base</span><span>{{.Dashboard.Commitments.TaxableBase}} THB</span></div>
-    <div class="dashboard-row"><span>VAT</span><span>{{.Dashboard.Commitments.VAT}} THB</span></div>
-    <div class="dashboard-row"><span>Gross commitment total</span><span><strong>{{.Dashboard.Commitments.Gross}} THB</strong></span></div>
-    <div class="dashboard-row"><span>Net after expected withholding</span><span>{{.Dashboard.Commitments.Net}} THB</span></div>
-  </div>
-  <a class="metric-link" href="{{.Dashboard.Links.OpenPurchases}}">View issued purchase orders</a>
 </section>
-
+<section class="dashboard-section" aria-labelledby="dashboard-activity-heading">
+  <h2 id="dashboard-activity-heading">Period activity</h2>
+  <div class="dashboard-grid dashboard-key-metrics" id="dashboard-measures">
+<section class="card" id="metric-issued-sales">
+    <div class="small muted">Issued sales</div>
+    <div class="metric">{{.Dashboard.Sales.Gross}} THB</div>
+    <details class="dashboard-disclosure"><summary>Breakdown</summary><div class="dashboard-breakdown small">
+      <div class="dashboard-row"><span>Documents ({{.Dashboard.Sales.InvoiceCount}} inv / {{.Dashboard.Sales.CreditNoteCount}} CN / {{.Dashboard.Sales.DebitNoteCount}} DN)</span><span>{{.Dashboard.Sales.Count}}</span></div>
+      <div class="dashboard-row"><span>Taxable base</span><span>{{.Dashboard.Sales.TaxableBase}} THB</span></div>
+      <div class="dashboard-row"><span>VAT</span><span>{{.Dashboard.Sales.VAT}} THB</span></div>
+      <div class="dashboard-row"><span>Expected WHT</span><span>{{.Dashboard.Sales.ExpectedWithholding}} THB</span></div>
+    </div></details>
+    <a class="metric-link" href="{{.Dashboard.Links.IssuedSales}}">View issued sales &amp; adjustments</a>
+  </section>
+<section class="card" id="metric-approved-expenses">
+    <div class="small muted">Approved expenses</div>
+    <div class="metric">{{.Dashboard.Expenses.Gross}} THB</div>
+    <details class="dashboard-disclosure"><summary>Breakdown</summary><div class="dashboard-breakdown small">
+      <div class="dashboard-row"><span>Approved supplier bills</span><span>{{.Dashboard.Expenses.Count}}</span></div>
+      <div class="dashboard-row"><span>Taxable base</span><span>{{.Dashboard.Expenses.TaxableBase}} THB</span></div>
+      <div class="dashboard-row"><span>VAT</span><span>{{.Dashboard.Expenses.VAT}} THB</span></div>
+      <div class="dashboard-row"><span>Expected WHT</span><span>{{.Dashboard.Expenses.ExpectedWithholding}} THB</span></div>
+    </div></details>
+    <a class="metric-link" href="{{.Dashboard.Links.ApprovedExpenses}}">View approved expenses</a>
+  </section>
+<section class="card" id="metric-cash-flow">
+    <div class="small muted">Cash in / cash out</div>
+    <div class="metric">{{.Dashboard.Cash.IncomingCash}} / {{.Dashboard.Cash.OutgoingCash}} THB</div>
+    <details class="dashboard-disclosure"><summary>Breakdown</summary><div class="dashboard-breakdown small">
+      <div class="dashboard-row"><span>Incoming customer cash ({{.Dashboard.Cash.IncomingCount}})</span><span>{{.Dashboard.Cash.IncomingCash}} THB</span></div>
+      <div class="dashboard-row"><span>Outgoing supplier cash ({{.Dashboard.Cash.OutgoingCount}})</span><span>{{.Dashboard.Cash.OutgoingCash}} THB</span></div>
+      <div class="dashboard-row"><span>Confirmed WHT ({{.Dashboard.Cash.ConfirmedWithholdingCount}})</span><span>{{.Dashboard.Cash.ConfirmedWithholding}} THB</span></div>
+    </div></details>
+    <div class="button-row">
+      <a class="metric-link" href="{{.Dashboard.Links.IncomingPayments}}">Incoming payments</a>
+      <a class="metric-link" href="{{.Dashboard.Links.OutgoingPayments}}">Outgoing payments</a>
+    </div>
+  </section>
+  </div>
 <section class="card dashboard-section" id="dashboard-trend">
   <h2>Period trend ({{.Dashboard.TrendGranularity}} buckets)</h2>
   <p class="small muted">Lime bar = issued sales ({{.Dashboard.Filter.DateBasis}}) · charcoal bar = approved expenses (document_date) · red bar = net negative sales adjustment. Payments follow payment_date.</p>
@@ -180,63 +207,26 @@
   </div>
   {{end}}
 </section>
-
-<section class="detail-stack" id="dashboard-queues">
-  <div>
-    <h2>Actionable queues</h2>
-    <p class="small muted">Company-wide operational items as of {{.Dashboard.Queues.AsOfDate}}.</p>
+</section>
+<section class="card commitment-card" id="metric-commitments">
+  <div class="page-header">
+    <div>
+      <h2>Open purchase commitments</h2>
+      <p class="small muted">Issued purchase orders · {{.Dashboard.Commitments.DateBasis}} · {{.Dashboard.Commitments.Count}} open orders ({{.Dashboard.Commitments.LinkedBillCount}} already linked to an approved supplier bill)</p>
+    </div>
+    <span class="status status-submitted">Excluded from approved expenses</span>
   </div>
-  <div class="dashboard-grid">
-    <section class="card" id="queue-drafts">
-      <h3>Drafts ({{.Dashboard.Queues.Drafts.TotalCount}})</h3>
-      <p class="small muted"><a href="{{.Dashboard.Links.DraftExpenses}}">{{.Dashboard.Queues.Drafts.ExpenseCount}} expenses</a> · <a href="{{.Dashboard.Links.DraftPurchases}}">{{.Dashboard.Queues.Drafts.PurchaseOrderCount}} purchase orders</a> · <a href="{{.Dashboard.Links.DraftSales}}">{{.Dashboard.Queues.Drafts.SalesCount}} sales documents</a></p>
-      {{if .Dashboard.Queues.Drafts.Items}}
-      <div class="table-wrap dashboard-table">
-        <table>
-          <thead><tr><th>Record</th><th>Party</th><th>Date</th><th class="money">Gross THB</th></tr></thead>
-          <tbody>
-            {{range .Dashboard.Queues.Drafts.Items}}<tr><td data-label="Record"><a href="{{.WebURL}}"><strong>{{if .DocumentNumber}}{{.DocumentNumber}}{{else}}Draft {{.RecordType}}{{end}}</strong></a><br><span class="small muted">{{if .DocumentNumber}}{{.RecordType}}{{else}}{{.ID}}{{end}}</span></td><td data-label="Party">{{if .CounterpartyName}}{{.CounterpartyName}}{{else}}Unassigned{{end}}</td><td data-label="Date">{{if .DocumentDate}}{{.DocumentDate}}{{else}}No date{{end}}</td><td class="money" data-label="Gross THB">{{.Gross}}</td></tr>{{end}}
-          </tbody>
-        </table>
-      </div>
-      {{else}}<p class="muted small">No unfinished drafts in this company.</p>{{end}}
-    </section>
-
-    <section class="card" id="queue-awaiting-review">
-      <h3>Expenses awaiting review ({{.Dashboard.Queues.ExpensesAwaitingReview.TotalCount}})</h3>
-      <p class="small muted">Submitted total {{.Dashboard.Queues.ExpensesAwaitingReview.TotalGross}} THB · <a href="{{.Dashboard.Links.SubmittedExpenses}}">View review queue</a></p>
-      {{if .Dashboard.Queues.ExpensesAwaitingReview.Items}}
-      <div class="table-wrap dashboard-table">
-        <table>
-          <thead><tr><th>Expense</th><th>Supplier</th><th>Date</th><th class="money">Gross THB</th></tr></thead>
-          <tbody>
-            {{range .Dashboard.Queues.ExpensesAwaitingReview.Items}}<tr><td data-label="Expense"><a href="{{.WebURL}}"><strong>{{.ID}}</strong></a>{{if .SupplierDocumentNumber}}<br><span class="small muted">{{.SupplierDocumentNumber}}</span>{{end}}</td><td data-label="Supplier">{{.SupplierName}}</td><td data-label="Date">{{.DocumentDate}}</td><td class="money" data-label="Gross THB">{{.Gross}}</td></tr>{{end}}
-          </tbody>
-        </table>
-      </div>
-      {{else}}<p class="muted small">No submitted expenses are waiting for approval.</p>{{end}}
-    </section>
+  <div class="dashboard-breakdown small">
+    <div class="dashboard-row"><span>Taxable base</span><span>{{.Dashboard.Commitments.TaxableBase}} THB</span></div>
+    <div class="dashboard-row"><span>VAT</span><span>{{.Dashboard.Commitments.VAT}} THB</span></div>
+    <div class="dashboard-row"><span>Gross commitment total</span><span><strong>{{.Dashboard.Commitments.Gross}} THB</strong></span></div>
+    <div class="dashboard-row"><span>Net after expected withholding</span><span>{{.Dashboard.Commitments.Net}} THB</span></div>
   </div>
-
-  <div class="dashboard-grid">
-    <section class="card" id="queue-overdue">
-      <h3>Overdue invoices ({{.Dashboard.Queues.OverdueInvoices.TotalCount}})</h3>
-      <p class="small muted">Total overdue {{.Dashboard.Queues.OverdueInvoices.TotalOutstanding}} THB · <a href="{{.Dashboard.Links.CompanyWideIssuedInvoices}}">View issued invoices</a> · <a href="{{.Dashboard.Links.CompanyWideOutstandingPayables}}">Open supplier payables</a> ({{.Dashboard.Queues.OverdueInvoices.Note}})</p>
-      {{if .Dashboard.Queues.OverdueInvoices.Items}}
-      <div class="table-wrap dashboard-table">
-        <table>
-          <thead><tr><th>Invoice</th><th>Customer</th><th>Due date</th><th class="money">Outstanding THB</th></tr></thead>
-          <tbody>
-            {{range .Dashboard.Queues.OverdueInvoices.Items}}<tr><td data-label="Invoice"><a href="{{.WebURL}}"><strong>{{if .DocumentNumber}}{{.DocumentNumber}}{{else}}{{.ID}}{{end}}</strong></a></td><td data-label="Customer">{{.CustomerName}}</td><td data-label="Due date">{{.DueDate}} ({{.DaysOverdue}}d)</td><td class="money" data-label="Outstanding THB">{{.Outstanding}}</td></tr>{{end}}
-          </tbody>
-        </table>
-      </div>
-      {{else}}<p class="muted small">No issued customer invoices are past due as of {{.Dashboard.Queues.AsOfDate}}.</p>{{end}}
-    </section>
-
-    {{if .Dashboard.ShowExports}}
-    <section class="card" id="queue-exports">
-      <h3>Recent exports ({{.Dashboard.Queues.RecentExports.TotalCount}})</h3>
+  <a class="metric-link" href="{{.Dashboard.Links.OpenPurchases}}">View issued purchase orders</a>
+</section>
+{{if .Dashboard.ShowExports}}
+<section class="card" id="queue-exports">
+      <details class="dashboard-queue"><summary><span>Recent exports</span><span class="dashboard-count">{{.Dashboard.Queues.RecentExports.TotalCount}}</span></summary>
       <p class="small muted"><a href="{{.Dashboard.Links.Exports}}">Open accountant XLSX builder</a></p>
       {{if .Dashboard.Queues.RecentExports.Items}}
       <div class="table-wrap dashboard-table">
@@ -248,10 +238,16 @@
         </table>
       </div>
       {{else}}<p class="muted small">No accountant export jobs have been created yet.</p>{{end}}
-    </section>
-    {{end}}
-  </div>
-</section>
+    </details></section>
+{{end}}
+<details class="card dashboard-disclosure dashboard-definitions" id="dashboard-meaning">
+  <summary>Reporting definitions and exclusions</summary>
+  <ul>
+    {{range .Dashboard.Disclaimers}}<li>{{.}}</li>{{end}}
+    {{if .Dashboard.SalesBasisNote}}<li>Sales measures currently use tax date where present; approved expenses remain on supplier document date, and linked expense lists filter on document date.</li>{{end}}
+  </ul>
+  <p class="small muted">As of {{.Dashboard.AsOfDate}} · source snapshot {{.Dashboard.SourceTimestamp}} · revision {{.Dashboard.SourceRevision}}</p>
+</details>
 {{end}}
 </div>
 {{template "footer" .}}{{end}}
