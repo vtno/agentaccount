@@ -1,32 +1,54 @@
 {{define "company-settings"}}{{template "header" (dict "Title" "Company settings")}}{{template "navigation" .}}
-<div class="page-header"><div><h1>Company settings</h1><p class="muted">Company profile for {{.Company.CompanyID}} · version {{.Company.Version}}.</p></div></div>
+<div class="page-header"><div><h1>Company settings</h1><p class="muted">Manage the company profile and how it appears on documents.</p></div></div>
 {{if .Success}}<div class="draft-notice" role="status" id="company-settings-success">{{.Success}}</div>{{end}}
 {{if .Error}}<div class="alert" role="alert" id="company-settings-error"><strong>Company settings need attention.</strong><br>{{.Error}}</div>{{end}}
+<div class="detail-grid company-settings-layout">
+<div class="detail-stack">
 {{if eq .Actor.Role "owner"}}
-<form id="company-settings-form" class="card settings-form" method="post" action="/settings/company" hx-boost="false" data-pending-form data-pending-status="company-settings-pending" aria-labelledby="company-profile-heading">
+<form id="company-settings-form" class="detail-stack company-profile-form" method="post" action="/settings/company" hx-boost="false" data-pending-form data-pending-status="company-settings-pending" aria-labelledby="company-profile-heading">
   <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="version" value="{{.Company.Version}}"><input type="hidden" name="idempotency_key" value="{{.Key}}">
-  <h2 id="company-profile-heading">Company profile</h2>
-  <div class="form-grid">
-    <div class="field wide"><label for="legal_name">Legal name</label><input id="legal_name" name="legal_name" value="{{.CompanyInput.LegalName}}" aria-invalid="{{if .ErrorFor "legal_name"}}true{{else}}false{{end}}" aria-describedby="error-legal_name">{{if .ErrorFor "legal_name"}}<p class="field-error" id="error-legal_name">{{.ErrorFor "legal_name"}}</p>{{end}}</div>
-    <div class="field"><label for="tax_id">Tax ID</label><input id="tax_id" name="tax_id" value="{{.CompanyInput.TaxID}}" aria-invalid="{{if .ErrorFor "tax_id"}}true{{else}}false{{end}}" aria-describedby="error-tax_id">{{if .ErrorFor "tax_id"}}<p class="field-error" id="error-tax_id">{{.ErrorFor "tax_id"}}</p>{{end}}</div>
-    <div class="field wide"><label for="address">Address</label><textarea id="address" name="address" aria-invalid="{{if .ErrorFor "address"}}true{{else}}false{{end}}" aria-describedby="error-address">{{.CompanyInput.Address}}</textarea>{{if .ErrorFor "address"}}<p class="field-error" id="error-address">{{.ErrorFor "address"}}</p>{{end}}</div>
-    <div class="field"><label for="branch">Head office / branch</label><input id="branch" name="branch" value="{{.CompanyInput.Branch}}" aria-invalid="{{if .ErrorFor "branch"}}true{{else}}false{{end}}" aria-describedby="error-branch">{{if .ErrorFor "branch"}}<p class="field-error" id="error-branch">{{.ErrorFor "branch"}}</p>{{end}}</div>
-    <div class="field"><label for="output_language">Output language</label><select id="output_language" name="output_language" aria-invalid="{{if .ErrorFor "output_language"}}true{{else}}false{{end}}" aria-describedby="error-output_language"><option value="th" {{if eq .CompanyInput.OutputLanguage "th"}}selected{{end}}>Thai</option><option value="en" {{if eq .CompanyInput.OutputLanguage "en"}}selected{{end}}>English</option></select>{{if .ErrorFor "output_language"}}<p class="field-error" id="error-output_language">{{.ErrorFor "output_language"}}</p>{{end}}</div>
-    <div class="field"><label for="currency">Currency</label><input id="currency" name="currency" value="{{.CompanyInput.Currency}}" readonly aria-describedby="currency-help"><p class="small muted" id="currency-help">THB only in this MVP.</p></div>
-    <div class="field"><label for="time_zone">Time zone</label><input id="time_zone" name="time_zone" value="{{.CompanyInput.TimeZone}}" readonly></div>
-    <div class="field"><label for="contact_email">Contact email</label><input id="contact_email" name="contact_email" type="email" value="{{.CompanyInput.ContactEmail}}" aria-invalid="{{if .ErrorFor "contact_email"}}true{{else}}false{{end}}" aria-describedby="error-contact_email">{{if .ErrorFor "contact_email"}}<p class="field-error" id="error-contact_email">{{.ErrorFor "contact_email"}}</p>{{end}}</div>
-    <div class="field wide"><label for="website">Website</label><input id="website" name="website" type="url" value="{{.CompanyInput.Website}}" aria-invalid="{{if .ErrorFor "website"}}true{{else}}false{{end}}" aria-describedby="error-website">{{if .ErrorFor "website"}}<p class="field-error" id="error-website">{{.ErrorFor "website"}}</p>{{end}}</div>
-  </div>
-  <div class="button-row settings-checkboxes"><div class="checkbox-field"><label for="include_signature"><input id="include_signature" name="include_signature" type="checkbox" {{if .CompanyInput.IncludeSignature}}checked{{end}}>Include signature</label></div><div class="checkbox-field"><label for="include_stamp"><input id="include_stamp" name="include_stamp" type="checkbox" {{if .CompanyInput.IncludeStamp}}checked{{end}}>Include stamp</label></div></div>
-  <div class="button-row"><button class="button button-primary" id="save-company-settings" type="submit" data-pending-submit>Save company profile</button><span class="muted" id="company-settings-pending" role="status" aria-live="polite"></span></div>
+  <input type="hidden" id="currency" name="currency" value="{{.CompanyInput.Currency}}"><input type="hidden" id="time_zone" name="time_zone" value="{{.CompanyInput.TimeZone}}">
+  <section class="card company-settings-section" aria-labelledby="company-profile-heading">
+    <h2 id="company-profile-heading">Company profile</h2>
+    <div class="company-settings-fields">
+      <div class="field company-field-full"><label for="legal_name">Legal name</label><input id="legal_name" name="legal_name" value="{{.CompanyInput.LegalName}}" aria-invalid="{{if .ErrorFor "legal_name"}}true{{else}}false{{end}}" aria-describedby="error-legal_name">{{if .ErrorFor "legal_name"}}<p class="field-error" id="error-legal_name">{{.ErrorFor "legal_name"}}</p>{{end}}</div>
+      <div class="field"><label for="tax_id">Tax ID</label><input id="tax_id" name="tax_id" value="{{.CompanyInput.TaxID}}" aria-invalid="{{if .ErrorFor "tax_id"}}true{{else}}false{{end}}" aria-describedby="error-tax_id">{{if .ErrorFor "tax_id"}}<p class="field-error" id="error-tax_id">{{.ErrorFor "tax_id"}}</p>{{end}}</div>
+      <div class="field"><label for="branch">Head office / branch</label><input id="branch" name="branch" value="{{.CompanyInput.Branch}}" aria-invalid="{{if .ErrorFor "branch"}}true{{else}}false{{end}}" aria-describedby="error-branch">{{if .ErrorFor "branch"}}<p class="field-error" id="error-branch">{{.ErrorFor "branch"}}</p>{{end}}</div>
+      <div class="field company-field-full"><label for="address">Address</label><textarea id="address" name="address" aria-invalid="{{if .ErrorFor "address"}}true{{else}}false{{end}}" aria-describedby="error-address">{{.CompanyInput.Address}}</textarea>{{if .ErrorFor "address"}}<p class="field-error" id="error-address">{{.ErrorFor "address"}}</p>{{end}}</div>
+    </div>
+  </section>
+  <section class="card company-settings-section" aria-labelledby="company-contact-heading">
+    <h2 id="company-contact-heading">Contact information</h2>
+    <div class="company-settings-fields">
+      <div class="field"><label for="contact_email">Contact email</label><input id="contact_email" name="contact_email" type="email" value="{{.CompanyInput.ContactEmail}}" aria-invalid="{{if .ErrorFor "contact_email"}}true{{else}}false{{end}}" aria-describedby="error-contact_email">{{if .ErrorFor "contact_email"}}<p class="field-error" id="error-contact_email">{{.ErrorFor "contact_email"}}</p>{{end}}</div>
+      <div class="field"><label for="website">Website</label><input id="website" name="website" type="url" value="{{.CompanyInput.Website}}" aria-invalid="{{if .ErrorFor "website"}}true{{else}}false{{end}}" aria-describedby="error-website">{{if .ErrorFor "website"}}<p class="field-error" id="error-website">{{.ErrorFor "website"}}</p>{{end}}</div>
+    </div>
+  </section>
+  <section class="card company-settings-section" aria-labelledby="company-documents-heading">
+    <h2 id="company-documents-heading">Document preferences</h2>
+    <div class="company-settings-fields">
+      <div class="field"><label for="output_language">Output language</label><select id="output_language" name="output_language" aria-invalid="{{if .ErrorFor "output_language"}}true{{else}}false{{end}}" aria-describedby="error-output_language"><option value="th" {{if eq .CompanyInput.OutputLanguage "th"}}selected{{end}}>Thai</option><option value="en" {{if eq .CompanyInput.OutputLanguage "en"}}selected{{end}}>English</option></select>{{if .ErrorFor "output_language"}}<p class="field-error" id="error-output_language">{{.ErrorFor "output_language"}}</p>{{end}}</div>
+    </div>
+  <div class="button-row settings-checkboxes"><div class="checkbox-field"><label for="include_signature"><input id="include_signature" name="include_signature" type="checkbox" {{if .CompanyInput.IncludeSignature}}checked{{end}}>Include signature on documents</label></div><div class="checkbox-field"><label for="include_stamp"><input id="include_stamp" name="include_stamp" type="checkbox" {{if .CompanyInput.IncludeStamp}}checked{{end}}>Include stamp on documents</label></div></div>
+  </section>
+  <div class="button-row company-settings-save"><button class="button button-primary" id="save-company-settings" type="submit" data-pending-submit>Save company profile</button><span class="muted" id="company-settings-pending" role="status" aria-live="polite"></span></div>
 </form>
-<p class="small muted">Created {{.Company.CreatedAt}} · updated {{.Company.UpdatedAt}}</p>
 {{else}}
-<section class="card" aria-labelledby="company-profile-heading"><h2 id="company-profile-heading">Company profile</h2><p class="muted">Only an owner can edit these settings.</p><dl>
-  <dt>Company ID</dt><dd>{{.Company.CompanyID}}</dd><dt>Legal name</dt><dd>{{.Company.LegalName}}</dd><dt>Address</dt><dd>{{.Company.Address}}</dd><dt>Tax ID</dt><dd>{{.Company.TaxID}}</dd><dt>Branch</dt><dd>{{.Company.Branch}}</dd><dt>Output language</dt><dd>{{.Company.OutputLanguage}}</dd><dt>Currency</dt><dd>{{.Company.Currency}}</dd><dt>Time zone</dt><dd>{{.Company.TimeZone}}</dd><dt>Contact email</dt><dd>{{if .Company.ContactEmail}}{{.Company.ContactEmail}}{{else}}—{{end}}</dd><dt>Website</dt><dd>{{if .Company.Website}}{{.Company.Website}}{{else}}—{{end}}</dd><dt>Include signature</dt><dd>{{.Company.IncludeSignature}}</dd><dt>Include stamp</dt><dd>{{.Company.IncludeStamp}}</dd><dt>Created at</dt><dd>{{.Company.CreatedAt}}</dd><dt>Updated at</dt><dd>{{.Company.UpdatedAt}}</dd><dt>Version</dt><dd>{{.Company.Version}}</dd>
+<section class="card company-settings-section" aria-labelledby="company-profile-heading"><h2 id="company-profile-heading">Company profile</h2><p class="muted">Only an owner can edit these settings.</p><dl class="company-profile-readonly">
+  <div><dt>Legal name</dt><dd>{{.Company.LegalName}}</dd></div><div><dt>Address</dt><dd>{{.Company.Address}}</dd></div><div><dt>Tax ID</dt><dd>{{.Company.TaxID}}</dd></div><div><dt>Branch</dt><dd>{{.Company.Branch}}</dd></div><div><dt>Output language</dt><dd>{{if eq .Company.OutputLanguage "th"}}Thai{{else}}English{{end}}</dd></div><div><dt>Contact email</dt><dd>{{if .Company.ContactEmail}}{{.Company.ContactEmail}}{{else}}—{{end}}</dd></div><div><dt>Website</dt><dd>{{if .Company.Website}}{{.Company.Website}}{{else}}—{{end}}</dd></div><div><dt>Include signature</dt><dd>{{if .Company.IncludeSignature}}Yes{{else}}No{{end}}</dd></div><div><dt>Include stamp</dt><dd>{{if .Company.IncludeStamp}}Yes{{else}}No{{end}}</dd></div>
 </dl></section>
 {{end}}
-{{template "company-assets" .}}
+  {{template "company-assets" .}}
+</div>
+<aside class="detail-stack detail-sidebar" aria-label="Company record">
+  <section class="card company-settings-section">
+    <h2>Company record</h2>
+    {{if eq .Actor.Role "owner"}}<dl class="company-profile-readonly"><div><dt>Currency</dt><dd>{{.CompanyInput.Currency}}</dd></div><div><dt>Time zone</dt><dd>{{.CompanyInput.TimeZone}}</dd></div></dl>{{else}}
+    <dl class="company-profile-readonly"><div><dt>Currency</dt><dd>{{.Company.Currency}}</dd></div><div><dt>Time zone</dt><dd>{{.Company.TimeZone}}</dd></div></dl>{{end}}
+    <details class="detail-sidebar-breakdown"><summary>Record details</summary><dl class="company-profile-readonly"><div><dt>Company ID</dt><dd>{{.Company.CompanyID}}</dd></div><div><dt>Version</dt><dd>{{.Company.Version}}</dd></div><div><dt>Created</dt><dd>{{.Company.CreatedAt}}</dd></div><div><dt>Updated</dt><dd>{{.Company.UpdatedAt}}</dd></div></dl></details>
+  </section>
+</aside>
+</div>
 {{template "footer" .}}{{end}}
 
 {{define "numbering-settings"}}{{template "header" (dict "Title" "Numbering settings")}}{{template "navigation" .}}

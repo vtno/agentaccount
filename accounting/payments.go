@@ -79,6 +79,7 @@ type PaymentMaterialReversal struct {
 
 type Payable struct {
 	ExpenseID              string
+	DocumentNumber         string
 	DocumentDate           time.Time
 	SupplierID             string
 	SupplierName           string

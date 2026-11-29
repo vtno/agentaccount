@@ -371,7 +371,7 @@ func (s *Server) expensePayable(ctx context.Context, actor party.Actor, record e
 	if err != nil {
 		return nil, err
 	}
-	value := fromPayable(accounting.Payable{ExpenseID: record.ID, DocumentDate: record.DocumentDate,
+	value := fromPayable(accounting.Payable{ExpenseID: record.ID, DocumentNumber: record.SupplierDocumentNumber, DocumentDate: record.DocumentDate,
 		SupplierID: record.Supplier.SupplierID, SupplierName: record.Supplier.LegalName, Gross: totals.Gross,
 		ExpectedWithholding: totals.Withholding, CashPaid: balance.Cash, ConfirmedWithholding: balance.ConfirmedWithholding,
 		OutstandingCash: balance.OutstandingCash, OutstandingWithholding: balance.OutstandingWithholding,
@@ -470,4 +470,19 @@ func payablePageURL(r *http.Request, page int) string {
 	query := r.URL.Query()
 	query.Set("page", strconv.Itoa(page))
 	return r.URL.Path + "?" + query.Encode()
+}
+
+func formatPayableAmount(amount string) string {
+	whole, fraction, ok := strings.Cut(amount, ".")
+	if !ok {
+		return amount
+	}
+	whole, negative := strings.CutPrefix(whole, "-")
+	for index := len(whole) - 3; index > 0; index -= 3 {
+		whole = whole[:index] + "," + whole[index:]
+	}
+	if negative {
+		whole = "-" + whole
+	}
+	return whole + "." + fraction
 }

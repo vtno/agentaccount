@@ -16,8 +16,8 @@
 {{end}}
 
 {{define "export-summary"}}
-{{if .ExportCounts}}<section class="card"><h2>Estimated worksheet counts</h2><div class="table-wrap"><table id="export-counts"><thead><tr><th>Worksheet</th><th class="number">Rows</th></tr></thead><tbody>{{range .ExportCounts}}<tr><td>{{.Sheet}}</td><td class="number">{{.Rows}}</td></tr>{{end}}</tbody></table></div></section>{{end}}
-{{if .ExportSummary}}<section class="card"><h2>Reconciled summary</h2><p class="small muted">These are export measures, not profit, taxable income, or a bank balance.</p><div class="table-wrap"><table id="export-summary"><thead><tr><th>Measure</th><th>Date basis</th><th class="number">Count</th><th class="money">Amount</th><th>Currency</th></tr></thead><tbody>{{range .ExportSummary}}<tr><td>{{.Measure}}</td><td>{{.DateBasis}}</td><td class="number">{{.Count}}</td><td class="money">{{.Amount}}</td><td>{{.Currency}}</td></tr>{{end}}</tbody></table></div></section>{{end}}
+{{if .ExportCounts}}<section class="card"><h2>Estimated worksheet counts</h2><div class="table-wrap"><table id="export-counts" data-table-summary><thead><tr><th>Worksheet</th><th class="number">Rows</th></tr></thead><tbody>{{range .ExportCounts}}<tr><td>{{.Sheet}}</td><td class="number">{{.Rows}}</td></tr>{{end}}</tbody></table></div></section>{{end}}
+{{if .ExportSummary}}<section class="card"><h2>Reconciled summary</h2><p class="small muted">These are export measures, not profit, taxable income, or a bank balance.</p><div class="table-wrap"><table id="export-summary" data-table-summary><thead><tr><th>Measure</th><th>Date basis</th><th class="number">Count</th><th class="money">Amount</th><th>Currency</th></tr></thead><tbody>{{range .ExportSummary}}<tr><td>{{.Measure}}</td><td>{{.DateBasis}}</td><td class="number">{{.Count}}</td><td class="money">{{.Amount}}</td><td>{{.Currency}}</td></tr>{{end}}</tbody></table></div></section>{{end}}
 {{end}}
 
 {{define "exports"}}{{template "header" (dict "Title" "Accountant XLSX export")}}{{template "navigation" .}}

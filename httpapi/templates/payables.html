@@ -1,28 +1,167 @@
-{{define "payable-results"}}<div id="payable-results">{{template "payable-records" .}}</div>{{end}}
+{{define "payable-results"}}<div id="payable-results" data-payable-company="{{.Actor.CompanyID}}" data-payable-user="{{.Actor.UserID}}">{{template "payable-records" .}}</div>{{end}}
+
 {{define "payable-records"}}<section class="card" id="payable-records">
   <h2>{{if .OutstandingOnly}}Outstanding payables{{else}}Approved expense payables{{end}}</h2>
   {{if .Error}}<div class="alert" role="alert" id="payable-error-summary"><strong>Filters could not be applied.</strong><br>{{.Error}}</div>{{end}}
-  <form class="filters search-bar" method="get" action="{{if .OutstandingOnly}}/payables/outstanding{{else}}/payables{{end}}" hx-get="{{if .OutstandingOnly}}/payables/outstanding{{else}}/payables{{end}}" hx-target="#payable-results" hx-swap="outerHTML" hx-push-url="true">
-    <div class="search-field"><label class="sr-only" for="party">Search supplier</label><input id="party" name="party" value="{{.Party}}" placeholder="Search supplier ID or exact legal name..."></div>
+  {{$path := "/payables"}}{{if .OutstandingOnly}}{{$path = "/payables/outstanding"}}{{end}}
+  <form class="filters search-bar payable-toolbar" method="get" action="{{$path}}" hx-get="{{$path}}" hx-target="#payable-results" hx-swap="outerHTML settle:0ms" hx-push-url="true">
+    <div class="search-field"><label class="sr-only" for="party">Search supplier</label><input id="party" name="party" value="{{.Party}}" placeholder="Supplier ID or exact legal name…" aria-describedby="payable-search-hint"><span id="payable-search-hint" class="sr-only">Search supplier ID or exact legal name</span></div>
     <button class="button button-dark search-submit" id="apply-payable-filters" type="submit">Search</button>
-    {{template "dropdown-sort" .}}
-    <details class="dropdown filter-menu"><summary class="button dropdown-summary">Filters</summary><div class="dropdown-panel card filter-panel">
-      <div class="field"><label for="status">Settlement status</label><select id="status" name="status"><option value="">All statuses</option><option value="unpaid" {{if eq .Status "unpaid"}}selected{{end}}>○ Unpaid</option><option value="partially_paid" {{if eq .Status "partially_paid"}}selected{{end}}>◐ Partially paid</option><option value="settled" {{if eq .Status "settled"}}selected{{end}}>✓ Settled</option></select></div>
-      <div class="field"><label for="from">From document date</label><input id="from" name="from" type="date" value="{{.From}}"></div>
-      <div class="field"><label for="to">To document date</label><input id="to" name="to" type="date" value="{{.To}}"></div>
-      <div class="field"><label for="page_size">Rows per page</label><select id="page_size" name="page_size"><option value="10" {{if eq .PayablePagination.PageSize 10}}selected{{end}}>10</option><option value="20" {{if eq .PayablePagination.PageSize 20}}selected{{end}}>20</option><option value="50" {{if eq .PayablePagination.PageSize 50}}selected{{end}}>50</option><option value="100" {{if eq .PayablePagination.PageSize 100}}selected{{end}}>100</option></select></div>
-      <div class="button-row filter-actions"><button class="button button-primary" type="submit">Apply filters</button><a class="button" href="{{if .OutstandingOnly}}/payables/outstanding{{else}}/payables{{end}}">Clear</a></div>
-    </div></details>
+    <button class="button payable-options-toggle" id="payable-options-toggle" type="button" popovertarget="payable-options">Table options</button>
+    <div class="payable-options-panel" id="payable-options" popover role="dialog" aria-labelledby="payable-options-title">
+      <header class="payable-options-header">
+        <h3 id="payable-options-title">Table options</h3>
+        <button class="button payable-options-close" type="button" popovertarget="payable-options" popovertargetaction="hide">Close</button>
+      </header>
+      <div class="payable-options-body">
+        <div class="field">
+          <label for="payable-sort">Sort by</label>
+          <select id="payable-sort" name="sort">
+            <option value="document_date_desc" {{if eq .Sort "document_date_desc"}}selected{{end}}>Document date · newest first</option>
+            <option value="document_date_asc" {{if eq .Sort "document_date_asc"}}selected{{end}}>Document date · oldest first</option>
+            <option value="supplier_asc" {{if eq .Sort "supplier_asc"}}selected{{end}}>Supplier · A to Z</option>
+            <option value="outstanding_total_desc" {{if eq .Sort "outstanding_total_desc"}}selected{{end}}>Outstanding · highest first</option>
+            <option value="outstanding_total_asc" {{if eq .Sort "outstanding_total_asc"}}selected{{end}}>Outstanding · lowest first</option>
+            <option value="gross_desc" {{if eq .Sort "gross_desc"}}selected{{end}}>Gross · highest first</option>
+            <option value="gross_asc" {{if eq .Sort "gross_asc"}}selected{{end}}>Gross · lowest first</option>
+          </select>
+        </div>
+        <details class="payable-option-section" id="payable-filter-options">
+          <summary>Filters</summary>
+          <fieldset class="payable-filter-fields">
+            <legend class="sr-only">Filters</legend>
+            <div class="field">
+              <label for="status">Settlement status</label>
+              <select id="status" name="status">
+                <option value="">All statuses</option>
+                <option value="unpaid" {{if eq .Status "unpaid"}}selected{{end}}>Unpaid</option>
+                <option value="partially_paid" {{if eq .Status "partially_paid"}}selected{{end}}>Partially paid</option>
+                <option value="settled" {{if eq .Status "settled"}}selected{{end}}>Settled</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="page_size">Rows per page</label>
+              {{$size := .PayablePagination.PageSize}}
+              <select id="page_size" name="page_size">
+                {{if and (ne $size 10) (ne $size 20) (ne $size 50) (ne $size 100)}}<option value="{{$size}}" selected>{{$size}}</option>{{end}}
+                <option value="10" {{if eq $size 10}}selected{{end}}>10</option>
+                <option value="20" {{if eq $size 20}}selected{{end}}>20</option>
+                <option value="50" {{if eq $size 50}}selected{{end}}>50</option>
+                <option value="100" {{if eq $size 100}}selected{{end}}>100</option>
+              </select>
+            </div>
+            <div class="field"><label for="from">Document date from</label><input id="from" name="from" type="date" value="{{.From}}"></div>
+            <div class="field"><label for="to">Document date to</label><input id="to" name="to" type="date" value="{{.To}}"></div>
+          </fieldset>
+        </details>
+        <details class="payable-option-section payable-column-settings" data-payable-columns hidden>
+          <summary>Columns</summary>
+          <fieldset class="payable-column-choices">
+            <legend class="sr-only">Visible columns</legend>
+            <label class="payable-column-option"><input type="checkbox" checked disabled>Supplier / Bill</label>
+            {{template "payable-column-option" (dict "Key" "date" "Label" "Document date" "Default" true)}}
+            {{template "payable-column-option" (dict "Key" "status" "Label" "Status" "Default" true)}}
+            {{template "payable-column-option" (dict "Key" "outstanding" "Label" "Outstanding" "Default" true)}}
+            {{template "payable-column-option" (dict "Key" "action" "Label" "Action" "Default" true)}}
+            <div class="payable-extra-choices">
+              {{template "payable-column-option" (dict "Key" "supplier-id" "Label" "Supplier ID")}}
+              {{template "payable-column-option" (dict "Key" "gross" "Label" "Gross")}}
+              {{template "payable-column-option" (dict "Key" "cash-paid" "Label" "Cash paid")}}
+              {{template "payable-column-option" (dict "Key" "expected-withholding" "Label" "Expected withholding")}}
+              {{template "payable-column-option" (dict "Key" "confirmed-withholding" "Label" "Confirmed withholding")}}
+              {{template "payable-column-option" (dict "Key" "outstanding-cash" "Label" "Outstanding cash")}}
+              {{template "payable-column-option" (dict "Key" "outstanding-withholding" "Label" "Outstanding withholding")}}
+            </div>
+          </fieldset>
+          <button class="button" id="reset-payable-columns" type="button">Reset columns</button>
+        </details>
+      </div>
+      <footer class="payable-options-footer">
+        <a class="button" href="{{$path}}{{if not .Error}}?sort={{.Sort}}&amp;page_size={{.PayablePagination.PageSize}}{{end}}" hx-target="#payable-results" hx-swap="outerHTML settle:0ms" hx-push-url="true">Clear filters</a>
+        <button class="button button-primary" id="apply-payable-options" type="submit">Apply</button>
+      </footer>
+    </div>
   </form>
-  <p class="small muted" aria-live="polite">{{.PayablePagination.Total}} matching approved expenses · filtered totals include every matching page · page {{.PayablePagination.Page}} of {{if .PayablePagination.TotalPages}}{{.PayablePagination.TotalPages}}{{else}}0{{end}}</p>
-  <div class="table-wrap payable-table">
-    {{if .Payables}}<table><thead><tr><th>Expense</th><th>Document date</th><th>Supplier</th><th>Status</th><th class="money">Gross THB</th><th class="money">Expected WHT THB</th><th class="money">Cash paid THB</th><th class="money">Confirmed WHT THB</th><th class="money">Outstanding cash THB</th><th class="money">Outstanding WHT THB</th><th class="money">Outstanding total THB</th><th>Actions</th></tr></thead><tbody>
-      {{range .Payables}}<tr data-expense-id="{{.ExpenseID}}"><td data-label="Expense"><a href="{{.WebURL}}"><strong>{{.ExpenseID}}</strong></a><br><a class="small" href="/expenses/{{.ExpenseID}}/payments">Allocation history</a></td><td data-label="Document date">{{.DocumentDate}}</td><td data-label="Supplier">{{.SupplierName}}<br><span class="small muted">{{.SupplierID}}</span></td><td data-label="Status"><span class="status status-{{.Status}}">{{if eq .Status "unpaid"}}○ Unpaid{{else if eq .Status "partially_paid"}}◐ Partially paid{{else}}✓ Settled{{end}}</span></td><td class="money" data-label="Gross THB">{{.Gross}}</td><td class="money" data-label="Expected withholding THB">{{.ExpectedWithholding}}</td><td class="money" data-label="Cash paid THB">{{.CashPaid}}</td><td class="money" data-label="Confirmed withholding THB">{{.ConfirmedWithholding}}</td><td class="money" data-label="Outstanding cash THB">{{.OutstandingCash}}</td><td class="money" data-label="Outstanding withholding THB">{{.OutstandingWithholding}}</td><td class="money" data-label="Outstanding total THB">{{.OutstandingTotal}}</td><td data-label="Actions"><div class="record-actions">{{if and $.Actor.CanPay (gt .OutstandingCash "0.00")}}<a class="button button-primary" href="/payments/new?kind=cash_payment&amp;expense_id={{.ExpenseID}}">Record cash</a>{{end}}{{if and $.Actor.CanPay (eq .OutstandingCash "0.00") (gt .OutstandingWithholding "0.00")}}<a class="button button-primary" href="/payments/new?kind=withholding_settlement&amp;expense_id={{.ExpenseID}}">Confirm withholding</a>{{end}}{{if eq .Status "settled"}}<span class="small muted">No settlement action</span>{{end}}</div></td></tr>{{end}}
-    </tbody></table>{{else}}<div class="empty"><h3>No matching payables</h3><p class="muted">Only approved expenses enter this ledger. Adjust the filters or approve a supplier expense first.</p></div>{{end}}
+  <p class="small muted payable-result-count" aria-live="polite">{{.PayablePagination.Total}} {{if eq .PayablePagination.Total 1}}bill{{else}}bills{{end}}{{if and (not .Error) (or .Status .From .To)}} · Filters applied{{end}}{{if gt .PayablePagination.TotalPages 1}} · page {{.PayablePagination.Page}} of {{.PayablePagination.TotalPages}}{{end}}</p>
+  {{if .Payables}}
+  <div class="table-wrap payable-ledger">
+    <table aria-label="{{if .OutstandingOnly}}Outstanding payables{{else}}Approved expense payables{{end}}. Amounts in THB.">
+      <thead><tr>
+        <th scope="col">Supplier / Bill</th>
+        <th scope="col" data-payable-column="date">Document date</th>
+        <th scope="col" data-payable-column="status">Status</th>
+        <th scope="col" class="money" data-payable-column="outstanding">Outstanding (THB)</th>
+        <th scope="col" data-payable-column="action">Action</th>
+        <th scope="col" class="payable-extra" data-payable-column="supplier-id" hidden>Supplier ID</th>
+        <th scope="col" class="money payable-extra" data-payable-column="gross" hidden>Gross</th>
+        <th scope="col" class="money payable-extra" data-payable-column="cash-paid" hidden>Cash paid</th>
+        <th scope="col" class="money payable-extra" data-payable-column="expected-withholding" hidden>Expected <abbr title="Withholding tax">WHT</abbr></th>
+        <th scope="col" class="money payable-extra" data-payable-column="confirmed-withholding" hidden>Confirmed <abbr title="Withholding tax">WHT</abbr></th>
+        <th scope="col" class="money payable-extra" data-payable-column="outstanding-cash" hidden>Outstanding cash</th>
+        <th scope="col" class="money payable-extra" data-payable-column="outstanding-withholding" hidden>Outstanding <abbr title="Withholding tax">WHT</abbr></th>
+      </tr></thead>
+      <tbody>
+        {{range .Payables}}
+        {{$bill := or .DocumentNumber .ExpenseID}}
+        {{$expenseID := .ExpenseID}}
+        <tr data-expense-id="{{.ExpenseID}}">
+          <td class="payable-bill">
+            <div class="payable-bill-identity">
+              <strong class="payable-supplier">{{.SupplierName}}</strong>
+              <a class="payable-bill-link" href="{{.WebURL}}">{{$bill}}</a>
+            </div>
+            <details class="payable-details">
+              <summary aria-label="Balance details for {{$bill}}">Balance details</summary>
+              <div class="payable-details-content">
+                <p class="payable-supplier-full">{{.SupplierName}}</p>
+                <dl class="payable-breakdown" aria-label="Balance breakdown in THB">
+                  <dt>Gross</dt><dd>{{payableAmount .Gross}}</dd>
+                  <dt>Cash paid</dt><dd>{{payableAmount .CashPaid}}</dd>
+                  <dt>Expected withholding</dt><dd>{{payableAmount .ExpectedWithholding}}</dd>
+                  <dt>Confirmed withholding</dt><dd>{{payableAmount .ConfirmedWithholding}}</dd>
+                  <dt>Outstanding cash</dt><dd>{{payableAmount .OutstandingCash}}</dd>
+                  <dt>Outstanding withholding</dt><dd>{{payableAmount .OutstandingWithholding}}</dd>
+                  <dt>Outstanding total</dt><dd><strong>{{payableAmount .OutstandingTotal}}</strong></dd>
+                </dl>
+                {{if .SupplierID}}<p class="small muted payable-supplier-id">Supplier ID {{.SupplierID}}</p>{{end}}
+                <a class="payable-history-link" href="/expenses/{{.ExpenseID}}/payments">View allocation history</a>
+              </div>
+            </details>
+          </td>
+          <td class="payable-date" data-payable-column="date"><time datetime="{{.DocumentDate}}">{{.DocumentDate}}</time></td>
+          <td class="payable-status" data-payable-column="status"><span class="status status-{{.Status}}">{{if eq .Status "unpaid"}}○ Unpaid{{else if eq .Status "partially_paid"}}◐ Partially paid{{else}}✓ Settled{{end}}</span></td>
+          <td class="money payable-outstanding" data-payable-column="outstanding">
+            <span class="payable-mobile-label">Outstanding</span>
+            <strong><span class="payable-mobile-currency">฿</span>{{payableAmount .OutstandingTotal}}</strong>
+            {{if ne .OutstandingWithholding "0.00"}}<span class="payable-outstanding-split"><span>Cash {{payableAmount .OutstandingCash}}</span><span><abbr title="Withholding tax">WHT</abbr> {{payableAmount .OutstandingWithholding}}</span></span>{{end}}
+          </td>
+          <td class="payable-action{{if not .NextActions}} payable-action-empty{{end}}" data-payable-column="action">
+            {{range .NextActions}}
+              {{if eq .Action "record_cash"}}<a class="button" href="/payments/new?kind=cash_payment&amp;expense_id={{$expenseID}}">Record cash</a>{{end}}
+              {{if eq .Action "record_withholding"}}<a class="button" href="/payments/new?kind=withholding_settlement&amp;expense_id={{$expenseID}}">Confirm withholding</a>{{end}}
+            {{else}}<span aria-hidden="true" class="muted">—</span><span class="sr-only">No settlement action</span>{{end}}
+          </td>
+          <td class="payable-extra" data-payable-column="supplier-id" hidden>{{if .SupplierID}}{{.SupplierID}}{{else}}—{{end}}</td>
+          <td class="money payable-extra" data-payable-column="gross" hidden>{{payableAmount .Gross}}</td>
+          <td class="money payable-extra" data-payable-column="cash-paid" hidden>{{payableAmount .CashPaid}}</td>
+          <td class="money payable-extra" data-payable-column="expected-withholding" hidden>{{payableAmount .ExpectedWithholding}}</td>
+          <td class="money payable-extra" data-payable-column="confirmed-withholding" hidden>{{payableAmount .ConfirmedWithholding}}</td>
+          <td class="money payable-extra" data-payable-column="outstanding-cash" hidden>{{payableAmount .OutstandingCash}}</td>
+          <td class="money payable-extra" data-payable-column="outstanding-withholding" hidden>{{payableAmount .OutstandingWithholding}}</td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
   </div>
-  <nav class="pagination" aria-label="Payable pages"><span>{{if .PrevURL}}<a class="button" rel="prev" href="{{.PrevURL}}" hx-target="#payable-results" hx-swap="outerHTML" hx-push-url="true">Previous</a>{{end}}</span><span>Page {{.PayablePagination.Page}}</span><span>{{if .NextURL}}<a class="button" rel="next" href="{{.NextURL}}" hx-target="#payable-results" hx-swap="outerHTML" hx-push-url="true">Next</a>{{end}}</span></nav>
+  {{else}}<div class="empty"><h3>No matching payables</h3><p class="muted">Adjust your filters to find approved supplier bills.</p></div>{{end}}
+  {{if gt .PayablePagination.TotalPages 1}}
+  <nav class="pagination" aria-label="Payable pages"><span>{{if .PrevURL}}<a class="button" rel="prev" href="{{.PrevURL}}" hx-target="#payable-results" hx-swap="outerHTML settle:0ms" hx-push-url="true">Previous</a>{{end}}</span><span>Page {{.PayablePagination.Page}}</span><span>{{if .NextURL}}<a class="button" rel="next" href="{{.NextURL}}" hx-target="#payable-results" hx-swap="outerHTML settle:0ms" hx-push-url="true">Next</a>{{end}}</span></nav>
+  {{end}}
 </section>{{end}}
+
+{{define "payable-column-option"}}<label class="payable-column-option"><input type="checkbox" value="{{.Key}}" data-payable-column-toggle{{if .Default}} checked{{end}}>{{.Label}}</label>{{end}}
+
 {{define "payables"}}{{template "header" (dict "Title" "Payables")}}{{template "navigation" .}}
-<div class="page-header"><div><h1>Supplier payables</h1><p class="muted">Supplier document date · approved expenses and observed settlement events. These are not bank balances.</p></div><div class="button-row">{{if .OutstandingOnly}}<a class="button" href="/payables">All payables</a>{{else}}<a class="button" href="/payables/outstanding">Outstanding only</a>{{end}}</div></div>
+<div class="page-header"><div><h1>Supplier payables</h1><p class="muted">Approved expenses and recorded settlements. These are not bank balances.</p></div><div class="button-row">{{if .OutstandingOnly}}<a class="button" href="/payables">All payables</a>{{else}}<a class="button" href="/payables/outstanding">Outstanding only</a>{{end}}</div></div>
 {{template "payable-results" .}}
 {{template "footer" .}}{{end}}

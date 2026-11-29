@@ -12,14 +12,47 @@
 {{define "navigation"}}<div class="shell">
 <nav class="nav" aria-label="Main navigation">
   <a class="brand" href="/expenses"><span class="brand-mark">K</span>Kimi</a>
-  <div class="nav-links"><a {{if eq .Section "overview"}}class="active" aria-current="page"{{end}} href="/overview">Overview</a><a {{if and (ne .Section "overview") (ne .Section "payments") (ne .Section "payables") (ne .Section "purchases") (ne .Section "sales") (ne .Section "contacts") (ne .Section "master-data") (ne .Section "exports") (ne .Section "settings")}}class="active" aria-current="page"{{end}} href="/expenses">Expenses</a>{{if .Actor.CanExport}}<a {{if eq .Section "exports"}}class="active" aria-current="page"{{end}} href="/exports">Exports</a>{{end}}<a {{if eq .Section "sales"}}class="active" aria-current="page"{{end}} href="/sales">Sales</a><a {{if eq .Section "purchases"}}class="active" aria-current="page"{{end}} href="/purchases">Purchases</a><a {{if eq .Section "payables"}}class="active" aria-current="page"{{end}} href="/payables">Payables</a><a {{if eq .Section "payments"}}class="active" aria-current="page"{{end}} href="/payments">Payments</a><a {{if eq .Section "contacts"}}class="active" aria-current="page"{{end}} href="/contacts">Contacts</a><details class="master-data-nav" {{if eq .Section "master-data"}}open{{end}}><summary {{if eq .Section "master-data"}}class="active" aria-current="page"{{end}}>Master data</summary><div><a href="/items">Items</a><a href="/projects">Projects</a><a href="/categories">Categories</a><a href="/payment-accounts">Payment accounts</a></div></details><a {{if eq .Section "settings"}}class="active" aria-current="page"{{end}} href="/settings/company">Settings</a></div>
+  {{/* Stable IDs let htmx transition active classes during boosted navigation. */}}
+  <div class="nav-links">
+    <a id="nav-overview" {{if eq .Section "overview"}}class="active" aria-current="page"{{end}} href="/overview">Overview</a>
+    <a id="nav-expenses" {{if and (ne .Section "overview") (ne .Section "payments") (ne .Section "payables") (ne .Section "purchases") (ne .Section "sales") (ne .Section "contacts") (ne .Section "master-data") (ne .Section "exports") (ne .Section "settings")}}class="active" aria-current="page"{{end}} href="/expenses">Expenses</a>
+    {{if .Actor.CanExport}}<a id="nav-exports" {{if eq .Section "exports"}}class="active" aria-current="page"{{end}} href="/exports">Exports</a>{{end}}
+    <a id="nav-sales" {{if eq .Section "sales"}}class="active" aria-current="page"{{end}} href="/sales">Sales</a>
+    <a id="nav-purchases" {{if eq .Section "purchases"}}class="active" aria-current="page"{{end}} href="/purchases">Purchases</a>
+    <a id="nav-payables" {{if eq .Section "payables"}}class="active" aria-current="page"{{end}} href="/payables">Payables</a>
+    <a id="nav-payments" {{if eq .Section "payments"}}class="active" aria-current="page"{{end}} href="/payments">Payments</a>
+    <a id="nav-contacts" {{if eq .Section "contacts"}}class="active" aria-current="page"{{end}} href="/contacts">Contacts</a>
+    <details class="master-data-nav" {{if eq .Section "master-data"}}open{{end}}>
+      <summary id="nav-master-data" {{if eq .Section "master-data"}}class="active"{{end}}>Master data</summary>
+      <div>
+        <a href="/items"{{if eq .MasterDataKind "items"}} aria-current="page"{{end}}>Items</a>
+        <a href="/projects"{{if eq .MasterDataKind "projects"}} aria-current="page"{{end}}>Projects</a>
+        <a href="/categories"{{if eq .MasterDataKind "categories"}} aria-current="page"{{end}}>Categories</a>
+        <a href="/payment-accounts"{{if eq .MasterDataKind "payment-accounts"}} aria-current="page"{{end}}>Payment accounts</a>
+      </div>
+    </details>
+    <a id="nav-settings" {{if eq .Section "settings"}}class="active" aria-current="page"{{end}} href="/settings/company">Settings</a>
+  </div>
   <div class="nav-footer">
     <div class="identity">Signed in as<br><strong>{{.Actor.UserID}}</strong><br>{{.Actor.Role}}</div>
-    <form method="post" action="/logout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="button" type="submit">Sign out</button></form>
+    <form method="post" action="/logout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="button nav-signout" type="submit">Sign out</button></form>
   </div>
 </nav>
 <main class="main">{{end}}
-{{define "footer"}}</main></div></body></html>{{end}}
+{{define "footer"}}</main></div>
+<template id="table-column-options-template">
+  <div class="table-column-toolbar">
+    <button class="button payable-options-toggle" type="button" popovertarget="">Table options</button>
+    <div class="payable-options-panel table-column-panel" popover role="dialog" hidden>
+      <header class="payable-options-header"><h3>Columns</h3><button class="button payable-options-close" type="button" popovertarget="" popovertargetaction="hide">Close</button></header>
+      <div class="payable-options-body">
+        <fieldset class="payable-column-choices"><legend class="sr-only">Visible columns</legend></fieldset>
+        <div><button class="button" type="button" data-reset-list-columns>Reset columns</button></div>
+      </div>
+    </div>
+  </div>
+</template>
+</body></html>{{end}}
 {{define "error"}}{{template "header" (dict "Title" "Error")}}{{template "navigation" .}}
 <div class="page-header"><div><h1>Unable to open record</h1><p class="muted">The record may not exist in this company, or the request was not authorized.</p></div></div>
 <div class="alert" role="alert">{{.Error}}</div><div class="button-row">{{if eq .Section "overview"}}<a class="button" href="/overview">Back to overview</a>{{else if eq .Section "exports"}}<a class="button" href="/exports">Back to exports</a>{{else if eq .Section "payments"}}<a class="button" href="/payments">Back to payments</a>{{else if eq .Section "settings"}}<a class="button" href="/settings/company">Back to settings</a>{{else if eq .Section "purchases"}}<a class="button" href="/purchases">Back to purchases</a>{{else if eq .Section "sales"}}<a class="button" href="/sales">Back to sales</a>{{else}}<a class="button" href="/expenses">Back to expenses</a><a class="button" href="/payables">Back to payables</a>{{end}}</div>
