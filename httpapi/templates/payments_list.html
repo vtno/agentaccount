@@ -6,7 +6,6 @@
     <p class="muted">{{if .PaymentActivity}}{{.PaymentActivity.CompanyLegalName}} · payment and reversal allocations on payment_date · {{.PaymentActivity.Filter.PeriodStart}} through {{.PaymentActivity.Filter.PeriodEnd}} ({{.PaymentActivity.Filter.TimeZone}}){{else}}Company {{.Actor.CompanyID}} · payment and reversal allocations{{end}}</p>
   </div>
   <div class="button-row">
-    <a class="button" href="{{if .PaymentActivity}}{{.PaymentActivity.OverviewURL}}{{else}}/overview{{end}}">Back to overview</a>
     <a class="button" href="/payables">Supplier payables</a>
   </div>
 </div>
