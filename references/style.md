@@ -66,14 +66,16 @@ These are initial tokens; verify final contrast in implementation.
 
 Use a clean, highly legible sans-serif with tabular numeric support. A system-font stack is acceptable for the MVP; if a branded font is added, verify its license and Thai glyph coverage. Use a Thai-capable fallback without changing numeric alignment.
 
-| Role | Desktop guidance | Weight and treatment |
+Set the root font size to 12px and express all component typography in rem units so the scale can change consistently.
+
+| Role | Scale on a 12px root | Weight and treatment |
 |---|---|---|
-| Page title | 32–40 px | 650–700, tight letter spacing |
-| Hero financial value | 36–56 px | 650–750, tabular numbers, responsive clamp |
-| Card title / section heading | 18–24 px | 600–650 |
-| Body / form value | 14–16 px | 400–500, comfortable line height |
-| Table / supporting label | 12–14 px | 450–600; avoid low-contrast microtype |
-| Button / status | 13–15 px | 600, concise labels |
+| Page title | 2.667–3.333rem | 650–700, tight letter spacing |
+| Hero financial value | 3–4.667rem | 650–750, tabular numbers, responsive clamp |
+| Card title / section heading | 1.5–2rem | 600–650 |
+| Body / form value | 1–1.333rem | 400–500, comfortable line height |
+| Table / supporting label | 1–1.167rem | 450–600; avoid low-contrast microtype |
+| Button / status | 1–1.25rem | 600, concise labels |
 
 - Use tabular lining numerals for tables, totals, quantities, tax, and payments.
 - Align monetary decimals consistently and show `THB` or an approved `฿` treatment unambiguously.
@@ -106,7 +108,7 @@ Use a clean, highly legible sans-serif with tabular numeric support. A system-fo
 - **Dark action:** charcoal fill and white text for major navigation/action bars, echoing the reference.
 - **Destructive:** restrained danger treatment; never lime. Confirmation states use explicit wording such as “Void invoice.”
 - Inputs have 12–16 px radii rather than fully pill-shaped multi-line fields. Labels remain visible; placeholders are examples, not labels.
-- Minimum interactive target is 44 × 44 CSS px, with clear hover, active, focus-visible, disabled, loading, and error states.
+- Desktop inputs and controls use a compact 36 × 36 CSS px minimum; mobile/touch controls retain a 44 × 44 CSS px minimum. All have clear hover, active, focus-visible, disabled, loading, and error states.
 
 ### Cards and summary values
 

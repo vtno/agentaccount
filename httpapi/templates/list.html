@@ -1,0 +1,31 @@
+{{define "list"}}{{template "header" (dict "Title" "Expenses")}}{{template "navigation" .}}
+<div class="page-header">
+  <div><h1>Expenses</h1><p class="muted">Supplier document date · approved totals exclude drafts, submitted, and rejected records.</p></div>
+  {{if .Actor.CanPrepare}}<a class="button button-primary" href="/expenses/new">Add expense manually</a>{{end}}
+</div>
+{{if .Error}}<div class="alert" role="alert">{{.Error}}</div>{{end}}
+<section class="card" id="expense-results">
+  <h2>Find expenses</h2>
+  <form class="filters search-bar" method="get" action="/expenses">
+    <div class="search-field"><label class="sr-only" for="q">Search expenses</label><input id="q" name="q" value="{{.Query}}" placeholder="Search number or reference..."></div>
+    <button class="button button-dark search-submit" type="submit">Search</button>
+    {{template "dropdown-sort" .}}
+    <details class="dropdown filter-menu"><summary class="button dropdown-summary">Filters</summary><div class="dropdown-panel card filter-panel">
+      <div class="field"><label for="party">Party ID or exact legal name</label><input id="party" name="party" value="{{.Party}}"></div>
+      <div class="field"><label for="project">Project</label><input id="project" name="project" value="{{.Project}}"></div>
+      <div class="field"><label for="status">Status</label><select id="status" name="status"><option value="">All statuses</option><option value="draft" {{if eq .Status "draft"}}selected{{end}}>Draft</option><option value="submitted" {{if eq .Status "submitted"}}selected{{end}}>Submitted</option><option value="approved" {{if eq .Status "approved"}}selected{{end}}>Approved</option><option value="rejected" {{if eq .Status "rejected"}}selected{{end}}>Rejected</option></select></div>
+      <div class="field"><label for="from">From</label><input id="from" name="from" type="date" value="{{.From}}"></div>
+      <div class="field"><label for="to">To</label><input id="to" name="to" type="date" value="{{.To}}"></div>
+      <div class="field"><label for="page_size">Rows per page</label><select id="page_size" name="page_size"><option {{if eq .Pagination.PageSize 20}}selected{{end}}>20</option><option {{if eq .Pagination.PageSize 50}}selected{{end}}>50</option><option {{if eq .Pagination.PageSize 100}}selected{{end}}>100</option></select></div>
+      <div class="button-row filter-actions"><button class="button button-primary" type="submit">Apply filters</button><a class="button" href="/expenses">Clear</a></div>
+    </div></details>
+  </form>
+  <p class="small muted" aria-live="polite">{{.Pagination.Total}} matching expenses · page {{.Pagination.Page}} of {{if .Pagination.TotalPages}}{{.Pagination.TotalPages}}{{else}}0{{end}}</p>
+  <div class="table-wrap">
+    {{if .Expenses}}<table><thead><tr><th>Supplier document</th><th>Date</th><th>Supplier / project</th><th>Status</th><th class="money">Gross THB</th><th class="money">Withholding THB</th></tr></thead><tbody>
+      {{range .Expenses}}<tr><td><a href="{{.WebURL}}"><strong>{{.ID}}</strong></a></td><td>{{.DocumentDate}}</td><td>{{.Supplier.LegalName}}{{if .Project}}<br><span class="small muted">{{.Project}}</span>{{end}}</td><td><span class="status status-{{.Status}}">{{.Status}}</span></td><td class="money">{{.Totals.Gross}}</td><td class="money">{{.Totals.Withholding}}</td></tr>{{end}}
+    </tbody></table>{{else}}<div class="empty"><h3>No matching expenses</h3><p class="muted">Adjust the filters or enter a supplier bill manually.</p>{{if .Actor.CanPrepare}}<a class="button button-primary" href="/expenses/new">Create expense</a>{{end}}</div>{{end}}
+  </div>
+  <nav class="pagination" aria-label="Expense pages"><span>{{if .PrevURL}}<a class="button" rel="prev" href="{{.PrevURL}}">Previous</a>{{end}}</span><span>Page {{.Pagination.Page}}</span><span>{{if .NextURL}}<a class="button" rel="next" href="{{.NextURL}}">Next</a>{{end}}</span></nav>
+</section>
+{{template "footer" .}}{{end}}

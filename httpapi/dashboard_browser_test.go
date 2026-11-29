@@ -1,0 +1,186 @@
+package httpapi_test
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/chromedp/chromedp"
+)
+
+func TestRealBrowserDashboardWorkflowHTMXDrilldownsRolesAndMobile(t *testing.T) {
+	handler := testServer(t)
+	_, _ = seedHTTPDashboardScenario(t, handler)
+
+	htmxFilterRequests := make(chan string, 4)
+	paymentHTMXRequests := make(chan string, 4)
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.Method == http.MethodGet && request.URL.Path == "/overview" && request.Header.Get("HX-Target") == "dashboard-content" {
+			htmxFilterRequests <- request.URL.Query().Get("date_basis")
+		}
+		if request.Method == http.MethodGet && request.URL.Path == "/payments" && request.Header.Get("HX-Target") == "payment-activity-content" {
+			paymentHTMXRequests <- request.URL.Query().Get("direction")
+		}
+		handler.ServeHTTP(writer, request)
+	}))
+	t.Cleanup(server.Close)
+
+	_, run := newPurchaseDraftBrowser(t)
+	login := func(identity string) {
+		t.Helper()
+		run(chromedp.Navigate(server.URL+"/login"), chromedp.WaitVisible("#identity"), chromedp.SetValue("#identity", identity),
+			chromedp.Click("button[type=submit]"), chromedp.WaitVisible("#expense-results"))
+	}
+
+	login("demo-owner")
+	run(
+		chromedp.Evaluate(`window.cspViolations = []; document.addEventListener('securitypolicyviolation', e => window.cspViolations.push(e.violatedDirective))`, nil),
+		chromedp.Click(`.nav-links a[href="/overview"]`),
+		chromedp.WaitVisible("#dashboard-content"),
+		chromedp.WaitVisible("#metric-commitments"),
+		chromedp.WaitVisible("#queue-exports"),
+	)
+
+	var overviewCheck struct {
+		AccentCount     int      `json:"accent_count"`
+		OverviewActive  bool     `json:"overview_active"`
+		ExpensesActive  bool     `json:"expenses_active"`
+		TrendBars       int      `json:"trend_bars"`
+		CSPViolations   []string `json:"csp_violations"`
+		CommitmentsText string   `json:"commitments_text"`
+		NetCashText     string   `json:"net_cash_text"`
+	}
+	run(chromedp.Evaluate(`({
+		accent_count: document.querySelectorAll('.metric-accent').length,
+		overview_active: document.querySelector('.nav-links a[href="/overview"]').classList.contains('active'),
+		expenses_active: document.querySelector('.nav-links a[href="/expenses"]').classList.contains('active'),
+		trend_bars: document.querySelectorAll('#dashboard-trend svg.trend-bar').length,
+		csp_violations: window.cspViolations || [],
+		commitments_text: document.querySelector('#metric-commitments').innerText,
+		net_cash_text: document.querySelector('#metric-net-cash').innerText
+	})`, &overviewCheck))
+
+	if overviewCheck.AccentCount != 1 || !overviewCheck.OverviewActive || overviewCheck.ExpensesActive ||
+		overviewCheck.TrendBars == 0 || len(overviewCheck.CSPViolations) != 0 ||
+		!strings.Contains(overviewCheck.CommitmentsText, "Excluded from approved expenses") ||
+		!strings.Contains(overviewCheck.NetCashText, "Not a bank balance") {
+		t.Fatalf("overview check failed: %+v", overviewCheck)
+	}
+
+	// HTMX filter swap preserves focus/page and pushes URL cleanly.
+	run(
+		chromedp.Poll(`document.readyState === 'complete' && typeof htmx !== 'undefined' && !!document.querySelector('#dashboard-filters')?.['htmx-internal-data'] && document.querySelectorAll('.htmx-request').length === 0`, nil, chromedp.WithPollingTimeout(0)),
+		chromedp.SetValue("#dashboard-from", "2026-11-17"),
+		chromedp.SetValue("#dashboard-to", "2026-11-17"),
+		chromedp.SetValue("#dashboard-date-basis", "tax_date"),
+		chromedp.Click("#apply-dashboard-filters"),
+		chromedp.ActionFunc(func(ctx context.Context) error {
+			select {
+			case basis := <-htmxFilterRequests:
+				if basis != "tax_date" {
+					return fmt.Errorf("htmx date_basis = %q", basis)
+				}
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}),
+		chromedp.Poll(`window.location.search.includes('date_basis=tax_date')`, nil),
+		chromedp.WaitVisible("#dashboard-meaning"),
+	)
+	var pushedURL, salesText string
+	run(chromedp.Location(&pushedURL), chromedp.Text("#metric-issued-sales", &salesText))
+	if !strings.Contains(pushedURL, "date_basis=tax_date") || !strings.Contains(salesText, "1 CN") {
+		t.Fatalf("htmx filtered dashboard url=%q sales=%q", pushedURL, salesText)
+	}
+
+	// Native fallback works identically without JS interception.
+	run(
+		chromedp.Navigate(server.URL+"/overview?from=2026-11-01&to=2026-11-30&date_basis=document_date&time_zone=Asia/Bangkok"),
+		chromedp.Poll(`document.readyState === 'complete'`, nil, chromedp.WithPollingTimeout(0)),
+		chromedp.WaitVisible("#dashboard-content"),
+	)
+	run(chromedp.Text("#metric-issued-sales", &salesText))
+	if !strings.Contains(salesText, "1 inv / 1 CN") {
+		t.Fatalf("native filtered sales = %q", salesText)
+	}
+
+	// Click-through from dashboard measures lands on the underlying filtered records.
+	run(chromedp.Click("#metric-issued-sales a.metric-link"), chromedp.Poll(`window.location.pathname === '/sales'`, nil), chromedp.WaitVisible(".table-wrap"))
+	var drillLocation, salesTableText string
+	run(chromedp.Location(&drillLocation), chromedp.Text("#sales-results", &salesTableText))
+	if !strings.Contains(drillLocation, "/sales?") || !strings.Contains(drillLocation, "scope=recognized") || !strings.Contains(drillLocation, "status=issued") {
+		t.Fatalf("sales drilldown location = %q", drillLocation)
+	}
+	if !strings.Contains(salesTableText, "892.50") || !strings.Contains(salesTableText, "1160.00") || !strings.Contains(salesTableText, "-267.50") {
+		t.Fatalf("sales drilldown missing invoice+CN signed totals: %q", salesTableText)
+	}
+
+	run(chromedp.Navigate(server.URL+"/overview?from=2026-11-01&to=2026-11-30"), chromedp.Poll(`document.readyState === 'complete'`, nil, chromedp.WithPollingTimeout(0)), chromedp.WaitVisible("#metric-net-cash"))
+	run(chromedp.Click("#metric-net-cash a.metric-link"), chromedp.Poll(`window.location.pathname === '/payments'`, nil), chromedp.WaitVisible("#payment-activity-results"))
+	var paymentsText string
+	run(chromedp.Location(&drillLocation), chromedp.Text("#payment-activity-results", &paymentsText))
+	if !strings.Contains(drillLocation, "/payments?") || !strings.Contains(paymentsText, "200.00") || !strings.Contains(paymentsText, "100.00") {
+		t.Fatalf("payments drilldown url=%q text=%q", drillLocation, paymentsText)
+	}
+	run(
+		chromedp.Poll(`document.readyState === 'complete' && typeof htmx !== 'undefined' && !!document.querySelector('#payment-activity-filters')?.['htmx-internal-data'] && document.querySelectorAll('.htmx-request').length === 0`, nil, chromedp.WithPollingTimeout(0)),
+		chromedp.SetValue(`#pay-direction`, "incoming"),
+		chromedp.Click("#apply-payment-activity-filters"),
+		chromedp.ActionFunc(func(ctx context.Context) error {
+			select {
+			case dir := <-paymentHTMXRequests:
+				if dir != "incoming" {
+					return fmt.Errorf("htmx payment direction = %q", dir)
+				}
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}),
+		chromedp.Poll(`window.location.search.includes('direction=incoming') && document.querySelectorAll('.htmx-request').length === 0 && !document.querySelector('#payment-activity-content').classList.contains('htmx-swapping') && !!document.querySelector('#payment-activity-results') && document.querySelector('#payment-activity-results').innerText.includes('Allocations and reversals (1)')`, nil, chromedp.WithPollingTimeout(0)),
+	)
+	run(chromedp.Text("#payment-activity-results", &paymentsText))
+	if !strings.Contains(paymentsText, "200.00") || strings.Contains(paymentsText, "OUT-DASH-001") {
+		t.Fatalf("filtered incoming payments = %q", paymentsText)
+	}
+
+	run(chromedp.Navigate(server.URL+"/overview?from=2026-11-01&to=2026-11-30"), chromedp.Poll(`document.readyState === 'complete'`, nil, chromedp.WithPollingTimeout(0)), chromedp.WaitVisible("#metric-payables"))
+	run(chromedp.Click("#metric-payables a.metric-link"), chromedp.Poll(`window.location.pathname === '/payables/outstanding'`, nil), chromedp.WaitVisible("#payable-results"))
+	run(chromedp.Location(&drillLocation))
+	if !strings.Contains(drillLocation, "/payables/outstanding") {
+		t.Fatalf("payables drilldown location = %q", drillLocation)
+	}
+
+	// Mobile viewport responsiveness: zero horizontal overflow and >=44px interactive touch targets.
+	run(chromedp.Navigate(server.URL+"/overview?from=2026-11-01&to=2026-11-30"), chromedp.WaitVisible("#dashboard-content"), chromedp.EmulateViewport(390, 844))
+	var mobileIssues struct {
+		Overflow bool     `json:"overflow"`
+		Width    int      `json:"scroll_width"`
+		TooSmall []string `json:"too_small"`
+	}
+	run(chromedp.Evaluate(`({
+		overflow: document.documentElement.scrollWidth > window.innerWidth,
+		scroll_width: document.documentElement.scrollWidth,
+		too_small: Array.from(document.querySelectorAll('button,input:not([type=hidden]):not([type=radio]):not([type=checkbox]),select,textarea,.nav-links a,#dashboard-content a'))
+			.filter(el => el.getBoundingClientRect().width > 0 && el.getBoundingClientRect().height > 0)
+			.filter(el => el.getBoundingClientRect().width < 44 || el.getBoundingClientRect().height < 44)
+			.map(el => el.id || el.textContent.trim() || el.tagName)
+	})`, &mobileIssues))
+	if mobileIssues.Overflow || len(mobileIssues.TooSmall) != 0 {
+		t.Fatalf("mobile layout issues: %+v", mobileIssues)
+	}
+
+	// Sign out and confirm preparer does not see Recent exports queue.
+	run(chromedp.Click(".nav-footer button[type=submit]"), chromedp.WaitVisible("#identity"))
+	login("demo-preparer")
+	run(chromedp.Click(`.nav-links a[href="/overview"]`), chromedp.Poll(`window.location.pathname === '/overview'`, nil), chromedp.WaitVisible("#dashboard-content"))
+	var exportQueueCount int
+	run(chromedp.Evaluate(`document.querySelectorAll('#queue-exports').length`, &exportQueueCount))
+	if exportQueueCount != 0 {
+		t.Fatalf("preparer saw %d export queues", exportQueueCount)
+	}
+}

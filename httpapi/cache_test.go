@@ -1,0 +1,37 @@
+package httpapi_test
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+func TestResponsesAndHTMXConfigurationDisableCaching(t *testing.T) {
+	handler := testServer(t)
+	for _, path := range []string{"/healthz", "/login", "/static/app.css", "/static/app.js"} {
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
+		if response.Code != http.StatusOK {
+			t.Fatalf("GET %s status = %d, want 200", path, response.Code)
+		}
+		if cache := response.Header().Get("Cache-Control"); cache != "no-store, max-age=0" {
+			t.Fatalf("GET %s Cache-Control = %q", path, cache)
+		}
+		if pragma := response.Header().Get("Pragma"); pragma != "no-cache" {
+			t.Fatalf("GET %s Pragma = %q", path, pragma)
+		}
+	}
+
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/static/app.js", nil))
+	for _, setting := range []string{
+		"htmx.config.getCacheBusterParam = true",
+		"htmx.config.historyCacheSize = 0",
+		"htmx.config.refreshOnHistoryMiss = true",
+	} {
+		if !strings.Contains(response.Body.String(), setting) {
+			t.Errorf("app.js missing %q", setting)
+		}
+	}
+}

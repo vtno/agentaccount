@@ -26,13 +26,14 @@ go.mod
 money/                  # Exact monetary and quantity values
 tax/                    # VAT, withholding, tax treatments, rounding inputs
 party/                  # Company, customer, supplier, membership identity
+masterdata/             # Items, projects, categories, payment accounts
 document/               # Shared document model, lines, snapshots, relationships
 sales/                  # Quotations, invoices, receipts, sales adjustments
 purchase/               # Purchase orders and goods receiving
 expense/                # Supplier bills, categories, approval, OCR review
 payment/                # Payments, allocations, settlement, reversals
 accounting/             # Global registry, cross-domain workflows, reporting queries
-cmd/kimi-accounting/
+cmd/agentaccount/
   main.go
 ```
 
@@ -45,6 +46,7 @@ Add adapter packages such as `sqlite`, `httpapi`, `agent`, `pdf`, `xlsxexport`, 
 | `money` | `Money`, `Quantity`, exact arithmetic, minor-unit conversion | Nothing |
 | `tax` | Tax treatments/rates, VAT and withholding calculations, rounding policy | `money` |
 | `party` | Company/contact identity, roles, addresses, payment terms | Nothing |
+| `masterdata` | Reusable items, projects, expense categories, payment accounts | `money`, `tax`, `party` |
 | `document` | Document identity/type/status, lines, totals, snapshots, numbering rules, typed relationships, evidence references | `money`, `tax`, `party` |
 | `sales` | Quotation/invoice/receipt behavior, conversion, sales adjustments | `document`, `money`, `tax`, `party` |
 | `purchase` | Purchase-order behavior and receiving quantities | `document`, `money`, `tax`, `party` |

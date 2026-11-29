@@ -22,7 +22,7 @@ Both interfaces call the same authorization and business operations defined in [
 | Concern | Selection | Reason |
 |---|---|---|
 | Application language | Go | One language for domain logic, server, CLI, tests, PDF/XLSX coordination, and adapters. |
-| Executable | One `accounting` binary with `serve` and CLI commands | Simple installation and one versioned artifact. |
+| Executable | One `agentaccount` binary with `serve` and CLI commands | Simple installation and one versioned artifact. |
 | Agent interface | Go CLI acting as a thin HTTP client | Consistent local/remote authentication and behavior; no second persistence path. |
 | HTTP server | Go `net/http` | Standard library, explicit behavior, minimal framework overhead. |
 | Server rendering | Go `html/template` | Automatic contextual escaping, no template generator, no frontend build. |
@@ -32,7 +32,8 @@ Both interfaces call the same authorization and business operations defined in [
 | Persistence | SQLite through `database/sql` | Suitable for the single-company MVP and simple file-based deployment. |
 | JSON API | Versioned `/api/v1` endpoints | Stable CLI/agent integration and transport isolation. |
 | XLSX | Mature pure-Go workbook library behind an export adapter | One accountant workbook following the self-contained worksheet schema in `data.md`; no CSV exporter. |
-| PDF/OCR | Go adapter packages behind domain ports | Replaceable libraries/providers without affecting business logic. |
+| PDF | `go-pdf/fpdf` behind an adapter port | Pure-Go PDF generation with embedded TTF fonts preserves the static binary and multilingual output without a browser or external runtime process. |
+| OCR | Go adapter packages behind domain ports | Replaceable providers without affecting business logic. |
 | Tests | `go test ./...` | One normal command for unit, architecture, integration, and CLI/API tests. |
 
 Use the standard library first. Add a dependency only for a demonstrated need, pin it through `go.mod`/`go.sum`, and record why it is necessary. Vendor the browser htmx asset at a fixed version with its license; do not depend on a CDN for normal operation.
@@ -42,15 +43,15 @@ Use the standard library first. Add a dependency only for a demonstrated need, p
 Build and run the application with:
 
 ```sh
-go build -o accounting ./cmd/kimi-accounting
-./accounting serve
+go build -o agentaccount ./cmd/agentaccount
+./agentaccount serve
 ```
 
 The same executable provides agent commands:
 
 ```sh
-accounting invoice get INV-123 --output json
-accounting export create --from 2026-11-01 --to 2026-11-30 --output json
+agentaccount invoice get INV-123 --output json
+agentaccount export create --from 2026-11-01 --to 2026-11-30 --output json
 ```
 
 The server and CLI may be built from one `main` package. `main` selects a subcommand, constructs only the required dependencies, and delegates to the CLI or HTTP adapter.
@@ -68,11 +69,11 @@ The CLI is non-interactive and JSON-first. It is not a terminal UI and agents ne
 Example commands:
 
 ```sh
-accounting invoice create --input draft.json --output json
-accounting invoice preview-totals --input draft.json --output json
-accounting invoice issue INV-123 --idempotency-key KEY --output json
-accounting expense approve EXP-123 --output json
-accounting export create --from 2026-11-01 --to 2026-11-30 --output json
+agentaccount invoice create --input draft.json --output json
+agentaccount invoice preview-totals --input draft.json --output json
+agentaccount invoice issue INV-123 --idempotency-key KEY --output json
+agentaccount expense approve EXP-123 --output json
+agentaccount export create --from 2026-11-01 --to 2026-11-30 --output json
 ```
 
 Requirements:
@@ -144,7 +145,7 @@ The normal verification commands are:
 
 ```sh
 go test ./...
-go build -o accounting ./cmd/kimi-accounting
+go build -o agentaccount ./cmd/agentaccount
 ```
 
 The test suite includes:
