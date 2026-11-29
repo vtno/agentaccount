@@ -81,6 +81,21 @@ func TestRealBrowserDashboardWorkflowHTMXDrilldownsRolesAndMobile(t *testing.T) 
 		t.Fatalf("overview check failed: %+v", overviewCheck)
 	}
 
+	run(chromedp.Click("#dashboard-trend .table-column-toolbar > button"),
+		chromedp.Click(`#dashboard-trend input[value="Issued sales THB"]`))
+	var tableOptionsWork bool
+	run(chromedp.Evaluate(`(() => {
+		const table = document.querySelector('#dashboard-trend table');
+		return !!document.querySelector('#dashboard-trend > .table-card-header > h2 + .table-column-toolbar') &&
+			table.tHead.rows[0].cells[0].matches('[data-table-date]') &&
+			getComputedStyle(table.tBodies[0].rows[0].cells[0]).whiteSpace === 'nowrap' &&
+			table.tHead.rows[0].cells[2].hidden && table.tBodies[0].rows[0].cells[2].hidden;
+	})()`, &tableOptionsWork))
+	if !tableOptionsWork {
+		t.Fatal("table options did not hide the selected column or preserve the date column")
+	}
+	run(chromedp.Click("#dashboard-trend [data-reset-list-columns]"), chromedp.Click("#dashboard-trend .payable-options-close"))
+
 	// HTMX filter swap preserves focus/page and pushes URL cleanly.
 	run(
 		chromedp.Poll(`document.readyState === 'complete' && typeof htmx !== 'undefined' && !!document.querySelector('#dashboard-filters')?.['htmx-internal-data'] && document.querySelectorAll('.htmx-request').length === 0`, nil, chromedp.WithPollingTimeout(0)),

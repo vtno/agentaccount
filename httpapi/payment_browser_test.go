@@ -150,7 +150,7 @@ func TestRealBrowserSupplierPaymentWorkflow(t *testing.T) {
 		return {columns: Array.from(ledger.querySelectorAll('th:not([hidden])'), header => header.textContent.trim()).join('|'),
 			fits: ledger.scrollWidth <= ledger.clientWidth};
 	})()`, &defaultTable))
-	if defaultTable.Columns != "Supplier / Bill|Document date|Status|Outstanding (THB)|Action" || !defaultTable.Fits {
+	if defaultTable.Columns != "Document date|Supplier / Bill|Status|Outstanding (THB)|Action" || !defaultTable.Fits {
 		t.Fatalf("default payable table = %+v", defaultTable)
 	}
 	run(chromedp.Click("#payable-options-toggle"), chromedp.WaitVisible("#payable-options"),

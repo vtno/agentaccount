@@ -39,7 +39,20 @@
   </div>
 </nav>
 <main class="main">{{end}}
-{{define "footer"}}</main></div></body></html>{{end}}
+{{define "footer"}}</main></div>
+<template id="table-column-options-template">
+  <div class="table-column-toolbar">
+    <button class="button payable-options-toggle" type="button" popovertarget="">Table options</button>
+    <div class="payable-options-panel table-column-panel" popover role="dialog" hidden>
+      <header class="payable-options-header"><h3>Columns</h3><button class="button payable-options-close" type="button" popovertarget="" popovertargetaction="hide">Close</button></header>
+      <div class="payable-options-body">
+        <fieldset class="payable-column-choices"><legend class="sr-only">Visible columns</legend></fieldset>
+        <div><button class="button" type="button" data-reset-list-columns>Reset columns</button></div>
+      </div>
+    </div>
+  </div>
+</template>
+</body></html>{{end}}
 {{define "error"}}{{template "header" (dict "Title" "Error")}}{{template "navigation" .}}
 <div class="page-header"><div><h1>Unable to open record</h1><p class="muted">The record may not exist in this company, or the request was not authorized.</p></div></div>
 <div class="alert" role="alert">{{.Error}}</div><div class="button-row">{{if eq .Section "overview"}}<a class="button" href="/overview">Back to overview</a>{{else if eq .Section "exports"}}<a class="button" href="/exports">Back to exports</a>{{else if eq .Section "payments"}}<a class="button" href="/payments">Back to payments</a>{{else if eq .Section "settings"}}<a class="button" href="/settings/company">Back to settings</a>{{else if eq .Section "purchases"}}<a class="button" href="/purchases">Back to purchases</a>{{else if eq .Section "sales"}}<a class="button" href="/sales">Back to sales</a>{{else}}<a class="button" href="/expenses">Back to expenses</a><a class="button" href="/payables">Back to payables</a>{{end}}</div>

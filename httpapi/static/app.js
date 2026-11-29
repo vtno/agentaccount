@@ -11,6 +11,10 @@ htmx.onLoad(element => {
   if (!panel?.hidden || !table) return;
 
   const key = "kimi:list-columns:" + JSON.stringify([list.dataset.tableCompany, list.dataset.tableUser, list.dataset.listTable]);
+  configureTableColumns(panel, table, key);
+});
+
+function configureTableColumns(panel, table, key) {
   let saved;
   try {
     saved = JSON.parse(localStorage.getItem(key));
@@ -18,8 +22,11 @@ htmx.onLoad(element => {
     // Use the defaults when storage is unavailable.
   }
   const fields = panel.querySelector("fieldset");
-  const rows = Array.from(table.tBodies[0].rows);
-  const columns = Array.from(table.tHead.rows[0].cells).slice(1).map((header, index) => {
+  const headers = Array.from(table.tHead.rows[0].cells);
+  const rows = Array.from(table.tBodies).flatMap(body => Array.from(body.rows));
+  const fullRows = rows.filter(row => row.cells.length === headers.length);
+  const spanningRows = rows.filter(row => row.cells.length === 1 && row.cells[0].colSpan === headers.length);
+  const columns = headers.slice(1).map((header, index) => {
     const label = document.createElement("label");
     label.className = "payable-column-option";
     const input = document.createElement("input");
@@ -29,17 +36,20 @@ htmx.onLoad(element => {
     input.checked = Array.isArray(saved) ? saved.includes(input.value) : input.defaultChecked;
     label.append(input, input.value);
     fields.append(label);
-    return {input, cells: [header, ...rows.map(row => row.cells[index + 1])]};
+    return {input, cells: [header, ...fullRows.map(row => row.cells[index + 1])]};
   });
   const apply = () => {
     for (const {input, cells} of columns) {
       for (const cell of cells) cell.hidden = !input.checked;
     }
+    const visible = columns.filter(({input}) => input.checked);
+    for (const row of spanningRows) row.cells[0].colSpan = visible.length + 1;
+    return visible.map(({input}) => input.value);
   };
   const save = () => {
-    apply();
+    const visible = apply();
     try {
-      localStorage.setItem(key, JSON.stringify(columns.filter(({input}) => input.checked).map(({input}) => input.value)));
+      localStorage.setItem(key, JSON.stringify(visible));
     } catch {
       // The current selection still applies to the visible table.
     }
@@ -51,7 +61,7 @@ htmx.onLoad(element => {
   });
   apply();
   panel.hidden = false;
-});
+}
 
 htmx.onLoad(element => {
   const results = element.matches("#payable-results") ? element : element.querySelector("#payable-results");
@@ -100,6 +110,63 @@ htmx.onLoad(element => {
   });
   settings.hidden = false;
 });
+
+let tableOptionsCount = 0;
+htmx.onLoad(element => {
+  const tables = element.matches("table") ? [element] : element.querySelectorAll("table");
+  for (const table of tables) {
+    if (table.hasAttribute("data-table-enhanced") || table.tHead?.rows.length !== 1) continue;
+    const headers = Array.from(table.tHead.rows[0].cells);
+    const rows = Array.from(table.tBodies).flatMap(body => Array.from(body.rows));
+    if (headers.some(cell => cell.colSpan !== 1 || cell.rowSpan !== 1) ||
+        rows.some(row => row.cells.length !== headers.length &&
+          !(row.cells.length === 1 && row.cells[0].colSpan === headers.length))) continue;
+
+    table.setAttribute("data-table-enhanced", "");
+    if (headers.length > 1 && !table.closest("[data-table-summary], .list-table, .payable-ledger")) {
+      const toolbar = document.getElementById("table-column-options-template").content.cloneNode(true);
+      const button = toolbar.querySelector("button[popovertarget]");
+      const panel = toolbar.querySelector("[popover]");
+      panel.id = "table-column-options-" + ++tableOptionsCount;
+      button.setAttribute("popovertarget", panel.id);
+      const close = panel.querySelector("[popovertargetaction]");
+      close.setAttribute("popovertarget", panel.id);
+      const heading = panel.querySelector("h3");
+      heading.id = panel.id + "-title";
+      panel.setAttribute("aria-labelledby", heading.id);
+      const wrapper = table.closest(".table-wrap");
+      const section = table.closest("section");
+      const identity = table.id || section?.id || section?.querySelector("h2, h3")?.textContent.trim();
+      const card = table.closest(".card");
+      const cardHeading = card?.querySelector(":scope > h2, :scope > h3");
+      const cardTables = Array.from(card?.querySelectorAll("table:not([data-table-summary])") || [])
+        .filter(candidate => candidate.closest(".card") === card);
+      if (cardHeading && cardTables.length === 1 && table.closest("details") === cardHeading.closest("details") &&
+          !card.querySelector(".search-bar")) {
+        const header = document.createElement("div");
+        header.className = "table-card-header";
+        cardHeading.before(header);
+        header.append(cardHeading, toolbar);
+      } else {
+        (wrapper || table).before(toolbar);
+      }
+      const key = "kimi:table-columns:" + JSON.stringify([location.pathname, identity, headers.map(cell => cell.textContent.trim())]);
+      configureTableColumns(panel, table, key);
+    }
+
+    const dateIndex = headers.findIndex(cell =>
+      /^(?:date(?: \/ method)?|document date|due date|effective dates|allocated at|period(?: & basis)?)$/i.test(cell.textContent.trim()));
+    if (dateIndex === -1) continue;
+    headers[0].setAttribute("data-table-primary", "");
+    for (const row of [table.tHead.rows[0], ...rows]) {
+      if (row.cells.length !== headers.length) continue;
+      const date = row.cells[dateIndex];
+      date.setAttribute("data-table-date", "");
+      if (dateIndex > 0) row.prepend(date);
+    }
+  }
+});
+
 
 document.addEventListener("submit", event => {
   if (event.submitter?.id === "apply-payable-options") {

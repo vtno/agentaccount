@@ -70,9 +70,9 @@
         {{range .PaymentActivity.Items}}
         <tr>
           <td data-label="Date">{{.PaymentDate}}</td>
-          <td data-label="Payment"><a href="{{.WebURL}}"><strong>{{.PaymentID}}</strong></a>{{if .ReversedPaymentID}}<br><span class="small muted">Reverses {{.ReversedPaymentID}}</span>{{end}}</td>
+          <td class="payment-activity-detail" data-label="Payment"><a href="{{.WebURL}}"><strong>{{.PaymentID}}</strong></a>{{if .ReversedPaymentID}}<br><span class="small muted">Reverses {{.ReversedPaymentID}}</span>{{end}}</td>
           <td data-label="Direction">{{.Direction}}{{if .Method}}<br><span class="small muted">{{.Method}}</span>{{end}}</td>
-          <td data-label="Document"><a href="{{.DocumentWebURL}}">{{.DocumentNumber}}</a><br><span class="small muted">{{.DocumentType}}</span></td>
+          <td class="payment-activity-detail" data-label="Document"><a href="{{.DocumentWebURL}}">{{.DocumentNumber}}</a><br><span class="small muted">{{.DocumentType}}</span></td>
           <td data-label="Reference">{{if .PaymentReference}}{{.PaymentReference}}{{else}}—{{end}}</td>
           <td class="money" data-label="Cash THB">{{.Cash}}</td>
           <td class="money" data-label="Withholding THB">{{.Withholding}}</td>

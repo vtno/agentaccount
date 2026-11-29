@@ -110,7 +110,7 @@ p { margin: 0 0 var(--space-3); }
 .summary .metric { font-size: clamp(1.5rem, 1.8vw, 2.05rem); }
 .metric-accent { background: var(--color-dark-surface); color: var(--color-on-dark); }
 .metric-accent .muted { color: #d9ddd5; }
-.filters.search-bar { display: flex; gap: var(--space-3); align-items: center; margin-bottom: 20px; padding: var(--space-2); border: 1px solid var(--color-border); border-radius: var(--radius-pill); background: var(--color-surface-subtle); }
+.filters.search-bar { display: flex; gap: var(--space-3); align-items: center; margin-bottom: 20px; padding: var(--space-2); border: 1px solid var(--color-border); border-radius: var(--radius-pill); background: var(--color-surface); }
 .search-field { flex: 1 1 auto; min-width: 180px; }
 .search-field input { border: 0; background: transparent; }
 .search-field input:focus-visible { outline-offset: 0; }
@@ -155,7 +155,8 @@ textarea { min-height: 72px; resize: vertical; }
 table { width: 100%; border-collapse: collapse; font-size: 1.167rem; }
 th { color: var(--color-ink-muted); font-size: 1rem; text-align: left; padding: 10px; background: var(--color-surface-subtle); }
 td { padding: 12px 10px; border-bottom: 1px solid var(--color-border); vertical-align: top; }
-.table-wrap a { min-height: 36px; display: inline-flex; align-items: center; }
+.payment-activity-detail { vertical-align: top; }
+.table-wrap a { display: inline-flex; align-items: center; }
 .money, .number { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 th.money, th.number { white-space: normal; }
 .status { display: inline-block; border-radius: var(--radius-pill); padding: 4px 10px; font-size: 1rem; font-weight: 700; background: #ecefe8; }
@@ -286,8 +287,8 @@ form[data-pending-form][data-pending="true"] .button { cursor: wait; opacity: .6
 @media (width > 700px) {
   .list-table th:not([data-expand-column]) { width: 1%; white-space: nowrap; }
   .list-table [data-expand-column] { min-width: 170px; overflow-wrap: anywhere; }
-  .list-table th:first-child { min-width: 135px; }
-  .list-table tr:not(:has([data-expand-column]:not([hidden]))) > :first-child { width: auto; }
+  .list-table th:is(:first-child:not([data-table-date]), [data-table-primary]) { min-width: 135px; }
+  .list-table tr:not(:has([data-expand-column]:not([hidden]))) > :is(:first-child:not([data-table-date]), [data-table-primary]) { width: auto; }
 }
 .payable-ledger td { padding: var(--space-4) var(--space-3); }
 .payable-ledger tbody tr:last-child > td { border-bottom: 0; }
@@ -511,4 +512,31 @@ form[data-pending-form][data-pending="true"] .button { cursor: wait; opacity: .6
 @media (max-width: 700px) {
   .dashboard-disclosure > summary, .dashboard-key-metrics .metric-link { min-height: 44px; }
   #queue-exports a { display: inline-flex; align-items: center; min-height: 44px; min-width: 44px; }
+}
+
+.table-column-toolbar { display: flex; justify-content: flex-end; margin-bottom: var(--space-2); }
+.table-card-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-3); margin-bottom: var(--space-4); }
+.table-card-header :is(h2, h3), .table-card-header .table-column-toolbar { margin: 0; }
+.table-card-header .table-column-toolbar { margin-inline-start: auto; }
+.table-column-toolbar .payable-options-toggle { anchor-name: none; }
+.table-column-panel { position-anchor: auto; }
+[data-table-enhanced] [hidden] { display: none; }
+table [data-table-date] { white-space: nowrap; width: 1%; }
+@media (width > 1050px) {
+  .payable-ledger th[data-table-primary] { position: sticky; left: 0; z-index: 1; width: auto; }
+  .payable-ledger th:first-child[data-table-date] { position: static; }
+}
+@media (max-width: 1050px) {
+  .payable-ledger tbody tr {
+    grid-template-areas: "date date" "bill balance" "status status" "details details" "action action";
+  }
+  .payable-ledger .payable-date:not([hidden]) { padding-top: 0; margin-bottom: var(--space-2); }
+  .payable-ledger [data-table-date] { width: auto; }
+}
+@media (max-width: 700px) {
+  .dashboard-table td[data-table-date], .payable-table td[data-table-date], .master-data-table td[data-table-date] {
+    grid-template-columns: minmax(0, 1fr) max-content;
+    width: auto;
+    white-space: nowrap;
+  }
 }
