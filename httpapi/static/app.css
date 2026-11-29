@@ -69,7 +69,7 @@ button, input, select, textarea, .button, .brand, .nav-links a { min-width: 36px
 .nav-links a { text-decoration: none; display: inline-flex; align-items: center; white-space: nowrap; }
 .nav-links :is(a, summary).active { background: var(--color-accent); color: var(--color-ink); font-weight: 700; }
 .nav-footer { margin-top: auto; color: #d9ddd5; font-size: 1.083rem; }
-.nav-footer form { margin-top: var(--space-3); }
+.nav-footer form { display: flex; justify-content: flex-end; margin-top: 0; }
 @media (width > 700px) {
   .nav {
     position: sticky;
@@ -109,8 +109,8 @@ p { margin: 0 0 var(--space-3); }
 .button { min-height: 36px; border: 1px solid var(--color-border); border-radius: var(--radius-pill); padding: 8px 14px; background: var(--color-surface); color: var(--color-ink); font: inherit; font-weight: 650; text-decoration: none; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
 .button:hover { border-color: var(--color-ink); }
 .button-primary { background: var(--color-accent); border-color: var(--color-accent); }
-.nav-footer .nav-signout { min-height: 36px; padding: 5px 10px; border-color: transparent; background: transparent; color: #c0c5bc; font-size: .95rem; font-weight: 500; }
-.nav-footer .nav-signout:hover { border-color: transparent; background: rgb(255 255 255 / 8%); color: var(--color-on-dark); }
+.nav-footer .nav-signout { width: auto; height: 14px; min-height: 14px; padding: 0; border: 0; background: transparent; color: #c0c5bc; font-size: .95rem; font-weight: 500; line-height: 14px; text-decoration: underline; text-underline-offset: 3px; }
+.nav-footer .nav-signout:hover { border: 0; background: transparent; color: var(--color-on-dark); }
 .button.add-menu-trigger { width: 40px; height: 40px; min-width: 40px; min-height: 40px; padding: 0; border-color: var(--color-accent); border-radius: 50%; background-color: var(--color-accent); color: var(--color-ink); font-size: 2rem; font-weight: 700; line-height: 1; }
 .button-dark { background: var(--color-dark-surface); color: var(--color-on-dark); border-color: var(--color-dark-surface); }
 .button-danger { color: var(--color-danger); border-color: #e4b4ae; }
