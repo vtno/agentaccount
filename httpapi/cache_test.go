@@ -20,8 +20,12 @@ func TestResponsesAndHTMXConfigurationDisableCaching(t *testing.T) {
 		"/static/css/components/forms.css",
 		"/static/css/components/filters.css",
 		"/static/css/components/tables.css",
-		"/static/css/login.css",
-		"/static/css/pages.css",
+		"/static/css/pages/login.css",
+		"/static/css/pages/dashboard.css",
+		"/static/css/pages/payments.css",
+		"/static/css/pages/payables.css",
+		"/static/css/pages/detail.css",
+		"/static/css/pages/settings.css",
 		"/static/app.js",
 	} {
 		response := httptest.NewRecorder()

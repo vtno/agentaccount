@@ -1,0 +1,130 @@
+@layer pages {
+  .goods-receipt + .goods-receipt {
+    margin-top: var(--space-4);
+  }
+  #purchase-issue-pending,
+  #purchase-receiving-pending {
+    min-height: 1.5em;
+    margin: 0;
+  }
+
+  .detail-sidebar h2 {
+    margin-bottom: var(--space-3);
+  }
+  .expense-balance-heading {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--space-2);
+    margin-bottom: var(--space-4);
+  }
+  .expense-balance-heading h2 {
+    margin: 0;
+  }
+  .expense-balance-primary {
+    display: grid;
+    gap: var(--space-1);
+    margin-bottom: var(--space-4);
+  }
+  .expense-balance-primary strong {
+    font-size: 2.2rem;
+    line-height: 1.15;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+  }
+  .expense-amounts {
+    display: grid;
+    gap: var(--space-2);
+    margin: 0;
+  }
+  .expense-amounts > div {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--space-3);
+  }
+  .expense-amounts dt {
+    color: var(--color-ink-muted);
+  }
+  .expense-amounts dd {
+    margin: 0;
+    text-align: right;
+    font-weight: 650;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+  }
+  .expense-balance-links,
+  .detail-sidebar-breakdown {
+    margin-top: var(--space-4);
+    padding-top: var(--space-3);
+    border-top: 1px solid var(--color-border);
+  }
+  .expense-balance-links {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2) var(--space-3);
+  }
+  .expense-allocation-link,
+  .detail-sidebar-breakdown > summary {
+    min-height: 36px;
+    align-content: center;
+  }
+  .detail-sidebar-breakdown > summary {
+    cursor: pointer;
+  }
+  .detail-sidebar-breakdown > summary:focus-visible {
+    outline: 3px solid var(--color-info);
+    outline-offset: 2px;
+  }
+  .detail-sidebar-breakdown[open] > summary {
+    margin-bottom: var(--space-2);
+  }
+  .detail-sidebar .total-row {
+    align-items: baseline;
+    gap: var(--space-3);
+    padding-block: var(--space-1);
+  }
+  .detail-sidebar .total-row > span {
+    color: var(--color-ink-muted);
+  }
+  .detail-sidebar .total-row > strong {
+    text-align: right;
+    overflow-wrap: anywhere;
+    min-width: 0;
+  }
+  .detail-sidebar .total-row.grand {
+    display: grid;
+    gap: var(--space-1);
+    padding-block: var(--space-3);
+    margin: 0 0 var(--space-2);
+    border: 0;
+    font-size: 1rem;
+  }
+  .detail-sidebar .total-row.grand > strong {
+    text-align: left;
+    font-size: 2.2rem;
+    line-height: 1.15;
+  }
+  .detail-sidebar .totals {
+    position: static;
+  }
+  .detail-sidebar .total-row + p,
+  .detail-sidebar-breakdown + p {
+    margin-block-start: var(--space-3);
+  }
+  .detail-sidebar h3 {
+    margin-top: var(--space-4);
+  }
+  .detail-sidebar .card > :last-child,
+  aside.detail-sidebar.card > :last-child {
+    margin-bottom: 0;
+  }
+
+  @media (max-width: 700px) {
+    .expense-allocation-link,
+    .detail-sidebar-breakdown > summary {
+      min-height: 44px;
+    }
+  }
+}

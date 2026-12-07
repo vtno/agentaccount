@@ -40,6 +40,10 @@
   [data-table-enhanced] [hidden] {
     display: none;
   }
+  table [data-table-date] {
+    white-space: nowrap;
+    width: 1%;
+  }
 
   /* Shared table column options popover & toolbar */
   .table-column-toolbar {

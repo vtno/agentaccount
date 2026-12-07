@@ -127,8 +127,12 @@ func (s *Server) Handler() http.Handler {
 		"components/forms.css",
 		"components/filters.css",
 		"components/tables.css",
-		"login.css",
-		"pages.css",
+		"pages/login.css",
+		"pages/dashboard.css",
+		"pages/payments.css",
+		"pages/payables.css",
+		"pages/detail.css",
+		"pages/settings.css",
 	} {
 		mux.HandleFunc("GET /static/css/"+sheet, func(w http.ResponseWriter, _ *http.Request) {
 			content, _ := assets.ReadFile("static/css/" + sheet)
