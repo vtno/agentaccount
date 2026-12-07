@@ -707,10 +707,12 @@
     }
     .payable-ledger tbody tr {
       display: grid;
-      grid-template: "date date" auto "bill balance" auto "status status" auto "details details" auto "action action" auto / minmax(
+      grid-template:
+        "date date" auto "bill balance" auto "status status" auto "details details" auto "action action" auto / minmax(
           0,
           1fr
-        ) fit-content(42%);
+        )
+        fit-content(42%);
       column-gap: var(--space-3);
       align-items: start;
       padding: var(--space-3);

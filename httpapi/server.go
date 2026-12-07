@@ -118,7 +118,18 @@ func (s *Server) Handler() http.Handler {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		_, _ = w.Write([]byte("ok\n"))
 	})
-	for _, sheet := range []string{"tokens.css", "base.css", "layout.css", "components.css", "login.css", "pages.css"} {
+	for _, sheet := range []string{
+		"tokens.css",
+		"base.css",
+		"layout.css",
+		"components/buttons.css",
+		"components/cards.css",
+		"components/forms.css",
+		"components/filters.css",
+		"components/tables.css",
+		"login.css",
+		"pages.css",
+	} {
 		mux.HandleFunc("GET /static/css/"+sheet, func(w http.ResponseWriter, _ *http.Request) {
 			content, _ := assets.ReadFile("static/css/" + sheet)
 			w.Header().Set("Content-Type", "text/css; charset=utf-8")
