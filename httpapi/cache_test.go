@@ -9,11 +9,29 @@ import (
 
 func TestResponsesAndHTMXConfigurationDisableCaching(t *testing.T) {
 	handler := testServer(t)
-	for _, path := range []string{"/healthz", "/login", "/static/app.css", "/static/app.js"} {
+	for _, path := range []string{
+		"/healthz",
+		"/login",
+		"/static/css/tokens.css",
+		"/static/css/base.css",
+		"/static/css/layout.css",
+		"/static/css/components.css",
+		"/static/css/login.css",
+		"/static/css/pages.css",
+		"/static/app.js",
+	} {
 		response := httptest.NewRecorder()
 		handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
 		if response.Code != http.StatusOK {
 			t.Fatalf("GET %s status = %d, want 200", path, response.Code)
+		}
+		if response.Body.Len() == 0 {
+			t.Fatalf("GET %s returned empty body", path)
+		}
+		if strings.HasSuffix(path, ".css") {
+			if ct := response.Header().Get("Content-Type"); ct != "text/css; charset=utf-8" {
+				t.Fatalf("GET %s Content-Type = %q", path, ct)
+			}
 		}
 		if cache := response.Header().Get("Cache-Control"); cache != "no-store, max-age=0" {
 			t.Fatalf("GET %s Cache-Control = %q", path, cache)

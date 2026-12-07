@@ -16,7 +16,7 @@ import (
 	"agentaccount/sales"
 )
 
-//go:embed templates/*.html static/*
+//go:embed templates/*.html static
 var assets embed.FS
 
 type Server struct {
@@ -118,7 +118,13 @@ func (s *Server) Handler() http.Handler {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		_, _ = w.Write([]byte("ok\n"))
 	})
-	mux.HandleFunc("GET /static/app.css", s.staticCSS)
+	for _, sheet := range []string{"tokens.css", "base.css", "layout.css", "components.css", "login.css", "pages.css"} {
+		mux.HandleFunc("GET /static/css/"+sheet, func(w http.ResponseWriter, _ *http.Request) {
+			content, _ := assets.ReadFile("static/css/" + sheet)
+			w.Header().Set("Content-Type", "text/css; charset=utf-8")
+			_, _ = w.Write(content)
+		})
+	}
 	for _, font := range []string{"NotoSansThai-Regular.ttf", "NotoSansThai-Bold.ttf", "NotoSans-Regular.ttf", "NotoSans-Bold.ttf"} {
 		mux.HandleFunc("GET /static/"+font, func(w http.ResponseWriter, _ *http.Request) {
 			content, _ := assets.ReadFile("static/" + font)
@@ -134,12 +140,6 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/", s.handleAPI)
 	mux.HandleFunc("/", s.web)
 	return securityHeaders(mux)
-}
-
-func (s *Server) staticCSS(w http.ResponseWriter, _ *http.Request) {
-	content, _ := assets.ReadFile("static/app.css")
-	w.Header().Set("Content-Type", "text/css; charset=utf-8")
-	_, _ = w.Write(content)
 }
 
 func (s *Server) staticAppJS(w http.ResponseWriter, _ *http.Request) {

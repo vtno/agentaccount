@@ -1,0 +1,61 @@
+@layer tokens, base, layout, components, pages;
+
+@font-face {
+  font-family: "Noto Sans Thai";
+  src: url("/static/NotoSansThai-Regular.ttf") format("truetype");
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Noto Sans Thai";
+  src: url("/static/NotoSansThai-Bold.ttf") format("truetype");
+  font-weight: 700;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Noto Sans";
+  src: url("/static/NotoSans-Regular.ttf") format("truetype");
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Noto Sans";
+  src: url("/static/NotoSans-Bold.ttf") format("truetype");
+  font-weight: 700;
+  font-display: swap;
+}
+
+@layer tokens {
+  :root {
+    color-scheme: light;
+    --color-canvas: #f2f4ef;
+    --color-surface: #ffffff;
+    --color-surface-subtle: #f7f8f5;
+    --color-ink: #181a17;
+    --color-ink-muted: #62675f;
+    --color-border: #dfe3da;
+    --color-accent: #b7f500;
+    --color-accent-soft: #efffcf;
+    --color-dark-surface: #191b18;
+    --color-on-dark: #ffffff;
+    --color-danger: #b42318;
+    --color-warning: #87510d;
+    --color-success: #267548;
+    --color-info: #315f9b;
+    --radius-sm: 10px;
+    --radius-md: 16px;
+    --radius-lg: 24px;
+    --radius-xl: 32px;
+    --radius-pill: 999px;
+    --space-1: 4px;
+    --space-2: 8px;
+    --space-3: 12px;
+    --space-4: 16px;
+    --space-5: 24px;
+    --space-6: 32px;
+    --space-7: 48px;
+    --shadow-card: 0 8px 24px rgb(24 26 23 / 5%);
+    --shadow-overlay: 0 20px 60px rgb(24 26 23 / 18%);
+    font-family: "Noto Sans Thai", "Noto Sans", ui-sans-serif, system-ui, sans-serif;
+  }
+}
