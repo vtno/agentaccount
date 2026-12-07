@@ -13,7 +13,6 @@
 
   .muted { color: var(--color-ink-muted); }
   .small { font-size: 1.083rem; }
-  .small.muted { margin-top: 10px; }
   .negative { color: var(--color-danger); font-weight: 700; }
   .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
   .htmx-request { opacity: .65; }
@@ -25,4 +24,12 @@
   @media (max-width: 700px) {
     button, input, select, textarea { min-width: 44px; min-height: 44px; }
   }
+}
+
+@layer utilities {
+  .small.muted { margin-top: 10px; }
+  .list-table [hidden],
+  .payable-toolbar [hidden],
+  .payable-ledger [hidden],
+  [data-table-enhanced] [hidden] { display: none; }
 }

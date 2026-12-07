@@ -71,23 +71,6 @@
   .contact-create input[type="checkbox"], .master-data-create input[type="checkbox"] { width: 16px; min-width: 16px; height: 16px; min-height: 16px; flex: 0 0 16px; margin: 0; padding: 0; }
   .contact-create .checkbox-field label, .master-data-create .checkbox-field label { gap: var(--space-2); }
 
-  /* Company settings */
-  .company-settings-layout { grid-template-columns: minmax(0, 1fr) minmax(280px, 340px); }
-  .company-settings-section h2 { margin-bottom: var(--space-4); }
-  .company-settings-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-4); }
-  .company-field-full { grid-column: 1 / -1; }
-  .company-settings-section .settings-checkboxes { margin-top: var(--space-4); gap: var(--space-3) var(--space-5); }
-  .company-settings-save { justify-content: flex-end; }
-  .company-profile-readonly { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-4); margin: 0; }
-  .company-profile-readonly dt { margin-bottom: var(--space-1); color: var(--color-ink-muted); font-size: 1.083rem; font-weight: 650; }
-  .company-profile-readonly dd { margin: 0; overflow-wrap: anywhere; }
-  .company-assets .attachment-list { padding: 0; margin: 0; list-style: none; }
-  .company-assets .company-asset + .company-asset { border-top: 1px solid var(--color-border); margin-top: var(--space-3); padding-top: var(--space-3); }
-  .company-assets .company-asset { overflow-wrap: anywhere; }
-  .company-asset-uploads { display: grid; gap: var(--space-4); }
-  .company-asset-uploads form { display: grid; justify-items: start; gap: var(--space-2); }
-  .company-asset-uploads .field { width: 100%; }
-
   /* Detail sidebar & expense balance */
   .detail-sidebar h2 { margin-bottom: var(--space-3); }
   .expense-balance-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--space-2); margin-bottom: var(--space-4); }
@@ -113,6 +96,23 @@
   .detail-sidebar .total-row + p, .detail-sidebar-breakdown + p { margin-block-start: var(--space-3); }
   .detail-sidebar h3 { margin-top: var(--space-4); }
   .detail-sidebar .card > :last-child, aside.detail-sidebar.card > :last-child { margin-bottom: 0; }
+
+  /* Company settings */
+  .company-settings-layout { grid-template-columns: minmax(0, 1fr) minmax(280px, 340px); }
+  .company-settings-section h2 { margin-bottom: var(--space-4); }
+  .company-settings-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-4); }
+  .company-field-full { grid-column: 1 / -1; }
+  .company-settings-section .settings-checkboxes { margin-top: var(--space-4); gap: var(--space-3) var(--space-5); }
+  .company-settings-save { justify-content: flex-end; }
+  .company-profile-readonly { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-4); margin: 0; }
+  .company-profile-readonly dt { margin-bottom: var(--space-1); color: var(--color-ink-muted); font-size: 1.083rem; font-weight: 650; }
+  .company-profile-readonly dd { margin: 0; overflow-wrap: anywhere; }
+  .company-assets .attachment-list { padding: 0; margin: 0; list-style: none; }
+  .company-assets .company-asset + .company-asset { border-top: 1px solid var(--color-border); margin-top: var(--space-3); padding-top: var(--space-3); }
+  .company-assets .company-asset { overflow-wrap: anywhere; }
+  .company-asset-uploads { display: grid; gap: var(--space-4); }
+  .company-asset-uploads form { display: grid; justify-items: start; gap: var(--space-2); }
+  .company-asset-uploads .field { width: 100%; }
 
   /* Dashboard */
   .dashboard-filter-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-3); align-items: end; margin-bottom: var(--space-4); }
@@ -235,6 +235,10 @@
     .payment-activity-summary .card, .payment-activity-summary .payment-net-movement { min-height: 0; padding: 18px; }
     .payment-activity-summary .payment-net-movement { grid-column: auto; }
     .payment-activity-summary .metric { margin-top: 12px; }
+  }
+
+  table [data-table-date] { white-space: nowrap; width: 1%; }
+  @media (max-width: 700px) {
     .dashboard-table td[data-table-date], .payable-table td[data-table-date], .master-data-table td[data-table-date] {
       grid-template-columns: minmax(0, 1fr) max-content;
       width: auto;

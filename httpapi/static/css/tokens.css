@@ -1,4 +1,4 @@
-@layer tokens, base, layout, components, pages;
+@layer tokens, base, layout, components, pages, utilities;
 
 @font-face {
   font-family: "Noto Sans Thai";

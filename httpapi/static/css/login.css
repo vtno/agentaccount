@@ -33,4 +33,9 @@
     .login-intro-foot { display: none; }
     .login-card { justify-self: center; }
   }
+
+  @media (max-width: 700px) {
+    .login-card { padding: 18px; }
+    .login-submit { min-height: 44px; }
+  }
 }
