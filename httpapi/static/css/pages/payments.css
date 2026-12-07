@@ -1,0 +1,170 @@
+@layer pages {
+  .payment-activity-summary {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 14px;
+    margin-bottom: var(--space-5);
+  }
+  .payment-activity-summary .payment-net-movement {
+    grid-column: 4;
+    grid-row: 1;
+    min-height: 190px;
+  }
+  .payment-activity-summary .card {
+    min-height: 190px;
+    padding: 22px;
+  }
+  .payment-direction-card,
+  .payment-withholding-card {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .payment-activity-summary .metric {
+    margin-top: 16px;
+    white-space: nowrap;
+  }
+  .payment-activity-summary .metric span {
+    font-size: 0.48em;
+    font-weight: 600;
+    letter-spacing: 0;
+    color: var(--color-ink-muted);
+  }
+  .payment-net-movement {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .payment-metric-label {
+    font-size: 1.15rem;
+    font-weight: 700;
+  }
+  .payment-net-movement .metric {
+    font-size: clamp(2rem, 3vw, 3rem);
+  }
+  .payment-net-movement .payment-metric-label {
+    color: var(--color-on-dark);
+  }
+  .payment-net-movement .metric span {
+    color: #d9ddd5;
+  }
+  .payment-net-movement .payment-summary-note {
+    color: #d9ddd5;
+  }
+  .payment-summary-note {
+    margin-top: auto;
+    padding-top: 14px;
+    color: var(--color-ink-muted);
+    font-size: 0.95rem;
+  }
+  .payment-direction-heading {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-height: 48px;
+  }
+  .payment-direction-heading h3 {
+    margin: 0 0 2px;
+    font-size: 1.12rem;
+  }
+  .payment-direction-heading p {
+    margin: 0;
+  }
+  .payment-direction-mark {
+    display: grid;
+    width: 38px;
+    height: 38px;
+    flex: 0 0 38px;
+    place-items: center;
+    border-radius: 50%;
+    background: var(--color-surface-subtle);
+    color: var(--color-ink);
+    font-size: 1.35rem;
+    font-weight: 700;
+  }
+  .incoming-mark {
+    color: var(--color-success);
+  }
+  .outgoing-mark {
+    color: var(--color-ink-muted);
+  }
+  .withholding-mark {
+    color: var(--color-ink-muted);
+    font-size: 1rem;
+  }
+  .payment-wht-note {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin: auto 0 0;
+    padding-top: 14px;
+    color: var(--color-ink-muted);
+    font-size: 0.95rem;
+  }
+  .payment-wht-note strong {
+    color: var(--color-ink);
+    white-space: nowrap;
+  }
+  .payment-activity-detail {
+    vertical-align: top;
+  }
+  .payment-editor {
+    display: grid;
+    gap: var(--space-4);
+  }
+  .payment-editor .totals {
+    display: grid;
+    gap: var(--space-2);
+  }
+  .payment-allocation {
+    border: 1px solid var(--color-border);
+  }
+  .reverse-panel summary {
+    list-style: none;
+    margin-bottom: var(--space-4);
+  }
+  .reverse-panel summary::-webkit-details-marker {
+    display: none;
+  }
+  .reverse-panel[open] summary {
+    margin-bottom: var(--space-5);
+  }
+  .reverse-panel form {
+    display: grid;
+    gap: var(--space-4);
+  }
+
+  @media (max-width: 900px) {
+    .payment-activity-summary {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .payment-activity-summary .payment-net-movement {
+      grid-column: 1 / -1;
+      grid-row: auto;
+    }
+  }
+
+  @media (max-width: 700px) {
+    #payment-activity-filters a {
+      min-height: 44px;
+      min-width: 44px;
+      display: inline-flex;
+      align-items: center;
+    }
+    .payment-activity-summary {
+      grid-template-columns: 1fr;
+      gap: 10px;
+    }
+    .payment-activity-summary .card,
+    .payment-activity-summary .payment-net-movement {
+      min-height: 0;
+      padding: 18px;
+    }
+    .payment-activity-summary .payment-net-movement {
+      grid-column: auto;
+    }
+    .payment-activity-summary .metric {
+      margin-top: 12px;
+    }
+  }
+}

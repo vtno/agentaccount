@@ -1,0 +1,283 @@
+@layer components {
+  .table-wrap {
+    position: relative;
+    overflow-x: auto;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 1.167rem;
+  }
+  th {
+    color: var(--color-ink-muted);
+    font-size: 1rem;
+    text-align: left;
+    padding: 10px;
+    background: var(--color-surface-subtle);
+  }
+  td {
+    padding: 12px 10px;
+    border-bottom: 1px solid var(--color-border);
+    vertical-align: top;
+  }
+  .table-wrap a {
+    display: inline-flex;
+    align-items: center;
+  }
+  .money,
+  .number {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  th.money,
+  th.number {
+    white-space: normal;
+  }
+  .list-table [hidden] {
+    display: none;
+  }
+  [data-table-enhanced] [hidden] {
+    display: none;
+  }
+  table [data-table-date] {
+    white-space: nowrap;
+    width: 1%;
+  }
+
+  /* Shared table column options popover & toolbar */
+  .table-column-toolbar {
+    display: flex;
+    justify-content: flex-end;
+    margin-bottom: var(--space-2);
+  }
+  .table-card-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2) var(--space-3);
+    margin-bottom: var(--space-4);
+  }
+  .table-card-header :is(h2, h3),
+  .table-card-header .table-column-toolbar {
+    margin: 0;
+  }
+  .table-card-header .table-column-toolbar {
+    margin-inline-start: auto;
+  }
+  .payable-options-toggle {
+    anchor-name: --payable-options;
+    white-space: nowrap;
+  }
+  .payable-options-toggle::after {
+    content: "";
+    width: 6px;
+    height: 6px;
+    margin: -3px 0 0 10px;
+    border: solid currentColor;
+    border-width: 0 1.5px 1.5px 0;
+    transform: rotate(45deg);
+  }
+  .payable-options-panel {
+    position: fixed;
+    inset: var(--space-6) var(--space-6) auto auto;
+    width: min(408px, calc(100vw - 32px));
+    max-height: min(500px, 62dvh);
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-md);
+    background: var(--color-surface);
+    color: var(--color-ink);
+    box-shadow: var(--shadow-overlay);
+  }
+  .payable-options-panel:popover-open {
+    display: flex;
+    flex-direction: column;
+  }
+  @supports (position-area: bottom span-left) {
+    .payable-options-panel {
+      position-anchor: --payable-options;
+      inset: auto;
+      position-area: bottom span-left;
+      position-try-fallbacks: flip-block;
+      justify-self: end;
+      margin-block: var(--space-2);
+    }
+  }
+  .payable-options-header,
+  .payable-options-footer {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-3) var(--space-4);
+  }
+  .payable-options-header {
+    justify-content: space-between;
+    border-bottom: 1px solid var(--color-border);
+  }
+  .payable-options-header h3 {
+    margin: 0;
+  }
+  .payable-options-body {
+    display: grid;
+    gap: var(--space-4);
+    min-height: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+    padding: var(--space-4);
+  }
+  .payable-options-footer {
+    justify-content: flex-end;
+    border-top: 1px solid var(--color-border);
+  }
+  .payable-filter-fields,
+  .payable-column-choices {
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+  .payable-filter-fields {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-3);
+  }
+  .payable-option-section {
+    border-top: 1px solid var(--color-border);
+  }
+  .payable-option-section > summary {
+    width: fit-content;
+    cursor: pointer;
+    border-radius: var(--radius-sm);
+    min-height: 36px;
+    padding-block: var(--space-2);
+    font-weight: 700;
+  }
+  .payable-option-section > summary:focus-visible {
+    outline: 3px solid var(--color-info);
+    outline-offset: 2px;
+  }
+  .payable-column-choices,
+  .payable-extra-choices {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-1) var(--space-2);
+  }
+  .payable-column-choices {
+    margin: var(--space-1) 0 var(--space-3);
+  }
+  .payable-extra-choices {
+    grid-column: 1 / -1;
+  }
+  .payable-column-option {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-height: 34px;
+    padding: 4px;
+    cursor: pointer;
+  }
+  .payable-column-option input {
+    flex: none;
+    width: 16px;
+    height: 16px;
+    min-width: 16px;
+    min-height: 16px;
+    margin: 0;
+    accent-color: var(--color-ink);
+  }
+  .payable-column-option:has(input:disabled) {
+    color: var(--color-ink-muted);
+    cursor: default;
+  }
+  @supports not selector(:popover-open) {
+    .payable-options-toggle,
+    .payable-options-close {
+      display: none;
+    }
+    .payable-options-panel {
+      position: static;
+      width: 100%;
+      max-height: none;
+      box-shadow: none;
+    }
+  }
+  .list-options-panel .dropdown-panel {
+    position: static;
+    width: 100%;
+    min-width: 0;
+    padding: var(--space-3) 0 0;
+    border: 0;
+    box-shadow: none;
+  }
+  .list-options-panel .filter-panel {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .table-column-panel {
+    position-anchor: auto;
+  }
+
+  @media (width > 700px) {
+    .list-table th:not([data-expand-column]) {
+      width: 1%;
+      white-space: nowrap;
+    }
+    .list-table [data-expand-column] {
+      min-width: 170px;
+      overflow-wrap: anywhere;
+    }
+    .list-table
+      th:is(:first-child:not([data-table-date]), [data-table-primary]) {
+      min-width: 135px;
+    }
+    .list-table
+      tr:not(:has([data-expand-column]:not([hidden])))
+      > :is(:first-child:not([data-table-date]), [data-table-primary]) {
+      width: auto;
+    }
+  }
+
+  @media (max-width: 700px) {
+    .payable-options-panel {
+      position-area: none;
+      inset: auto 0 0;
+      width: 100%;
+      max-height: 82dvh;
+      margin: 0;
+      padding-bottom: env(safe-area-inset-bottom);
+      border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+    }
+    .payable-options-panel::backdrop {
+      background: rgb(24 26 23 / 25%);
+    }
+    .payable-option-section > summary,
+    .payable-column-option {
+      min-height: 44px;
+    }
+    .payable-option-section > summary {
+      padding-block: var(--space-3);
+    }
+  }
+
+  /* Compact controls that intentionally override default mobile/desktop button sizes */
+  .list-options-panel .dropdown-summary {
+    width: fit-content;
+  }
+  .table-column-toolbar .payable-options-toggle {
+    anchor-name: none;
+    min-height: 0;
+    height: 28px;
+    padding: 3px 12px;
+    font-size: 0.95rem;
+    line-height: 1.2;
+  }
+  .payable-options-toggle {
+    min-height: 28px;
+    height: 28px;
+    padding-block: 3px;
+  }
+}
