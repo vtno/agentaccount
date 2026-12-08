@@ -25,26 +25,37 @@ type purchaseReceivingForm struct {
 	Lines       []purchaseReceivingLineForm
 }
 
-func (s *Server) webPurchaseReceive(w http.ResponseWriter, r *http.Request, current session, id string) {
+func (s *Server) loadPurchaseForReceiving(w http.ResponseWriter, r *http.Request, current session, id string) (purchase.Order, bool) {
 	if !current.actor.CanPrepare() {
 		http.Error(w, "A preparer or owner role is required to record goods receipts.", http.StatusForbidden)
-		return
+		return purchase.Order{}, false
 	}
 	record, err := s.purchases.Get(r.Context(), current.actor, id)
 	if err != nil {
 		s.webError(w, r, current, err)
-		return
+		return purchase.Order{}, false
 	}
-	if r.Method == http.MethodGet {
-		if !record.CanReceive() {
-			s.renderPurchaseReceiving(w, r, http.StatusConflict, current, record, purchaseReceivingForm{},
-				fmt.Errorf("only an issued purchase order with a positive remaining quantity can receive goods; current status is %s at version %d", record.Status, record.Version))
-			return
-		}
-		s.renderPurchaseReceiving(w, r, http.StatusOK, current, record, purchaseReceivingForm{}, nil)
-		return
-	}
+	return record, true
+}
 
+func (s *Server) webPurchaseReceiveForm(w http.ResponseWriter, r *http.Request, current session, id string) {
+	record, ok := s.loadPurchaseForReceiving(w, r, current, id)
+	if !ok {
+		return
+	}
+	if !record.CanReceive() {
+		s.renderPurchaseReceiving(w, r, http.StatusConflict, current, record, purchaseReceivingForm{},
+			fmt.Errorf("only an issued purchase order with a positive remaining quantity can receive goods; current status is %s at version %d", record.Status, record.Version))
+		return
+	}
+	s.renderPurchaseReceiving(w, r, http.StatusOK, current, record, purchaseReceivingForm{}, nil)
+}
+
+func (s *Server) webPurchaseReceiveSubmit(w http.ResponseWriter, r *http.Request, current session, id string) {
+	record, ok := s.loadPurchaseForReceiving(w, r, current, id)
+	if !ok {
+		return
+	}
 	input, receipt, selectedLines, err := purchaseReceivingInput(r, record)
 	if err == nil {
 		var version uint64

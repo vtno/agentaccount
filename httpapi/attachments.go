@@ -319,11 +319,6 @@ func (s *Server) webCompanyAsset(w http.ResponseWriter, r *http.Request, current
 		http.NotFound(w, r)
 		return
 	}
-	if r.Method != http.MethodPost {
-		w.Header().Set("Allow", http.MethodPost)
-		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
 	filename, file, err := openBrowserAttachment(r)
 	if err == nil {
 		defer file.Close()

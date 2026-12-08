@@ -25,10 +25,11 @@ type masterDataPage struct {
 
 func (s *Server) masterDataWebRoutes(r *webRouter) {
 	register := func(kind string) {
-		handler := func(w http.ResponseWriter, req *http.Request, current session) {
-			s.webMasterData(w, req, current, kind)
-		}
-		r.Get("/"+kind, handler).Post("/"+kind, handler)
+		r.Get("/"+kind, func(w http.ResponseWriter, req *http.Request, current session) {
+			s.webMasterDataList(w, req, current, kind)
+		}).Post("/"+kind, func(w http.ResponseWriter, req *http.Request, current session) {
+			s.webMasterDataCreate(w, req, current, kind)
+		})
 	}
 	if s.items != nil {
 		register("items")
@@ -44,32 +45,26 @@ func (s *Server) masterDataWebRoutes(r *webRouter) {
 	}
 }
 
-func (s *Server) webMasterData(w http.ResponseWriter, r *http.Request, current session, kind string) {
-	if r.Method != http.MethodGet && r.Method != http.MethodPost {
-		w.Header().Set("Allow", "GET, POST")
-		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+func (s *Server) webMasterDataList(w http.ResponseWriter, r *http.Request, current session, kind string) {
+	s.renderMasterData(w, r, http.StatusOK, current, newMasterDataPage(kind), nil)
+}
+
+func (s *Server) webMasterDataCreate(w http.ResponseWriter, r *http.Request, current session, kind string) {
+	data := masterDataForm(r, kind)
+	var id string
+	var err error
+	if !current.actor.CanPrepare() {
+		err = party.ErrPermission
+	} else if strings.TrimSpace(r.Form.Get("idempotency_key")) == "" {
+		err = party.NewValidationError("idempotency_key", fmt.Errorf("%w: an idempotency key is required", party.ErrInvalid))
+	} else {
+		id, err = s.createMasterData(r, current.actor, data)
+	}
+	if err == nil {
+		redirectWeb(w, r, "/"+kind+"?created="+id+"#"+masterDataAnchor(kind, id))
 		return
 	}
-	data := newMasterDataPage(kind)
-	if r.Method == http.MethodPost {
-		data = masterDataForm(r, kind)
-		var id string
-		var err error
-		if !current.actor.CanPrepare() {
-			err = party.ErrPermission
-		} else if strings.TrimSpace(r.Form.Get("idempotency_key")) == "" {
-			err = party.NewValidationError("idempotency_key", fmt.Errorf("%w: an idempotency key is required", party.ErrInvalid))
-		} else {
-			id, err = s.createMasterData(r, current.actor, data)
-		}
-		if err == nil {
-			redirectWeb(w, r, "/"+kind+"?created="+id+"#"+masterDataAnchor(kind, id))
-			return
-		}
-		s.renderMasterData(w, r, settingsWebStatus(err), current, data, err)
-		return
-	}
-	s.renderMasterData(w, r, http.StatusOK, current, data, nil)
+	s.renderMasterData(w, r, settingsWebStatus(err), current, data, err)
 }
 
 func newMasterDataPage(kind string) masterDataPage {

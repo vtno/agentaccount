@@ -24,33 +24,35 @@ func (s *Server) settingsWebRoutes(r *webRouter) {
 	if s.settings == nil {
 		return
 	}
-	numbering := func(w http.ResponseWriter, req *http.Request, current session) {
-		s.webSettingsNumbering(w, req, current, req.PathValue("type"))
-	}
 	r.Group("/settings", func(r *webRouter) {
-		r.Get("/company", s.webSettingsCompany).
-			Post("/company", s.webSettingsCompany).
-			Get("/numbering/{type}", numbering).
-			Post("/numbering/{type}", numbering)
+		r.Get("/company", s.webSettingsCompanyForm).
+			Post("/company", s.webSettingsCompanyUpdate).
+			Get("/numbering/{type}", func(w http.ResponseWriter, req *http.Request, current session) {
+				s.webSettingsNumberingForm(w, req, current, req.PathValue("type"))
+			}).
+			Post("/numbering/{type}", func(w http.ResponseWriter, req *http.Request, current session) {
+				s.webSettingsNumberingUpdate(w, req, current, req.PathValue("type"))
+			})
 	})
 }
 
-func (s *Server) webSettingsCompany(w http.ResponseWriter, r *http.Request, current session) {
-	if r.Method != http.MethodGet && r.Method != http.MethodPost {
-		w.Header().Set("Allow", "GET, POST")
-		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+func (s *Server) webSettingsCompanyForm(w http.ResponseWriter, r *http.Request, current session) {
+	profile, err := s.settings.Profile(r.Context(), current.actor)
+	if err != nil {
+		s.webError(w, r, current, err)
 		return
 	}
+	view := fromCompany(profile)
+	s.renderCompanySettings(w, r, http.StatusOK, current, view, view, nil)
+}
+
+func (s *Server) webSettingsCompanyUpdate(w http.ResponseWriter, r *http.Request, current session) {
 	profile, err := s.settings.Profile(r.Context(), current.actor)
 	if err != nil {
 		s.webError(w, r, current, err)
 		return
 	}
 	input := fromCompany(profile)
-	if r.Method == http.MethodGet {
-		s.renderCompanySettings(w, r, http.StatusOK, current, fromCompany(profile), input, nil)
-		return
-	}
 	if err = s.settings.AuthorizeUpdate(current.actor); err != nil {
 		s.renderCompanySettings(w, r, settingsWebStatus(err), current, fromCompany(profile), input, err)
 		return
@@ -150,28 +152,37 @@ func companyForm(r *http.Request) companyJSON {
 	}
 }
 
-func (s *Server) webSettingsNumbering(w http.ResponseWriter, r *http.Request, current session, rawType string) {
-	if r.Method != http.MethodGet && r.Method != http.MethodPost {
-		w.Header().Set("Allow", "GET, POST")
-		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
+func (s *Server) loadNumberingPolicy(w http.ResponseWriter, r *http.Request, current session, rawType string) (document.Type, document.NumberingPolicy, bool) {
 	documentType := document.Type(strings.TrimSpace(rawType))
 	if documentType != document.TypeExpense && documentType != document.TypePurchaseOrder {
 		http.Error(w, "Unknown numbering document type.", http.StatusBadRequest)
-		return
+		return "", document.NumberingPolicy{}, false
 	}
 	policy, err := s.settings.NumberingPolicy(r.Context(), current.actor, documentType)
 	if err != nil {
 		s.webError(w, r, current, err)
+		return "", document.NumberingPolicy{}, false
+	}
+	return documentType, policy, true
+}
+
+func (s *Server) webSettingsNumberingForm(w http.ResponseWriter, r *http.Request, current session, rawType string) {
+	_, policy, ok := s.loadNumberingPolicy(w, r, current, rawType)
+	if !ok {
+		return
+	}
+	view := fromNumbering(policy)
+	s.renderNumberingSettings(w, r, http.StatusOK, current, view, numberingFormFromJSON(view), nil)
+}
+
+func (s *Server) webSettingsNumberingUpdate(w http.ResponseWriter, r *http.Request, current session, rawType string) {
+	documentType, policy, ok := s.loadNumberingPolicy(w, r, current, rawType)
+	if !ok {
 		return
 	}
 	input := numberingFormFromJSON(fromNumbering(policy))
-	if r.Method == http.MethodGet {
-		s.renderNumberingSettings(w, r, http.StatusOK, current, fromNumbering(policy), input, nil)
-		return
-	}
-	if err = s.settings.AuthorizeUpdate(current.actor); err != nil {
+	err := s.settings.AuthorizeUpdate(current.actor)
+	if err != nil {
 		s.renderNumberingSettings(w, r, settingsWebStatus(err), current, fromNumbering(policy), input, err)
 		return
 	}

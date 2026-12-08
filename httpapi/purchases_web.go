@@ -101,22 +101,23 @@ func (s *Server) purchaseWebRoutes(r *webRouter) {
 				s.webPurchaseUpdate(w, req, current, req.PathValue("id"))
 			}).
 			Get("/{id}/issue", func(w http.ResponseWriter, req *http.Request, current session) {
-				s.webPurchaseIssue(w, req, current, req.PathValue("id"))
+				s.webPurchaseIssueForm(w, req, current, req.PathValue("id"))
 			}).
 			Post("/{id}/issue", func(w http.ResponseWriter, req *http.Request, current session) {
-				s.webPurchaseIssue(w, req, current, req.PathValue("id"))
+				s.webPurchaseIssueSubmit(w, req, current, req.PathValue("id"))
 			}).
 			Get("/{id}/receive", func(w http.ResponseWriter, req *http.Request, current session) {
-				s.webPurchaseReceive(w, req, current, req.PathValue("id"))
+				s.webPurchaseReceiveForm(w, req, current, req.PathValue("id"))
 			}).
 			Post("/{id}/receive", func(w http.ResponseWriter, req *http.Request, current session) {
-				s.webPurchaseReceive(w, req, current, req.PathValue("id"))
+				s.webPurchaseReceiveSubmit(w, req, current, req.PathValue("id"))
 			})
 		for _, action := range []string{"close", "void"} {
-			handler := func(w http.ResponseWriter, req *http.Request, current session) {
-				s.webPurchaseTransition(w, req, current, req.PathValue("id"), action)
-			}
-			r.Get("/{id}/"+action, handler).Post("/{id}/"+action, handler)
+			r.Get("/{id}/"+action, func(w http.ResponseWriter, req *http.Request, current session) {
+				s.webPurchaseTransitionForm(w, req, current, req.PathValue("id"), action)
+			}).Post("/{id}/"+action, func(w http.ResponseWriter, req *http.Request, current session) {
+				s.webPurchaseTransitionSubmit(w, req, current, req.PathValue("id"), action)
+			})
 		}
 		if s.purchasePDFs != nil {
 			r.Get("/{id}/pdf", func(w http.ResponseWriter, req *http.Request, current session) {

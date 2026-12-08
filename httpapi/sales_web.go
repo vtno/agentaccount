@@ -141,10 +141,11 @@ func (s *Server) salesWebRoutes(r *webRouter) {
 			})
 		}
 		for _, action := range []string{"issue", "accept", "reject", "convert", "void"} {
-			handler := func(w http.ResponseWriter, req *http.Request, current session) {
-				s.webSalesAction(w, req, current, req.PathValue("id"), action)
-			}
-			r.Get("/{id}/"+action, handler).Post("/{id}/"+action, handler)
+			r.Get("/{id}/"+action, func(w http.ResponseWriter, req *http.Request, current session) {
+				s.webSalesActionForm(w, req, current, req.PathValue("id"), action)
+			}).Post("/{id}/"+action, func(w http.ResponseWriter, req *http.Request, current session) {
+				s.webSalesActionSubmit(w, req, current, req.PathValue("id"), action)
+			})
 		}
 	})
 }
@@ -721,13 +722,20 @@ func salesEditorStatus(err error) int {
 	}
 }
 
-func (s *Server) webSalesAction(w http.ResponseWriter, r *http.Request, current session, id, action string) {
-	if (action == "issue" || action == "convert") && !current.actor.CanPrepare() {
+func authorizeSalesAction(w http.ResponseWriter, actor party.Actor, action string) bool {
+	if (action == "issue" || action == "convert") && !actor.CanPrepare() {
 		http.Error(w, "A preparer or owner role is required for this sales action.", http.StatusForbidden)
-		return
+		return false
 	}
-	if action != "issue" && action != "convert" && !current.actor.CanApprove() {
+	if action != "issue" && action != "convert" && !actor.CanApprove() {
 		http.Error(w, "An approver or owner role is required for this sales action.", http.StatusForbidden)
+		return false
+	}
+	return true
+}
+
+func (s *Server) webSalesActionForm(w http.ResponseWriter, r *http.Request, current session, id, action string) {
+	if !authorizeSalesAction(w, current.actor, action) {
 		return
 	}
 	record, err := s.sales.Get(r.Context(), current.actor, id)
@@ -735,11 +743,19 @@ func (s *Server) webSalesAction(w http.ResponseWriter, r *http.Request, current 
 		s.webError(w, r, current, err)
 		return
 	}
-	if r.Method == http.MethodGet {
-		if !salesActionValid(record, action) {
-			err = fmt.Errorf("%w: %s is not available for a %s in status %s at version %d", sales.ErrInvalidTransition, action, record.Type, record.Status, record.Version)
-		}
-		s.renderSalesAction(w, r, salesEditorStatus(err), current, record, action, salesActionForm{}, err)
+	if !salesActionValid(record, action) {
+		err = fmt.Errorf("%w: %s is not available for a %s in status %s at version %d", sales.ErrInvalidTransition, action, record.Type, record.Status, record.Version)
+	}
+	s.renderSalesAction(w, r, salesEditorStatus(err), current, record, action, salesActionForm{}, err)
+}
+
+func (s *Server) webSalesActionSubmit(w http.ResponseWriter, r *http.Request, current session, id, action string) {
+	if !authorizeSalesAction(w, current.actor, action) {
+		return
+	}
+	record, err := s.sales.Get(r.Context(), current.actor, id)
+	if err != nil {
+		s.webError(w, r, current, err)
 		return
 	}
 	input := salesActionForm{Number: r.Form.Get("number"), Reason: r.Form.Get("reason")}
