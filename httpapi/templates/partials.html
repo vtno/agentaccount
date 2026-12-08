@@ -1,0 +1,53 @@
+{{define "pagination"}}
+<nav class="pagination" aria-label="{{.Label}}">
+  <span>{{if .PrevURL}}<a class="button" rel="prev" href="{{.PrevURL}}"{{if .HXTarget}} hx-target="{{.HXTarget}}" hx-swap="outerHTML settle:0ms" hx-push-url="true"{{end}}>Previous</a>{{end}}</span><span>Page {{.Page}}</span><span>{{if .NextURL}}<a class="button" rel="next" href="{{.NextURL}}"{{if .HXTarget}} hx-target="{{.HXTarget}}" hx-swap="outerHTML settle:0ms" hx-push-url="true"{{end}}>Next</a>{{end}}</span>
+</nav>
+{{end}}
+
+{{define "active-filters"}}
+{{if .Filters}}
+<div class="active-filters" id="{{.ID}}" aria-label="{{.Label}}">
+  <span class="small muted">Active filters:</span>{{range .Filters}}<span class="filter-chip" data-active-filter="{{.Name}}"><span>{{.Label}}</span><a class="filter-remove" data-remove-filter="{{.Name}}" href="{{.RemoveURL}}" aria-label="Remove {{.Label}}">×</a></span>{{end}}<a class="button filter-clear" id="{{.ClearID}}" href="{{.ClearURL}}">Clear all</a>
+</div>
+{{end}}
+{{end}}
+
+{{define "filtered-totals"}}
+<section class="card filtered-totals-card" id="{{.ID}}" aria-label="{{.Label}}">
+  <p class="filtered-totals-caption">Filtered totals · {{.Totals.Count}} {{.Noun}} · THB</p>
+  <dl class="filtered-totals-grid">
+    <div>
+      <dt>Subtotal</dt><dd data-total="subtotal">{{.Totals.Subtotal}}</dd>
+    </div>
+    <div>
+      <dt>Discount</dt><dd data-total="discount">{{.Totals.Discount}}</dd>
+    </div>
+    <div>
+      <dt>Taxable base</dt><dd data-total="taxable-base">{{.Totals.TaxableBase}}</dd>
+    </div>
+    <div>
+      <dt>VAT</dt><dd data-total="vat">{{.Totals.VAT}}</dd>
+    </div>
+    <div>
+      <dt>Gross</dt><dd data-total="gross">{{.Totals.Gross}}</dd>
+    </div>
+    <div>
+      <dt>Expected withholding</dt><dd data-total="withholding">{{.Totals.Withholding}}</dd>
+    </div>
+    <div>
+      <dt>Expected net</dt><dd data-total="net">{{.Totals.Net}}</dd>
+    </div>
+  </dl>
+</section>
+{{end}}
+
+{{define "page-size-field"}}
+<div class="field">
+  <label for="page_size">Rows per page</label>
+  <select id="page_size" name="page_size">
+    <option value="20" {{if eq . 20}}selected{{end}}>20</option>
+    <option value="50" {{if eq . 50}}selected{{end}}>50</option>
+    <option value="100" {{if eq . 100}}selected{{end}}>100</option>
+  </select>
+</div>
+{{end}}

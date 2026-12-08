@@ -162,9 +162,7 @@
     <p class="muted">Adjust your filters to find approved supplier bills.</p>
   </div>
   {{end}} {{if gt .PayablePagination.TotalPages 1}}
-  <nav class="pagination" aria-label="Payable pages">
-    <span>{{if .PrevURL}}<a class="button" rel="prev" href="{{.PrevURL}}" hx-target="#payable-results" hx-swap="outerHTML settle:0ms" hx-push-url="true">Previous</a>{{end}}</span><span>Page {{.PayablePagination.Page}}</span><span>{{if .NextURL}}<a class="button" rel="next" href="{{.NextURL}}" hx-target="#payable-results" hx-swap="outerHTML settle:0ms" hx-push-url="true">Next</a>{{end}}</span>
-  </nav>
+  {{template "pagination" (dict "Label" "Payable pages" "Page" .PayablePagination.Page "PrevURL" .PrevURL "NextURL" .NextURL "HXTarget" "#payable-results")}}
   {{end}}
 </section>
 {{end}}
