@@ -1,57 +1,208 @@
-{{define "master-data"}}{{template "header" (dict "Title" "Master data")}}{{template "navigation" .}}
-{{$kind := .MasterDataKind}}
-{{if .Success}}<div class="draft-notice" role="status" id="master-data-create-success">{{.Success}}</div>{{end}}
-{{if .Error}}<div class="alert" role="alert" id="master-data-create-error"><strong>Record needs attention.</strong><br>{{.Error}}</div>{{end}}
-<div class="page-header"><div><h1>{{if eq $kind "items"}}Items{{else if eq $kind "projects"}}Projects{{else if eq $kind "categories"}}Categories{{else}}Payment accounts{{end}}</h1><p class="muted">Reusable records for your company’s accounting workflows.</p></div>
-{{if .Actor.CanPrepare}}
-<details class="master-data-create" id="master-data-create-panel" {{if .Error}}open{{end}}>
-  <summary class="button add-menu-trigger" aria-label="Add record" title="Add record">+</summary>
-  <form id="{{$kind}}-create-form" class="settings-form" method="post" action="/{{$kind}}" hx-boost="false" data-pending-form data-pending-status="master-data-create-pending" aria-labelledby="master-data-create-heading">
-    <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="idempotency_key" value="{{.Key}}">
-    <h2 id="master-data-create-heading">New record</h2>
-    <div class="form-grid">
-    {{if eq $kind "items"}}
-      <div class="field wide"><label for="item-description">Description</label><input id="item-description" name="description" value="{{.ItemInput.Description}}" required aria-invalid="{{if .ErrorFor "description"}}true{{else}}false{{end}}" aria-describedby="error-item-description">{{if .ErrorFor "description"}}<p class="field-error" id="error-item-description">{{.ErrorFor "description"}}</p>{{end}}</div>
-      <div class="field"><label for="item-unit">Unit</label><input id="item-unit" name="unit" value="{{.ItemInput.Unit}}"></div>
-      <div class="field"><label for="item-sell-price">Default sell price (THB)</label><input id="item-sell-price" name="default_sell_price" value="{{.ItemInput.DefaultSellPrice}}" inputmode="decimal" required aria-invalid="{{if .ErrorFor "default_sell_price"}}true{{else}}false{{end}}" aria-describedby="error-item-sell-price">{{if .ErrorFor "default_sell_price"}}<p class="field-error" id="error-item-sell-price">{{.ErrorFor "default_sell_price"}}</p>{{end}}</div>
-      <div class="field"><label for="item-purchase-price">Default purchase price (THB)</label><input id="item-purchase-price" name="default_purchase_price" value="{{.ItemInput.DefaultPurchasePrice}}" inputmode="decimal" required aria-invalid="{{if .ErrorFor "default_purchase_price"}}true{{else}}false{{end}}" aria-describedby="error-item-purchase-price">{{if .ErrorFor "default_purchase_price"}}<p class="field-error" id="error-item-purchase-price">{{.ErrorFor "default_purchase_price"}}</p>{{end}}</div>
-      <div class="field"><label for="item-vat">Default VAT treatment</label><select id="item-vat" name="default_vat_treatment" aria-invalid="{{if .ErrorFor "default_vat_treatment"}}true{{else}}false{{end}}" aria-describedby="error-item-vat"><option value="none" {{if eq .ItemInput.DefaultVATTreatment "none"}}selected{{end}}>No VAT</option><option value="excluded" {{if eq .ItemInput.DefaultVATTreatment "excluded"}}selected{{end}}>VAT excluded</option><option value="included" {{if eq .ItemInput.DefaultVATTreatment "included"}}selected{{end}}>VAT included</option></select>{{if .ErrorFor "default_vat_treatment"}}<p class="field-error" id="error-item-vat">{{.ErrorFor "default_vat_treatment"}}</p>{{end}}</div>
-      <div class="field checkbox-field"><label for="item-stock"><input id="item-stock" type="checkbox" name="stock_tracked" value="true" {{if .ItemInput.StockTracked}}checked{{end}}>Track stock quantity</label></div>
-    {{else if eq $kind "projects"}}
-      <div class="field wide"><label for="project-name">Name</label><input id="project-name" name="name" value="{{.ProjectInput.Name}}" required aria-invalid="{{if .ErrorFor "name"}}true{{else}}false{{end}}" aria-describedby="error-project-name">{{if .ErrorFor "name"}}<p class="field-error" id="error-project-name">{{.ErrorFor "name"}}</p>{{end}}</div>
-      <div class="field"><label for="project-code">Code</label><input id="project-code" name="code" value="{{.ProjectInput.Code}}" required aria-invalid="{{if .ErrorFor "code"}}true{{else}}false{{end}}" aria-describedby="error-project-code">{{if .ErrorFor "code"}}<p class="field-error" id="error-project-code">{{.ErrorFor "code"}}</p>{{end}}</div>
-      <div class="field checkbox-field"><label for="project-active"><input id="project-active" type="checkbox" name="active" value="true" {{if .ProjectInput.Active}}checked{{end}}>Active</label></div>
-    {{else if eq $kind "categories"}}
-      <div class="field wide"><label for="category-name">Name</label><input id="category-name" name="name" value="{{.CategoryInput.Name}}" required aria-invalid="{{if .ErrorFor "name"}}true{{else}}false{{end}}" aria-describedby="error-category-name">{{if .ErrorFor "name"}}<p class="field-error" id="error-category-name">{{.ErrorFor "name"}}</p>{{end}}</div>
-      <div class="field"><label for="category-code">Code</label><input id="category-code" name="code" value="{{.CategoryInput.Code}}" required aria-invalid="{{if .ErrorFor "code"}}true{{else}}false{{end}}" aria-describedby="error-category-code">{{if .ErrorFor "code"}}<p class="field-error" id="error-category-code">{{.ErrorFor "code"}}</p>{{end}}</div>
-      <div class="field"><label for="category-account">Account mapping</label><input id="category-account" name="account_mapping" value="{{.CategoryInput.AccountMapping}}" aria-invalid="{{if .ErrorFor "account_mapping"}}true{{else}}false{{end}}" aria-describedby="error-category-account">{{if .ErrorFor "account_mapping"}}<p class="field-error" id="error-category-account">{{.ErrorFor "account_mapping"}}</p>{{end}}</div>
-      <div class="field"><label for="category-valid-from">Mapping valid from</label><input id="category-valid-from" type="date" name="mapping_valid_from" value="{{.CategoryInput.MappingValidFrom}}" aria-invalid="{{if .ErrorFor "mapping_valid_from"}}true{{else}}false{{end}}" aria-describedby="error-category-valid-from">{{if .ErrorFor "mapping_valid_from"}}<p class="field-error" id="error-category-valid-from">{{.ErrorFor "mapping_valid_from"}}</p>{{end}}</div>
-      <div class="field"><label for="category-valid-to">Mapping valid to</label><input id="category-valid-to" type="date" name="mapping_valid_to" value="{{.CategoryInput.MappingValidTo}}" aria-invalid="{{if .ErrorFor "mapping_valid_to"}}true{{else}}false{{end}}" aria-describedby="error-category-valid-to">{{if .ErrorFor "mapping_valid_to"}}<p class="field-error" id="error-category-valid-to">{{.ErrorFor "mapping_valid_to"}}</p>{{end}}</div>
-      <div class="field checkbox-field"><label for="category-active"><input id="category-active" type="checkbox" name="active" value="true" {{if .CategoryInput.Active}}checked{{end}}>Active</label></div>
-    {{else}}
-      <div class="field wide"><label for="payment-account-name">Display name</label><input id="payment-account-name" name="display_name" value="{{.PaymentAccountInput.DisplayName}}" required aria-invalid="{{if .ErrorFor "display_name"}}true{{else}}false{{end}}" aria-describedby="error-payment-account-name">{{if .ErrorFor "display_name"}}<p class="field-error" id="error-payment-account-name">{{.ErrorFor "display_name"}}</p>{{end}}</div>
-      <div class="field"><label for="payment-account-method">Method type</label><select id="payment-account-method" name="method_type" aria-invalid="{{if .ErrorFor "method_type"}}true{{else}}false{{end}}" aria-describedby="error-payment-account-method"><option value="cash" {{if eq .PaymentAccountInput.MethodType "cash"}}selected{{end}}>Cash</option><option value="bank" {{if eq .PaymentAccountInput.MethodType "bank"}}selected{{end}}>Bank</option><option value="other" {{if eq .PaymentAccountInput.MethodType "other"}}selected{{end}}>Other</option></select>{{if .ErrorFor "method_type"}}<p class="field-error" id="error-payment-account-method">{{.ErrorFor "method_type"}}</p>{{end}}</div>
-      <div class="field wide"><label for="payment-account-bank">Bank details (optional)</label><textarea id="payment-account-bank" name="bank_details" autocomplete="off" aria-describedby="payment-account-bank-help"></textarea><p class="muted small" id="payment-account-bank-help">Stored securely for creation only. Bank details are never shown in lists or responses; re-enter them after a validation error.</p></div>
-    {{end}}
-    </div>
-    <div class="button-row"><button class="button button-primary" id="create-master-data" type="submit" data-pending-submit>Add record</button><button class="button" type="button" data-close-create>Cancel</button><span class="muted" id="master-data-create-pending" role="status" aria-live="polite"></span></div>
-  </form>
-</details>
-{{else}}<p class="muted" id="master-data-read-only">Your role can view these records but cannot create them.</p>{{end}}
+{{define "master-data"}}
+{{template "header" (dict "Title" "Master data")}}{{template "navigation" .}} {{$kind := .MasterDataKind}} {{if .Success}}
+<div class="draft-notice" role="status" id="master-data-create-success">{{.Success}}</div>
+{{end}} {{if .Error}}
+<div class="alert" role="alert" id="master-data-create-error"><strong>Record needs attention.</strong><br>{{.Error}}</div>
+{{end}}
+<div class="page-header">
+  <div>
+    <h1>{{if eq $kind "items"}}Items{{else if eq $kind "projects"}}Projects{{else if eq $kind "categories"}}Categories{{else}}Payment accounts{{end}}</h1>
+    <p class="muted">Reusable records for your company’s accounting workflows.</p>
+  </div>
+  {{if .Actor.CanPrepare}}
+  <details class="master-data-create" id="master-data-create-panel" {{if .Error}}open{{end}}>
+    <summary class="button add-menu-trigger" aria-label="Add record" title="Add record">+</summary>
+    <form id="{{$kind}}-create-form" class="settings-form" method="post" action="/{{$kind}}" hx-boost="false" data-pending-form data-pending-status="master-data-create-pending" aria-labelledby="master-data-create-heading">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <input type="hidden" name="idempotency_key" value="{{.Key}}">
+      <h2 id="master-data-create-heading">New record</h2>
+      <div class="form-grid">
+        {{if eq $kind "items"}}
+        <div class="field wide">
+          <label for="item-description">Description</label><input id="item-description" name="description" value="{{.ItemInput.Description}}" required aria-invalid="{{if .ErrorFor "description"}}true{{else}}false{{end}}" aria-describedby="error-item-description">{{if .ErrorFor "description"}}
+          <p class="field-error" id="error-item-description">{{.ErrorFor "description"}}</p>
+          {{end}}
+        </div>
+        <div class="field">
+          <label for="item-unit">Unit</label><input id="item-unit" name="unit" value="{{.ItemInput.Unit}}">
+        </div>
+        <div class="field">
+          <label for="item-sell-price">Default sell price (THB)</label><input id="item-sell-price" name="default_sell_price" value="{{.ItemInput.DefaultSellPrice}}" inputmode="decimal" required aria-invalid="{{if .ErrorFor "default_sell_price"}}true{{else}}false{{end}}" aria-describedby="error-item-sell-price">{{if .ErrorFor "default_sell_price"}}
+          <p class="field-error" id="error-item-sell-price">{{.ErrorFor "default_sell_price"}}</p>
+          {{end}}
+        </div>
+        <div class="field">
+          <label for="item-purchase-price">Default purchase price (THB)</label><input id="item-purchase-price" name="default_purchase_price" value="{{.ItemInput.DefaultPurchasePrice}}" inputmode="decimal" required aria-invalid="{{if .ErrorFor "default_purchase_price"}}true{{else}}false{{end}}" aria-describedby="error-item-purchase-price">{{if .ErrorFor "default_purchase_price"}}
+          <p class="field-error" id="error-item-purchase-price">{{.ErrorFor "default_purchase_price"}}</p>
+          {{end}}
+        </div>
+        <div class="field">
+          <label for="item-vat">Default VAT treatment</label>
+          <select id="item-vat" name="default_vat_treatment" aria-invalid="{{if .ErrorFor "default_vat_treatment"}}true{{else}}false{{end}}" aria-describedby="error-item-vat">
+            <option value="none" {{if eq .ItemInput.DefaultVATTreatment "none"}}selected{{end}}>No VAT</option>
+            <option value="excluded" {{if eq .ItemInput.DefaultVATTreatment "excluded"}}selected{{end}}>VAT excluded</option>
+            <option value="included" {{if eq .ItemInput.DefaultVATTreatment "included"}}selected{{end}}>VAT included</option>
+          </select>
+          {{if .ErrorFor "default_vat_treatment"}}
+          <p class="field-error" id="error-item-vat">{{.ErrorFor "default_vat_treatment"}}</p>
+          {{end}}
+        </div>
+        <div class="field checkbox-field">
+          <label for="item-stock"><input id="item-stock" type="checkbox" name="stock_tracked" value="true" {{if .ItemInput.StockTracked}}checked{{end}}>Track stock quantity</label>
+        </div>
+        {{else if eq $kind "projects"}}
+        <div class="field wide">
+          <label for="project-name">Name</label><input id="project-name" name="name" value="{{.ProjectInput.Name}}" required aria-invalid="{{if .ErrorFor "name"}}true{{else}}false{{end}}" aria-describedby="error-project-name">{{if .ErrorFor "name"}}
+          <p class="field-error" id="error-project-name">{{.ErrorFor "name"}}</p>
+          {{end}}
+        </div>
+        <div class="field">
+          <label for="project-code">Code</label><input id="project-code" name="code" value="{{.ProjectInput.Code}}" required aria-invalid="{{if .ErrorFor "code"}}true{{else}}false{{end}}" aria-describedby="error-project-code">{{if .ErrorFor "code"}}
+          <p class="field-error" id="error-project-code">{{.ErrorFor "code"}}</p>
+          {{end}}
+        </div>
+        <div class="field checkbox-field">
+          <label for="project-active"><input id="project-active" type="checkbox" name="active" value="true" {{if .ProjectInput.Active}}checked{{end}}>Active</label>
+        </div>
+        {{else if eq $kind "categories"}}
+        <div class="field wide">
+          <label for="category-name">Name</label><input id="category-name" name="name" value="{{.CategoryInput.Name}}" required aria-invalid="{{if .ErrorFor "name"}}true{{else}}false{{end}}" aria-describedby="error-category-name">{{if .ErrorFor "name"}}
+          <p class="field-error" id="error-category-name">{{.ErrorFor "name"}}</p>
+          {{end}}
+        </div>
+        <div class="field">
+          <label for="category-code">Code</label><input id="category-code" name="code" value="{{.CategoryInput.Code}}" required aria-invalid="{{if .ErrorFor "code"}}true{{else}}false{{end}}" aria-describedby="error-category-code">{{if .ErrorFor "code"}}
+          <p class="field-error" id="error-category-code">{{.ErrorFor "code"}}</p>
+          {{end}}
+        </div>
+        <div class="field">
+          <label for="category-account">Account mapping</label><input id="category-account" name="account_mapping" value="{{.CategoryInput.AccountMapping}}" aria-invalid="{{if .ErrorFor "account_mapping"}}true{{else}}false{{end}}" aria-describedby="error-category-account">{{if .ErrorFor "account_mapping"}}
+          <p class="field-error" id="error-category-account">{{.ErrorFor "account_mapping"}}</p>
+          {{end}}
+        </div>
+        <div class="field">
+          <label for="category-valid-from">Mapping valid from</label><input id="category-valid-from" type="date" name="mapping_valid_from" value="{{.CategoryInput.MappingValidFrom}}" aria-invalid="{{if .ErrorFor "mapping_valid_from"}}true{{else}}false{{end}}" aria-describedby="error-category-valid-from">{{if .ErrorFor "mapping_valid_from"}}
+          <p class="field-error" id="error-category-valid-from">{{.ErrorFor "mapping_valid_from"}}</p>
+          {{end}}
+        </div>
+        <div class="field">
+          <label for="category-valid-to">Mapping valid to</label><input id="category-valid-to" type="date" name="mapping_valid_to" value="{{.CategoryInput.MappingValidTo}}" aria-invalid="{{if .ErrorFor "mapping_valid_to"}}true{{else}}false{{end}}" aria-describedby="error-category-valid-to">{{if .ErrorFor "mapping_valid_to"}}
+          <p class="field-error" id="error-category-valid-to">{{.ErrorFor "mapping_valid_to"}}</p>
+          {{end}}
+        </div>
+        <div class="field checkbox-field">
+          <label for="category-active"><input id="category-active" type="checkbox" name="active" value="true" {{if .CategoryInput.Active}}checked{{end}}>Active</label>
+        </div>
+        {{else}}
+        <div class="field wide">
+          <label for="payment-account-name">Display name</label><input id="payment-account-name" name="display_name" value="{{.PaymentAccountInput.DisplayName}}" required aria-invalid="{{if .ErrorFor "display_name"}}true{{else}}false{{end}}" aria-describedby="error-payment-account-name">{{if .ErrorFor "display_name"}}
+          <p class="field-error" id="error-payment-account-name">{{.ErrorFor "display_name"}}</p>
+          {{end}}
+        </div>
+        <div class="field">
+          <label for="payment-account-method">Method type</label>
+          <select id="payment-account-method" name="method_type" aria-invalid="{{if .ErrorFor "method_type"}}true{{else}}false{{end}}" aria-describedby="error-payment-account-method">
+            <option value="cash" {{if eq .PaymentAccountInput.MethodType "cash"}}selected{{end}}>Cash</option>
+            <option value="bank" {{if eq .PaymentAccountInput.MethodType "bank"}}selected{{end}}>Bank</option>
+            <option value="other" {{if eq .PaymentAccountInput.MethodType "other"}}selected{{end}}>Other</option>
+          </select>
+          {{if .ErrorFor "method_type"}}
+          <p class="field-error" id="error-payment-account-method">{{.ErrorFor "method_type"}}</p>
+          {{end}}
+        </div>
+        <div class="field wide">
+          <label for="payment-account-bank">Bank details (optional)</label><textarea id="payment-account-bank" name="bank_details" autocomplete="off" aria-describedby="payment-account-bank-help"></textarea>
+          <p class="muted small" id="payment-account-bank-help">Stored securely for creation only. Bank details are never shown in lists or responses; re-enter them after a validation error.</p>
+        </div>
+        {{end}}
+      </div>
+      <div class="button-row">
+        <button class="button button-primary" id="create-master-data" type="submit" data-pending-submit>Add record</button>
+        <button class="button" type="button" data-close-create>Cancel</button>
+        <span class="muted" id="master-data-create-pending" role="status" aria-live="polite"></span>
+      </div>
+    </form>
+  </details>
+  {{else}}
+  <p class="muted" id="master-data-read-only">Your role can view these records but cannot create them.</p>
+  {{end}}
 </div>
 <section class="card" id="master-data-results" aria-labelledby="master-data-list-heading">
   <h2 id="master-data-list-heading">All records <span class="muted">({{if eq $kind "items"}}{{len .Items}}{{else if eq $kind "projects"}}{{len .Projects}}{{else if eq $kind "categories"}}{{len .Categories}}{{else}}{{len .PaymentAccounts}}{{end}})</span></h2>
-  <div class="table-wrap master-data-table"><table><thead><tr>
-  {{if eq $kind "items"}}<th scope="col">Description</th><th scope="col">Unit</th><th scope="col" class="money">Sell price (THB)</th><th scope="col" class="money">Purchase price (THB)</th><th scope="col">VAT / stock</th>
-  {{else if eq $kind "projects"}}<th scope="col">Project</th><th scope="col">Code</th><th scope="col">Status</th>
-  {{else if eq $kind "categories"}}<th scope="col">Category</th><th scope="col">Code</th><th scope="col">Account mapping</th><th scope="col">Effective dates</th><th scope="col">Status</th>
-  {{else}}<th scope="col">Payment account</th><th scope="col">Method type</th>{{end}}
-  </tr></thead><tbody>
-  {{if eq $kind "items"}}{{range .Items}}<tr id="item-{{.ID}}"><td data-label="Description"><a href="{{.WebURL}}">{{.Description}}</a></td><td data-label="Unit">{{if .Unit}}{{.Unit}}{{else}}—{{end}}</td><td data-label="Sell price (THB)" class="money">{{.DefaultSellPrice}}</td><td data-label="Purchase price (THB)" class="money">{{.DefaultPurchasePrice}}</td><td data-label="VAT / stock">{{.DefaultVATTreatment}}<br>{{if .StockTracked}}Stock tracked{{else}}Stock not tracked{{end}}</td></tr>{{end}}
-  {{else if eq $kind "projects"}}{{range .Projects}}<tr id="project-{{.ID}}"><td data-label="Project"><a href="{{.WebURL}}">{{.Name}}</a></td><td data-label="Code">{{.Code}}</td><td data-label="Status">{{if .Active}}Active{{else}}Inactive{{end}}</td></tr>{{end}}
-  {{else if eq $kind "categories"}}{{range .Categories}}<tr id="category-{{.ID}}"><td data-label="Category"><a href="{{.WebURL}}">{{.Name}}</a></td><td data-label="Code">{{.Code}}</td><td data-label="Account mapping">{{if .AccountMapping}}{{.AccountMapping}}{{else}}—{{end}}</td><td data-label="Effective dates">{{if .MappingValidFrom}}{{.MappingValidFrom}}{{else}}—{{end}} to {{if .MappingValidTo}}{{.MappingValidTo}}{{else}}—{{end}}</td><td data-label="Status">{{if .Active}}Active{{else}}Inactive{{end}}</td></tr>{{end}}
-  {{else}}{{range .PaymentAccounts}}<tr id="payment-account-{{.ID}}"><td data-label="Payment account"><a href="{{.WebURL}}">{{.DisplayName}}</a></td><td data-label="Method type">{{.MethodType}}</td></tr>{{end}}{{end}}
-  </tbody></table></div>
-  {{if and (eq $kind "items") (not .Items)}}<div class="empty"><p>No items yet.</p></div>{{else if and (eq $kind "projects") (not .Projects)}}<div class="empty"><p>No projects yet.</p></div>{{else if and (eq $kind "categories") (not .Categories)}}<div class="empty"><p>No categories yet.</p></div>{{else if and (eq $kind "payment-accounts") (not .PaymentAccounts)}}<div class="empty"><p>No payment accounts yet.</p></div>{{end}}
+  <div class="table-wrap master-data-table">
+    <table>
+      <thead>
+        <tr>
+          {{if eq $kind "items"}}
+          <th scope="col">Description</th>
+          <th scope="col">Unit</th>
+          <th scope="col" class="money">Sell price (THB)</th>
+          <th scope="col" class="money">Purchase price (THB)</th>
+          <th scope="col">VAT / stock</th>
+          {{else if eq $kind "projects"}}
+          <th scope="col">Project</th>
+          <th scope="col">Code</th>
+          <th scope="col">Status</th>
+          {{else if eq $kind "categories"}}
+          <th scope="col">Category</th>
+          <th scope="col">Code</th>
+          <th scope="col">Account mapping</th>
+          <th scope="col">Effective dates</th>
+          <th scope="col">Status</th>
+          {{else}}
+          <th scope="col">Payment account</th>
+          <th scope="col">Method type</th>
+          {{end}}
+        </tr>
+      </thead>
+      <tbody>
+        {{if eq $kind "items"}}{{range .Items}}
+        <tr id="item-{{.ID}}">
+          <td data-label="Description"><a href="{{.WebURL}}">{{.Description}}</a></td>
+          <td data-label="Unit">{{if .Unit}}{{.Unit}}{{else}}—{{end}}</td>
+          <td data-label="Sell price (THB)" class="money">{{.DefaultSellPrice}}</td>
+          <td data-label="Purchase price (THB)" class="money">{{.DefaultPurchasePrice}}</td>
+          <td data-label="VAT / stock">{{.DefaultVATTreatment}}<br>{{if .StockTracked}}Stock tracked{{else}}Stock not tracked{{end}}</td>
+        </tr>
+        {{end}} {{else if eq $kind "projects"}}{{range .Projects}}
+        <tr id="project-{{.ID}}">
+          <td data-label="Project"><a href="{{.WebURL}}">{{.Name}}</a></td>
+          <td data-label="Code">{{.Code}}</td>
+          <td data-label="Status">{{if .Active}}Active{{else}}Inactive{{end}}</td>
+        </tr>
+        {{end}} {{else if eq $kind "categories"}}{{range .Categories}}
+        <tr id="category-{{.ID}}">
+          <td data-label="Category"><a href="{{.WebURL}}">{{.Name}}</a></td>
+          <td data-label="Code">{{.Code}}</td>
+          <td data-label="Account mapping">{{if .AccountMapping}}{{.AccountMapping}}{{else}}—{{end}}</td>
+          <td data-label="Effective dates">{{if .MappingValidFrom}}{{.MappingValidFrom}}{{else}}—{{end}} to {{if .MappingValidTo}}{{.MappingValidTo}}{{else}}—{{end}}</td>
+          <td data-label="Status">{{if .Active}}Active{{else}}Inactive{{end}}</td>
+        </tr>
+        {{end}} {{else}}{{range .PaymentAccounts}}
+        <tr id="payment-account-{{.ID}}">
+          <td data-label="Payment account"><a href="{{.WebURL}}">{{.DisplayName}}</a></td>
+          <td data-label="Method type">{{.MethodType}}</td>
+        </tr>
+        {{end}}{{end}}
+      </tbody>
+    </table>
+  </div>
+  {{if and (eq $kind "items") (not .Items)}}
+  <div class="empty">
+    <p>No items yet.</p>
+  </div>
+  {{else if and (eq $kind "projects") (not .Projects)}}
+  <div class="empty">
+    <p>No projects yet.</p>
+  </div>
+  {{else if and (eq $kind "categories") (not .Categories)}}
+  <div class="empty">
+    <p>No categories yet.</p>
+  </div>
+  {{else if and (eq $kind "payment-accounts") (not .PaymentAccounts)}}
+  <div class="empty">
+    <p>No payment accounts yet.</p>
+  </div>
+  {{end}}
 </section>
 {{template "footer" .}}{{end}}

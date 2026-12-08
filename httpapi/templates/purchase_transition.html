@@ -1,12 +1,87 @@
-{{define "purchase-transition"}}{{template "header" (dict "Title" "Purchase order transition")}}{{template "navigation" .}}<div id="purchase-{{.PurchaseTransition}}">
-<div class="page-header"><div><a class="small" href="/purchases/{{.Purchase.ID}}">← Purchase order</a><h1>{{if eq .PurchaseTransition "close"}}Close{{else}}Void{{end}} purchase order</h1><p class="muted">Review the exact document and consequence before continuing.</p></div><span class="status status-{{.Purchase.Status}}">{{.Purchase.Status}}</span></div>
-{{if .Error}}<div class="alert" role="alert" id="purchase-{{.PurchaseTransition}}-error-summary"><strong>Purchase order was not {{if eq .PurchaseTransition "close"}}closed{{else}}voided{{end}}.</strong><br>{{.Error}}</div>{{end}}
-<div class="detail-grid"><div class="detail-stack">
-<section class="card" id="purchase-{{.PurchaseTransition}}-review"><h2>Document review</h2><div class="form-grid"><div><p class="label">Document type</p><p>Purchase order</p></div><div><p class="label">Document number</p><p>{{.Purchase.Number}}</p></div><div><p class="label">Supplier</p><p>{{.Purchase.Supplier.LegalName}}</p></div><div><p class="label">Current status</p><p>{{.Purchase.Status}}</p></div><div><p class="label">Current version</p><p id="purchase-{{.PurchaseTransition}}-version">{{.Purchase.Version}}</p></div><div><p class="label">Exact total</p><p class="grand"><strong id="purchase-{{.PurchaseTransition}}-total">{{.Purchase.Totals.Gross}} {{.Purchase.Totals.Currency}}</strong></p></div></div></section>
-<section class="card"><h2>Consequence</h2>{{if eq .PurchaseTransition "close"}}<p>Closing ends the open purchase order workflow and cannot be undone.</p><p><strong>Closing does not recognize an expense or record a payment.</strong> Those remain separate workflows.</p>{{else}}<p>Voiding marks this issued purchase order as void and cannot be undone.</p><p><strong>Voiding retains issued snapshots, receiving history, and audit history; it is not deletion.</strong> It does not create or change an expense or payment.</p>{{end}}</section>
-</div><aside class="detail-stack detail-sidebar">{{if and .Actor.CanApprove (eq .Purchase.Status "issued")}}<section class="card actions-card"><h2>Confirm {{if eq .PurchaseTransition "close"}}closure{{else}}void{{end}}</h2><form id="purchase-{{.PurchaseTransition}}-form" method="post" action="/purchases/{{.Purchase.ID}}/{{.PurchaseTransition}}" hx-boost="false" data-pending-form data-pending-status="purchase-{{.PurchaseTransition}}-pending">
-<input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="version" value="{{.Purchase.Version}}"><input type="hidden" name="idempotency_key" value="{{.Key}}">
-<div class="field"><label for="reason">{{if eq .PurchaseTransition "close"}}Close{{else}}Void{{end}} reason</label><textarea id="reason" name="reason" required {{if .ErrorFor "reason"}}aria-invalid="true" aria-describedby="error-reason"{{end}}>{{.TransitionInput.Reason}}</textarea>{{if .ErrorFor "reason"}}<p class="field-error" id="error-reason">{{.ErrorFor "reason"}}</p>{{end}}</div>
-<button class="button {{if eq .PurchaseTransition "close"}}button-primary{{else}}button-danger{{end}}" id="confirm-{{.PurchaseTransition}}-purchase" type="submit" data-pending-submit>{{if eq .PurchaseTransition "close"}}Close{{else}}Void{{end}} purchase order</button><p class="small muted">Keep this idempotency key when retrying the same request. A replay returns the original purchase order without another audit event.</p>
-</form><p class="small muted" id="purchase-{{.PurchaseTransition}}-pending" role="status" aria-live="polite"></p></section>{{else}}<section class="card"><h2>No {{.PurchaseTransition}} action available</h2><p class="muted">Current status is {{.Purchase.Status}} at version {{.Purchase.Version}}. Return to the purchase order to review its current details and history.</p><a class="button" href="/purchases/{{.Purchase.ID}}">Back to purchase order</a></section>{{end}}</aside></div>
-</div>{{template "footer" .}}{{end}}
+{{define "purchase-transition"}}
+{{template "header" (dict "Title" "Purchase order transition")}}{{template "navigation" .}}
+<div id="purchase-{{.PurchaseTransition}}">
+  <div class="page-header">
+    <div>
+      <a class="small" href="/purchases/{{.Purchase.ID}}">← Purchase order</a>
+      <h1>{{if eq .PurchaseTransition "close"}}Close{{else}}Void{{end}} purchase order</h1>
+      <p class="muted">Review the exact document and consequence before continuing.</p>
+    </div>
+    <span class="status status-{{.Purchase.Status}}">{{.Purchase.Status}}</span>
+  </div>
+  {{if .Error}}
+  <div class="alert" role="alert" id="purchase-{{.PurchaseTransition}}-error-summary">
+    <strong>Purchase order was not {{if eq .PurchaseTransition "close"}}closed{{else}}voided{{end}}.</strong><br>{{.Error}}
+  </div>
+  {{end}}
+  <div class="detail-grid">
+    <div class="detail-stack">
+      <section class="card" id="purchase-{{.PurchaseTransition}}-review">
+        <h2>Document review</h2>
+        <div class="form-grid">
+          <div>
+            <p class="label">Document type</p>
+            <p>Purchase order</p>
+          </div>
+          <div>
+            <p class="label">Document number</p>
+            <p>{{.Purchase.Number}}</p>
+          </div>
+          <div>
+            <p class="label">Supplier</p>
+            <p>{{.Purchase.Supplier.LegalName}}</p>
+          </div>
+          <div>
+            <p class="label">Current status</p>
+            <p>{{.Purchase.Status}}</p>
+          </div>
+          <div>
+            <p class="label">Current version</p>
+            <p id="purchase-{{.PurchaseTransition}}-version">{{.Purchase.Version}}</p>
+          </div>
+          <div>
+            <p class="label">Exact total</p>
+            <p class="grand"><strong id="purchase-{{.PurchaseTransition}}-total">{{.Purchase.Totals.Gross}} {{.Purchase.Totals.Currency}}</strong></p>
+          </div>
+        </div>
+      </section>
+      <section class="card">
+        <h2>Consequence</h2>
+        {{if eq .PurchaseTransition "close"}}
+        <p>Closing ends the open purchase order workflow and cannot be undone.</p>
+        <p><strong>Closing does not recognize an expense or record a payment.</strong> Those remain separate workflows.</p>
+        {{else}}
+        <p>Voiding marks this issued purchase order as void and cannot be undone.</p>
+        <p><strong>Voiding retains issued snapshots, receiving history, and audit history; it is not deletion.</strong> It does not create or change an expense or payment.</p>
+        {{end}}
+      </section>
+    </div>
+    <aside class="detail-stack detail-sidebar">
+      {{if and .Actor.CanApprove (eq .Purchase.Status "issued")}}
+      <section class="card actions-card">
+        <h2>Confirm {{if eq .PurchaseTransition "close"}}closure{{else}}void{{end}}</h2>
+        <form id="purchase-{{.PurchaseTransition}}-form" method="post" action="/purchases/{{.Purchase.ID}}/{{.PurchaseTransition}}" hx-boost="false" data-pending-form data-pending-status="purchase-{{.PurchaseTransition}}-pending">
+          <input type="hidden" name="csrf" value="{{.CSRF}}">
+          <input type="hidden" name="version" value="{{.Purchase.Version}}">
+          <input type="hidden" name="idempotency_key" value="{{.Key}}">
+          <div class="field">
+            <label for="reason">{{if eq .PurchaseTransition "close"}}Close{{else}}Void{{end}} reason</label><textarea id="reason" name="reason" required {{if .ErrorFor "reason"}}aria-invalid="true" aria-describedby="error-reason"{{end}}>{{.TransitionInput.Reason}}</textarea>{{if .ErrorFor "reason"}}
+            <p class="field-error" id="error-reason">{{.ErrorFor "reason"}}</p>
+            {{end}}
+          </div>
+          <button class="button {{if eq .PurchaseTransition "close"}}button-primary{{else}}button-danger{{end}}" id="confirm-{{.PurchaseTransition}}-purchase" type="submit" data-pending-submit>{{if eq .PurchaseTransition "close"}}Close{{else}}Void{{end}} purchase order</button>
+          <p class="small muted">Keep this idempotency key when retrying the same request. A replay returns the original purchase order without another audit event.</p>
+        </form>
+        <p class="small muted" id="purchase-{{.PurchaseTransition}}-pending" role="status" aria-live="polite"></p>
+      </section>
+      {{else}}
+      <section class="card">
+        <h2>No {{.PurchaseTransition}} action available</h2>
+        <p class="muted">Current status is {{.Purchase.Status}} at version {{.Purchase.Version}}. Return to the purchase order to review its current details and history.</p>
+        <a class="button" href="/purchases/{{.Purchase.ID}}">Back to purchase order</a>
+      </section>
+      {{end}}
+    </aside>
+  </div>
+</div>
+{{template "footer" .}}{{end}}

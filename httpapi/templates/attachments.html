@@ -1,17 +1,76 @@
-{{define "evidence"}}{{if .EvidenceEnabled}}<section class="card evidence" id="evidence">
+{{define "evidence"}}
+{{if .EvidenceEnabled}}
+<section class="card evidence" id="evidence">
   <h2>Private evidence</h2>
   <p class="small muted">PDF, PNG, and JPEG files up to 10 MiB. Files are available only to authenticated members of this company.</p>
-  {{if .Attachments}}<ul class="attachment-list">{{range .Attachments}}<li class="evidence-item" data-attachment-id="{{.ID}}"><strong>{{.Filename}}</strong><br><span class="small muted">{{.MediaType}} · {{.ByteSize}} bytes · uploaded by {{.UploadedBy}} at {{.CreatedAt}}</span><br><a href="{{.ViewURL}}" target="_blank" rel="noopener">View</a> · <a href="{{.DownloadURL}}">Download</a></li>{{end}}</ul>{{else}}<p class="muted" id="no-evidence">No private evidence has been uploaded.</p>{{end}}
-  {{if .CanUploadAttachments}}<form id="evidence-upload-form" method="post" action="{{.AttachmentUploadURL}}" enctype="multipart/form-data" hx-boost="false"><input type="hidden" name="csrf" value="{{.CSRF}}"><div class="field"><label for="evidence-file">Add evidence</label><input id="evidence-file" name="file" type="file" accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg" required></div><button class="button button-primary" id="upload-evidence" type="submit">Upload private evidence</button></form>{{else}}<p class="small muted">Your role or this record's state does not allow evidence uploads.</p>{{end}}
-</section>{{end}}{{end}}
+  {{if .Attachments}}
+  <ul class="attachment-list">
+    {{range .Attachments}}
+    <li class="evidence-item" data-attachment-id="{{.ID}}">
+      <strong>{{.Filename}}</strong><br><span class="small muted">{{.MediaType}} · {{.ByteSize}} bytes · uploaded by {{.UploadedBy}} at {{.CreatedAt}}</span><br><a href="{{.ViewURL}}" target="_blank" rel="noopener">View</a> · <a href="{{.DownloadURL}}">Download</a>
+    </li>
+    {{end}}
+  </ul>
+  {{else}}
+  <p class="muted" id="no-evidence">No private evidence has been uploaded.</p>
+  {{end}} {{if .CanUploadAttachments}}
+  <form id="evidence-upload-form" method="post" action="{{.AttachmentUploadURL}}" enctype="multipart/form-data" hx-boost="false">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <div class="field">
+      <label for="evidence-file">Add evidence</label><input id="evidence-file" name="file" type="file" accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg" required>
+    </div>
+    <button class="button button-primary" id="upload-evidence" type="submit">Upload private evidence</button>
+  </form>
+  {{else}}
+  <p class="small muted">Your role or this record's state does not allow evidence uploads.</p>
+  {{end}}
+</section>
+{{end}}{{end}}
 
-{{define "company-assets"}}{{if .EvidenceEnabled}}<section class="card company-assets" id="company-assets">
+{{define "company-assets"}}
+{{if .EvidenceEnabled}}
+<section class="card company-assets" id="company-assets">
   <h2>Document assets</h2>
   <p class="small muted">PNG or JPEG up to 2 MiB. Replacements apply to future drafts. Issued documents retain their original assets.</p>
-  {{if .Attachments}}<ul class="attachment-list">{{range .Attachments}}<li class="company-asset" data-asset-kind="{{.AssetKind}}" data-attachment-id="{{.ID}}"><strong>{{.AssetKind}}</strong>: {{.Filename}}<br><span class="small muted">{{.MediaType}} · {{.ByteSize}} bytes · uploaded by {{.UploadedBy}} at {{.CreatedAt}}</span><br><a href="{{.ViewURL}}" target="_blank" rel="noopener">View current {{.AssetKind}}</a> · <a href="{{.DownloadURL}}">Download</a></li>{{end}}</ul>{{else}}<p class="muted" id="no-company-assets">No company assets have been uploaded.</p>{{end}}
-  {{if eq .Actor.Role "owner"}}<details class="detail-sidebar-breakdown"><summary>Upload or replace assets</summary><div class="company-asset-uploads">
-    <form id="company-logo-upload-form" method="post" action="/settings/company/assets/logo" enctype="multipart/form-data" hx-boost="false"><input type="hidden" name="csrf" value="{{.CSRF}}"><div class="field"><label for="company-logo-file">Company logo</label><input id="company-logo-file" name="file" type="file" accept=".png,.jpg,.jpeg,image/png,image/jpeg" required></div><button class="button" id="upload-company-logo" type="submit">Replace logo</button></form>
-    <form id="company-signature-upload-form" method="post" action="/settings/company/assets/signature" enctype="multipart/form-data" hx-boost="false"><input type="hidden" name="csrf" value="{{.CSRF}}"><div class="field"><label for="company-signature-file">Authorized signature</label><input id="company-signature-file" name="file" type="file" accept=".png,.jpg,.jpeg,image/png,image/jpeg" required></div><button class="button" id="upload-company-signature" type="submit">Replace signature</button></form>
-    <form id="company-stamp-upload-form" method="post" action="/settings/company/assets/stamp" enctype="multipart/form-data" hx-boost="false"><input type="hidden" name="csrf" value="{{.CSRF}}"><div class="field"><label for="company-stamp-file">Company stamp</label><input id="company-stamp-file" name="file" type="file" accept=".png,.jpg,.jpeg,image/png,image/jpeg" required></div><button class="button" id="upload-company-stamp" type="submit">Replace stamp</button></form>
-  </div></details>{{else}}<p class="small muted">Only an owner can replace company assets.</p>{{end}}
-</section>{{end}}{{end}}
+  {{if .Attachments}}
+  <ul class="attachment-list">
+    {{range .Attachments}}
+    <li class="company-asset" data-asset-kind="{{.AssetKind}}" data-attachment-id="{{.ID}}">
+      <strong>{{.AssetKind}}</strong>: {{.Filename}}<br><span class="small muted">{{.MediaType}} · {{.ByteSize}} bytes · uploaded by {{.UploadedBy}} at {{.CreatedAt}}</span><br><a href="{{.ViewURL}}" target="_blank" rel="noopener">View current {{.AssetKind}}</a> · <a href="{{.DownloadURL}}">Download</a>
+    </li>
+    {{end}}
+  </ul>
+  {{else}}
+  <p class="muted" id="no-company-assets">No company assets have been uploaded.</p>
+  {{end}} {{if eq .Actor.Role "owner"}}
+  <details class="detail-sidebar-breakdown">
+    <summary>Upload or replace assets</summary>
+    <div class="company-asset-uploads">
+      <form id="company-logo-upload-form" method="post" action="/settings/company/assets/logo" enctype="multipart/form-data" hx-boost="false">
+        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        <div class="field">
+          <label for="company-logo-file">Company logo</label><input id="company-logo-file" name="file" type="file" accept=".png,.jpg,.jpeg,image/png,image/jpeg" required>
+        </div>
+        <button class="button" id="upload-company-logo" type="submit">Replace logo</button>
+      </form>
+      <form id="company-signature-upload-form" method="post" action="/settings/company/assets/signature" enctype="multipart/form-data" hx-boost="false">
+        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        <div class="field">
+          <label for="company-signature-file">Authorized signature</label><input id="company-signature-file" name="file" type="file" accept=".png,.jpg,.jpeg,image/png,image/jpeg" required>
+        </div>
+        <button class="button" id="upload-company-signature" type="submit">Replace signature</button>
+      </form>
+      <form id="company-stamp-upload-form" method="post" action="/settings/company/assets/stamp" enctype="multipart/form-data" hx-boost="false">
+        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        <div class="field">
+          <label for="company-stamp-file">Company stamp</label><input id="company-stamp-file" name="file" type="file" accept=".png,.jpg,.jpeg,image/png,image/jpeg" required>
+        </div>
+        <button class="button" id="upload-company-stamp" type="submit">Replace stamp</button>
+      </form>
+    </div>
+  </details>
+  {{else}}
+  <p class="small muted">Only an owner can replace company assets.</p>
+  {{end}}
+</section>
+{{end}}{{end}}

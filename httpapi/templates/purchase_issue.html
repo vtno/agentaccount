@@ -1,13 +1,91 @@
-{{define "purchase-issue"}}{{template "header" (dict "Title" "Issue purchase order")}}{{template "navigation" .}}<div id="purchase-issue">
-<div class="page-header"><div><a class="small" href="/purchases/{{.Purchase.ID}}">← Purchase order</a><h1>Issue purchase order</h1><p class="muted">Review the exact document and consequence before issuing.</p></div><span class="status status-{{.Purchase.Status}}">{{.Purchase.Status}}</span></div>
-{{if .Error}}<div class="alert" role="alert" id="purchase-issue-error-summary"><strong>Purchase order was not issued.</strong><br>{{.Error}}</div>{{end}}
-<div class="detail-grid"><div class="detail-stack">
-<section class="card" id="purchase-issue-review"><h2>Document review</h2><div class="form-grid"><div><p class="label">Document type</p><p>Purchase order</p></div><div><p class="label">Supplier</p><p>{{.Purchase.Supplier.LegalName}}</p></div>{{if .Purchase.Number}}<div><p class="label">Document number</p><p>{{.Purchase.Number}}</p></div>{{end}}<div><p class="label">Document date</p><p>{{.Purchase.DocumentDate}}</p></div><div><p class="label">Current status</p><p>{{.Purchase.Status}}</p></div><div><p class="label">Expected version</p><p id="purchase-issue-version">{{.Purchase.Version}}</p></div><div><p class="label">Exact total</p><p class="grand"><strong id="purchase-issue-total">{{.Purchase.Totals.Gross}} {{.Purchase.Totals.Currency}}</strong></p></div></div></section>
-<section class="card"><h2>Irreversible consequence</h2><p>Issuing freezes the company, supplier, line, tax, and total snapshots. The issued purchase order cannot be edited or issued again.</p><p><strong>Issuing creates no expense or payment.</strong> Those remain separate workflows.</p></section>
-</div><aside class="detail-stack detail-sidebar">{{if and .Actor.CanPrepare .PurchaseCanIssue}}<section class="card actions-card"><h2>Confirm issuance</h2><form id="purchase-issue-form" method="post" action="/purchases/{{.Purchase.ID}}/issue" hx-boost="false" data-pending-form data-pending-status="purchase-issue-pending">
-<input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="version" value="{{.Purchase.Version}}"><input type="hidden" name="idempotency_key" value="{{.Key}}">
-<div class="field"><label for="number">Document number (optional)</label><input id="number" name="number" value="{{.PurchaseIssueInput.Number}}" {{if .ErrorFor "number"}}aria-invalid="true" aria-describedby="error-number"{{end}}><p class="small muted" id="numbering-help">Leave blank for the next automatic number. Enter a number to use explicit numbering.</p>{{if .ErrorFor "number"}}<p class="field-error" id="error-number">{{.ErrorFor "number"}}</p>{{end}}</div>
-<div class="field"><label for="reason">Issue reason (optional)</label><textarea id="reason" name="reason">{{.PurchaseIssueInput.Reason}}</textarea></div>
-<button class="button button-primary" id="confirm-issue-purchase" type="submit" data-pending-submit>Issue purchase order</button><p class="small muted">Retry this confirmation with the retained idempotency key. A repeated request returns the original order without another number or audit event.</p>
-</form><p class="small muted" id="purchase-issue-pending" role="status" aria-live="polite"></p></section>{{else}}<section class="card"><h2>No issue action available</h2><p class="muted">Current status is {{.Purchase.Status}} at version {{.Purchase.Version}}. Return to the purchase order to review its current details.</p><a class="button" href="/purchases/{{.Purchase.ID}}">Back to purchase order</a></section>{{end}}</aside></div>
-</div>{{template "footer" .}}{{end}}
+{{define "purchase-issue"}}
+{{template "header" (dict "Title" "Issue purchase order")}}{{template "navigation" .}}
+<div id="purchase-issue">
+  <div class="page-header">
+    <div>
+      <a class="small" href="/purchases/{{.Purchase.ID}}">← Purchase order</a>
+      <h1>Issue purchase order</h1>
+      <p class="muted">Review the exact document and consequence before issuing.</p>
+    </div>
+    <span class="status status-{{.Purchase.Status}}">{{.Purchase.Status}}</span>
+  </div>
+  {{if .Error}}
+  <div class="alert" role="alert" id="purchase-issue-error-summary"><strong>Purchase order was not issued.</strong><br>{{.Error}}</div>
+  {{end}}
+  <div class="detail-grid">
+    <div class="detail-stack">
+      <section class="card" id="purchase-issue-review">
+        <h2>Document review</h2>
+        <div class="form-grid">
+          <div>
+            <p class="label">Document type</p>
+            <p>Purchase order</p>
+          </div>
+          <div>
+            <p class="label">Supplier</p>
+            <p>{{.Purchase.Supplier.LegalName}}</p>
+          </div>
+          {{if .Purchase.Number}}
+          <div>
+            <p class="label">Document number</p>
+            <p>{{.Purchase.Number}}</p>
+          </div>
+          {{end}}
+          <div>
+            <p class="label">Document date</p>
+            <p>{{.Purchase.DocumentDate}}</p>
+          </div>
+          <div>
+            <p class="label">Current status</p>
+            <p>{{.Purchase.Status}}</p>
+          </div>
+          <div>
+            <p class="label">Expected version</p>
+            <p id="purchase-issue-version">{{.Purchase.Version}}</p>
+          </div>
+          <div>
+            <p class="label">Exact total</p>
+            <p class="grand"><strong id="purchase-issue-total">{{.Purchase.Totals.Gross}} {{.Purchase.Totals.Currency}}</strong></p>
+          </div>
+        </div>
+      </section>
+      <section class="card">
+        <h2>Irreversible consequence</h2>
+        <p>Issuing freezes the company, supplier, line, tax, and total snapshots. The issued purchase order cannot be edited or issued again.</p>
+        <p><strong>Issuing creates no expense or payment.</strong> Those remain separate workflows.</p>
+      </section>
+    </div>
+    <aside class="detail-stack detail-sidebar">
+      {{if and .Actor.CanPrepare .PurchaseCanIssue}}
+      <section class="card actions-card">
+        <h2>Confirm issuance</h2>
+        <form id="purchase-issue-form" method="post" action="/purchases/{{.Purchase.ID}}/issue" hx-boost="false" data-pending-form data-pending-status="purchase-issue-pending">
+          <input type="hidden" name="csrf" value="{{.CSRF}}">
+          <input type="hidden" name="version" value="{{.Purchase.Version}}">
+          <input type="hidden" name="idempotency_key" value="{{.Key}}">
+          <div class="field">
+            <label for="number">Document number (optional)</label><input id="number" name="number" value="{{.PurchaseIssueInput.Number}}" {{if .ErrorFor "number"}}aria-invalid="true" aria-describedby="error-number"{{end}}>
+            <p class="small muted" id="numbering-help">Leave blank for the next automatic number. Enter a number to use explicit numbering.</p>
+            {{if .ErrorFor "number"}}
+            <p class="field-error" id="error-number">{{.ErrorFor "number"}}</p>
+            {{end}}
+          </div>
+          <div class="field">
+            <label for="reason">Issue reason (optional)</label><textarea id="reason" name="reason">{{.PurchaseIssueInput.Reason}}</textarea>
+          </div>
+          <button class="button button-primary" id="confirm-issue-purchase" type="submit" data-pending-submit>Issue purchase order</button>
+          <p class="small muted">Retry this confirmation with the retained idempotency key. A repeated request returns the original order without another number or audit event.</p>
+        </form>
+        <p class="small muted" id="purchase-issue-pending" role="status" aria-live="polite"></p>
+      </section>
+      {{else}}
+      <section class="card">
+        <h2>No issue action available</h2>
+        <p class="muted">Current status is {{.Purchase.Status}} at version {{.Purchase.Version}}. Return to the purchase order to review its current details.</p>
+        <a class="button" href="/purchases/{{.Purchase.ID}}">Back to purchase order</a>
+      </section>
+      {{end}}
+    </aside>
+  </div>
+</div>
+{{template "footer" .}}{{end}}
