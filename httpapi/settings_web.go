@@ -73,6 +73,21 @@ func (s *Server) webSettingsCompany(w http.ResponseWriter, r *http.Request, curr
 	s.renderCompanySettings(w, r, settingsWebStatus(err), current, fromCompany(profile), input, err)
 }
 
+type companySettingsPage struct {
+	basePage
+	evidencePage
+	Company      companyJSON
+	CompanyInput companyJSON
+	Key          string
+}
+
+type numberingSettingsPage struct {
+	basePage
+	Numbering      numberingJSON
+	NumberingInput numberingForm
+	Key            string
+}
+
 func (s *Server) renderCompanySettings(w http.ResponseWriter, r *http.Request, status int, current session, profile, input companyJSON, validation error) {
 	success := ""
 	if r.Method == http.MethodGet && r.URL.Query().Get("saved") == "1" {
@@ -85,10 +100,11 @@ func (s *Server) renderCompanySettings(w http.ResponseWriter, r *http.Request, s
 	if strings.TrimSpace(key) == "" {
 		key = mustToken()
 	}
-	data := pageData{
-		Actor: current.actor, CSRF: current.csrf, Section: "settings", Company: profile, CompanyInput: input,
-		Version: profile.Version, Error: settingsWebError(validation, status), FieldErrors: companyFieldErrors(validation),
-		Key: key, Success: success,
+	data := companySettingsPage{
+		basePage:     basePage{Actor: current.actor, CSRF: current.csrf, Section: "settings", Error: settingsWebError(validation, status), FieldErrors: companyFieldErrors(validation), Success: success},
+		Company:      profile,
+		CompanyInput: input,
+		Key:          key,
 	}
 	if s.attachments != nil {
 		records, err := s.attachments.ListCompanyAssets(r.Context(), current.actor)
@@ -195,10 +211,11 @@ func (s *Server) renderNumberingSettings(w http.ResponseWriter, r *http.Request,
 	if strings.TrimSpace(key) == "" {
 		key = mustToken()
 	}
-	s.render(w, status, "numbering-settings", pageData{
-		Actor: current.actor, CSRF: current.csrf, Section: "settings", Numbering: policy, NumberingInput: input,
-		Version: policy.Version, Error: settingsWebError(validation, status), FieldErrors: numberingFieldErrors(validation),
-		Key: key, Success: success,
+	s.render(w, status, "numbering-settings", numberingSettingsPage{
+		basePage:       basePage{Actor: current.actor, CSRF: current.csrf, Section: "settings", Error: settingsWebError(validation, status), FieldErrors: numberingFieldErrors(validation), Success: success},
+		Numbering:      policy,
+		NumberingInput: input,
+		Key:            key,
 	})
 }
 

@@ -8,6 +8,13 @@ import (
 	"agentaccount/party"
 )
 
+type contactsPage struct {
+	basePage
+	Contacts     []contactJSON
+	ContactInput contactInputJSON
+	Key          string
+}
+
 func (s *Server) webContacts(w http.ResponseWriter, r *http.Request, current session) {
 	if r.Method != http.MethodGet && r.Method != http.MethodPost {
 		w.Header().Set("Allow", "GET, POST")
@@ -56,9 +63,11 @@ func (s *Server) renderContacts(w http.ResponseWriter, r *http.Request, status i
 	if strings.TrimSpace(key) == "" {
 		key = mustToken()
 	}
-	s.render(w, status, "contacts", pageData{
-		Actor: current.actor, CSRF: current.csrf, Section: "contacts", Contacts: result, ContactInput: input,
-		Error: settingsWebError(validation, status), FieldErrors: companyFieldErrors(validation), Key: key, Success: success,
+	s.render(w, status, "contacts", contactsPage{
+		basePage:     basePage{Actor: current.actor, CSRF: current.csrf, Section: "contacts", Error: settingsWebError(validation, status), FieldErrors: companyFieldErrors(validation), Success: success},
+		Contacts:     result,
+		ContactInput: input,
+		Key:          key,
 	})
 }
 

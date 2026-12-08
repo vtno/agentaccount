@@ -56,7 +56,7 @@ func (s *Server) webPurchaseEdit(w http.ResponseWriter, r *http.Request, current
 		return
 	}
 	if record.Status != purchase.StatusDraft {
-		s.render(w, http.StatusConflict, "error", pageData{Actor: current.actor, CSRF: current.csrf, Section: "purchases",
+		s.render(w, http.StatusConflict, "error", basePage{Actor: current.actor, CSRF: current.csrf, Section: "purchases",
 			Error: fmt.Sprintf("Only draft purchase orders can be edited. Current state is %s at version %d.", record.Status, record.Version)})
 		return
 	}
@@ -186,6 +186,18 @@ func (s *Server) renderPurchaseLineChange(w http.ResponseWriter, r *http.Request
 	s.renderPurchaseEditor(w, r, http.StatusOK, current, input, record, nil, nil)
 }
 
+type purchaseEditorPage struct {
+	basePage
+	PurchaseInput    purchaseDraftJSON
+	Purchase         purchaseOrderJSON
+	Totals           totalsJSON
+	SupplierContacts []contactJSON
+	ProjectOptions   []selectOption
+	EditorLines      []lineJSON
+	EditorLinePath   string
+	Key              string
+}
+
 func (s *Server) renderPurchaseEditor(w http.ResponseWriter, r *http.Request, status int, current session, input purchaseDraftJSON, record purchaseOrderJSON, validation error, totals *totalsJSON) {
 	for len(input.Lines) < 1 {
 		input.Lines = append(input.Lines, lineJSON{Number: 1})
@@ -214,9 +226,16 @@ func (s *Server) renderPurchaseEditor(w http.ResponseWriter, r *http.Request, st
 	for i := range input.Lines {
 		categoryOptions(masterData.categories, &input.Lines[i])
 	}
-	data := pageData{Actor: current.actor, CSRF: current.csrf, Section: "purchases", PurchaseInput: input, Purchase: record,
-		SupplierContacts: masterData.contacts, ProjectOptions: projectOptions(masterData.projects, input.Project),
-		Version: record.Version, Error: message, Key: key, FieldErrors: purchaseEditorFieldErrors(validation), EditorLines: input.Lines, EditorLinePath: "/purchases"}
+	data := purchaseEditorPage{
+		basePage:         basePage{Actor: current.actor, CSRF: current.csrf, Section: "purchases", Error: message, FieldErrors: purchaseEditorFieldErrors(validation)},
+		PurchaseInput:    input,
+		Purchase:         record,
+		SupplierContacts: masterData.contacts,
+		ProjectOptions:   projectOptions(masterData.projects, input.Project),
+		EditorLines:      input.Lines,
+		EditorLinePath:   "/purchases",
+		Key:              key,
+	}
 	if totals != nil {
 		data.Totals = *totals
 	}

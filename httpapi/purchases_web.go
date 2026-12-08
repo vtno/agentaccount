@@ -50,13 +50,48 @@ type purchaseAuditView struct {
 	OccurredAt  string
 }
 
+type purchaseListPage struct {
+	basePage
+	Purchases             []purchaseOrderJSON
+	PurchaseTotals        purchaseTotalsJSON
+	PurchasePagination    accounting.PurchasePage
+	PurchaseActiveFilters []purchaseActiveFilterView
+	Query                 string
+	Status                string
+	Party                 string
+	Project               string
+	From                  string
+	To                    string
+	Sort                  string
+	SortLabel             string
+	PrevURL               string
+	NextURL               string
+}
+
+type purchaseDetailPage struct {
+	basePage
+	Purchase           purchaseOrderJSON
+	PurchaseCanIssue   bool
+	PurchaseCanReceive bool
+	PurchaseLines      []purchaseLineView
+	PurchaseExpenses   []purchaseExpenseView
+	PurchaseAudit      []purchaseAuditView
+}
+
 func (s *Server) webPurchases(w http.ResponseWriter, r *http.Request, current session) {
 	filter, err := parsePurchaseFilter(r)
 	if err != nil {
-		s.render(w, http.StatusBadRequest, "purchase-list", pageData{Actor: current.actor, CSRF: current.csrf, Section: "purchases",
-			Error: err.Error(), PurchasePagination: accounting.PurchasePage{Page: 1, PageSize: 20},
-			Query: r.URL.Query().Get("q"), Status: r.URL.Query().Get("status"), Party: r.URL.Query().Get("party"),
-			Project: r.URL.Query().Get("project"), From: r.URL.Query().Get("from"), To: r.URL.Query().Get("to"), Sort: r.URL.Query().Get("sort")})
+		s.render(w, http.StatusBadRequest, "purchase-list", purchaseListPage{
+			basePage:           basePage{Actor: current.actor, CSRF: current.csrf, Section: "purchases", Error: err.Error()},
+			PurchasePagination: accounting.PurchasePage{Page: 1, PageSize: 20},
+			Query:              r.URL.Query().Get("q"),
+			Status:             r.URL.Query().Get("status"),
+			Party:              r.URL.Query().Get("party"),
+			Project:            r.URL.Query().Get("project"),
+			From:               r.URL.Query().Get("from"),
+			To:                 r.URL.Query().Get("to"),
+			Sort:               r.URL.Query().Get("sort"),
+		})
 		return
 	}
 	page, err := s.purchases.List(r.Context(), current.actor, filter)
@@ -72,11 +107,21 @@ func (s *Server) webPurchases(w http.ResponseWriter, r *http.Request, current se
 			return
 		}
 	}
-	data := pageData{Actor: current.actor, CSRF: current.csrf, Section: "purchases", Purchases: result,
-		PurchaseTotals: fromPurchaseTotals(page.Totals), PurchasePagination: page,
-		PurchaseActiveFilters: purchaseActiveFilters(r, filter), SortLabel: purchaseSortLabel(filter.Sort),
-		Query: filter.Query, Status: r.URL.Query().Get("status"), Party: filter.Party, Project: filter.Project,
-		From: r.URL.Query().Get("from"), To: r.URL.Query().Get("to"), Sort: filter.Sort}
+	data := purchaseListPage{
+		basePage:              basePage{Actor: current.actor, CSRF: current.csrf, Section: "purchases"},
+		Purchases:             result,
+		PurchaseTotals:        fromPurchaseTotals(page.Totals),
+		PurchasePagination:    page,
+		PurchaseActiveFilters: purchaseActiveFilters(r, filter),
+		SortLabel:             purchaseSortLabel(filter.Sort),
+		Query:                 filter.Query,
+		Status:                r.URL.Query().Get("status"),
+		Party:                 filter.Party,
+		Project:               filter.Project,
+		From:                  r.URL.Query().Get("from"),
+		To:                    r.URL.Query().Get("to"),
+		Sort:                  filter.Sort,
+	}
 	if page.Page > 1 {
 		data.PrevURL = pageURL(r, page.Page-1)
 	}
@@ -195,9 +240,15 @@ func (s *Server) webPurchase(w http.ResponseWriter, r *http.Request, current ses
 		s.webError(w, r, current, err)
 		return
 	}
-	s.render(w, http.StatusOK, "purchase-detail", pageData{Actor: current.actor, CSRF: current.csrf, Section: "purchases",
-		Purchase: view, PurchaseCanIssue: record.CanIssue(), PurchaseCanReceive: record.CanReceive(), PurchaseLines: lines,
-		PurchaseExpenses: billViews, PurchaseAudit: fromPurchaseAudit(events)})
+	s.render(w, http.StatusOK, "purchase-detail", purchaseDetailPage{
+		basePage:           basePage{Actor: current.actor, CSRF: current.csrf, Section: "purchases"},
+		Purchase:           view,
+		PurchaseCanIssue:   record.CanIssue(),
+		PurchaseCanReceive: record.CanReceive(),
+		PurchaseLines:      lines,
+		PurchaseExpenses:   billViews,
+		PurchaseAudit:      fromPurchaseAudit(events),
+	})
 }
 
 func purchaseView(record purchase.Order, actor party.Actor) (purchaseOrderJSON, error) {

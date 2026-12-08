@@ -55,6 +55,18 @@ type paymentActivityPageView struct {
 	Disclaimers      []string
 }
 
+type dashboardPage struct {
+	basePage
+	Dashboard       *dashboardPageView
+	DashboardFilter accounting.DashboardFilter
+}
+
+type paymentActivityPage struct {
+	basePage
+	PaymentActivity       *paymentActivityPageView
+	PaymentActivityFilter accounting.PaymentActivityFilter
+}
+
 func (s *Server) webDashboard(w http.ResponseWriter, r *http.Request, current session) {
 	input := dashboardFilterFromRequest(r)
 	report, err := s.dashboard.Get(r.Context(), current.actor, input)
@@ -67,9 +79,9 @@ func (s *Server) webDashboard(w http.ResponseWriter, r *http.Request, current se
 			if input.DateBasis == "" {
 				input.DateBasis = "document_date"
 			}
-			s.render(w, status, "dashboard", pageData{
-				Actor: current.actor, CSRF: current.csrf, Section: "overview",
-				DashboardFilter: input, Error: err.Error(),
+			s.render(w, status, "dashboard", dashboardPage{
+				basePage:        basePage{Actor: current.actor, CSRF: current.csrf, Section: "overview", Error: err.Error()},
+				DashboardFilter: input,
 			})
 			return
 		}
@@ -77,8 +89,8 @@ func (s *Server) webDashboard(w http.ResponseWriter, r *http.Request, current se
 		return
 	}
 	view := buildDashboardPageView(report, current.actor.CanExport())
-	s.render(w, http.StatusOK, "dashboard", pageData{
-		Actor: current.actor, CSRF: current.csrf, Section: "overview",
+	s.render(w, http.StatusOK, "dashboard", dashboardPage{
+		basePage:        basePage{Actor: current.actor, CSRF: current.csrf, Section: "overview"},
 		DashboardFilter: report.Filter, Dashboard: &view,
 	})
 }
@@ -92,9 +104,9 @@ func (s *Server) webPayments(w http.ResponseWriter, r *http.Request, current ses
 			if isHTMX(r) {
 				status = http.StatusOK
 			}
-			s.render(w, status, "payments-list", pageData{
-				Actor: current.actor, CSRF: current.csrf, Section: "payments",
-				PaymentActivityFilter: input, Error: err.Error(),
+			s.render(w, status, "payments-list", paymentActivityPage{
+				basePage:              basePage{Actor: current.actor, CSRF: current.csrf, Section: "payments", Error: err.Error()},
+				PaymentActivityFilter: input,
 			})
 			return
 		}
@@ -116,8 +128,8 @@ func (s *Server) webPayments(w http.ResponseWriter, r *http.Request, current ses
 		}),
 		Disclaimers: activity.Disclaimers,
 	}
-	s.render(w, http.StatusOK, "payments-list", pageData{
-		Actor: current.actor, CSRF: current.csrf, Section: "payments",
+	s.render(w, http.StatusOK, "payments-list", paymentActivityPage{
+		basePage:              basePage{Actor: current.actor, CSRF: current.csrf, Section: "payments"},
 		PaymentActivityFilter: activity.Filter, PaymentActivity: &view,
 	})
 }

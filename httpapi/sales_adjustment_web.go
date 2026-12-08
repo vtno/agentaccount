@@ -249,6 +249,16 @@ func browserAdjustmentDraft(documentType sales.Type, input adjustmentForm) (sale
 	return toAdjustmentDraft(documentType, encoded)
 }
 
+type adjustmentEditorPage struct {
+	basePage
+	AdjustmentInput      adjustmentForm
+	AdjustmentType       string
+	AdjustmentCollection string
+	AdjustmentSource     salesDocumentJSON
+	AdjustmentPreview    *salesDocumentJSON
+	Key                  string
+}
+
 func (s *Server) renderAdjustmentEditor(w http.ResponseWriter, r *http.Request, status int, current session, documentType sales.Type, input adjustmentForm, validation error, preview *salesDocumentJSON) {
 	var source salesDocumentJSON
 	var sourceErr error
@@ -279,9 +289,15 @@ func (s *Server) renderAdjustmentEditor(w http.ResponseWriter, r *http.Request, 
 	if key == "" {
 		key = mustToken()
 	}
-	data := pageData{Actor: current.actor, CSRF: current.csrf, Section: "sales", AdjustmentInput: input, AdjustmentType: string(documentType),
-		AdjustmentCollection: adjustmentCollection(documentType), AdjustmentSource: source, AdjustmentPreview: preview,
-		Error: message, Key: key, FieldErrors: salesEditorFieldErrors(validation)}
+	data := adjustmentEditorPage{
+		basePage:             basePage{Actor: current.actor, CSRF: current.csrf, Section: "sales", Error: message, FieldErrors: salesEditorFieldErrors(validation)},
+		AdjustmentInput:      input,
+		AdjustmentType:       string(documentType),
+		AdjustmentCollection: adjustmentCollection(documentType),
+		AdjustmentSource:     source,
+		AdjustmentPreview:    preview,
+		Key:                  key,
+	}
 	templateName := "adjustment-editor"
 	if isHTMX(r) && r.Method != http.MethodGet {
 		status = http.StatusOK

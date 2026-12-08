@@ -27,10 +27,69 @@ type salesActionForm struct {
 	Reason string
 }
 
+type salesListPage struct {
+	basePage
+	Sales              []salesDocumentJSON
+	SalesPagination    accounting.SalesPage
+	SalesTotals        purchaseTotalsJSON
+	SalesActiveFilters []purchaseActiveFilterView
+	DocumentType       string
+	SalesScope         string
+	DateBasis          string
+	Status             string
+	Query              string
+	Party              string
+	Project            string
+	From               string
+	To                 string
+	Sort               string
+	SortLabel          string
+	PrevURL            string
+	NextURL            string
+}
+
+type salesDetailPage struct {
+	basePage
+	Sale             salesDocumentJSON
+	SalesRelations   []salesRelationView
+	SalesAudit       []auditJSON
+	SalesCanAct      bool
+	InvoiceBalance   *invoiceBalanceJSON
+	IncomingPayments []incomingPaymentJSON
+}
+
+type salesEditorPage struct {
+	basePage
+	SalesInput          salesDraftJSON
+	Sale                salesDocumentJSON
+	Totals              totalsJSON
+	CustomerContacts    []contactJSON
+	SalesProjectOptions []selectOption
+	EditorLines         []lineJSON
+	EditorLinePath      string
+	Key                 string
+}
+
+type salesActionPage struct {
+	basePage
+	Sale             salesDocumentJSON
+	SalesAction      string
+	SalesActionInput salesActionForm
+	SalesCanAct      bool
+	Key              string
+}
+
 func (s *Server) webSales(w http.ResponseWriter, r *http.Request, current session) {
 	filter, err := parseSalesFilter(r)
 	if err != nil {
-		s.render(w, http.StatusBadRequest, "sales-list", pageData{Actor: current.actor, CSRF: current.csrf, Section: "sales", Error: err.Error(), DocumentType: r.URL.Query().Get("type"), SalesScope: r.URL.Query().Get("scope"), DateBasis: r.URL.Query().Get("date_basis"), Status: r.URL.Query().Get("status"), Query: r.URL.Query().Get("q")})
+		s.render(w, http.StatusBadRequest, "sales-list", salesListPage{
+			basePage:     basePage{Actor: current.actor, CSRF: current.csrf, Section: "sales", Error: err.Error()},
+			DocumentType: r.URL.Query().Get("type"),
+			SalesScope:   r.URL.Query().Get("scope"),
+			DateBasis:    r.URL.Query().Get("date_basis"),
+			Status:       r.URL.Query().Get("status"),
+			Query:        r.URL.Query().Get("q"),
+		})
 		return
 	}
 	page, err := s.sales.List(r.Context(), current.actor, filter)
@@ -46,10 +105,24 @@ func (s *Server) webSales(w http.ResponseWriter, r *http.Request, current sessio
 			return
 		}
 	}
-	data := pageData{Actor: current.actor, CSRF: current.csrf, Section: "sales", Sales: result, SalesPagination: page,
-		SalesTotals: fromPurchaseTotals(accounting.PurchaseTotals{Count: page.Total, Totals: page.Totals}), SalesActiveFilters: salesActiveFilters(r, filter), SortLabel: salesSortLabel(filter.Sort),
-		DocumentType: r.URL.Query().Get("type"), SalesScope: filter.Scope, DateBasis: filter.DateBasis, Status: r.URL.Query().Get("status"), Query: filter.Query, Party: filter.Customer, Project: filter.Project,
-		From: r.URL.Query().Get("from"), To: r.URL.Query().Get("to"), Sort: filter.Sort}
+	data := salesListPage{
+		basePage:           basePage{Actor: current.actor, CSRF: current.csrf, Section: "sales"},
+		Sales:              result,
+		SalesPagination:    page,
+		SalesTotals:        fromPurchaseTotals(accounting.PurchaseTotals{Count: page.Total, Totals: page.Totals}),
+		SalesActiveFilters: salesActiveFilters(r, filter),
+		SortLabel:          salesSortLabel(filter.Sort),
+		DocumentType:       r.URL.Query().Get("type"),
+		SalesScope:         filter.Scope,
+		DateBasis:          filter.DateBasis,
+		Status:             r.URL.Query().Get("status"),
+		Query:              filter.Query,
+		Party:              filter.Customer,
+		Project:            filter.Project,
+		From:               r.URL.Query().Get("from"),
+		To:                 r.URL.Query().Get("to"),
+		Sort:               filter.Sort,
+	}
 	if page.Page > 1 {
 		data.PrevURL = pageURL(r, page.Page-1)
 	}
@@ -230,8 +303,13 @@ func (s *Server) webSale(w http.ResponseWriter, r *http.Request, current session
 		s.webError(w, r, current, err)
 		return
 	}
-	data := pageData{Actor: current.actor, CSRF: current.csrf, Section: "sales", Sale: view,
-		SalesRelations: relations, SalesAudit: fromAudit(events), SalesCanAct: salesCanIssue(record, view)}
+	data := salesDetailPage{
+		basePage:       basePage{Actor: current.actor, CSRF: current.csrf, Section: "sales"},
+		Sale:           view,
+		SalesRelations: relations,
+		SalesAudit:     fromAudit(events),
+		SalesCanAct:    salesCanIssue(record, view),
+	}
 	if s.incomingPayments != nil && record.Type == sales.TypeInvoice && !record.IssuedAt.IsZero() {
 		_, data.InvoiceBalance, data.IncomingPayments, err = s.incomingInvoiceView(r, current, id)
 		if err != nil {
@@ -346,7 +424,7 @@ func (s *Server) webSaleEdit(w http.ResponseWriter, r *http.Request, current ses
 		return
 	}
 	if !record.Allows(sales.ActionUpdate) {
-		s.render(w, http.StatusConflict, "error", pageData{Actor: current.actor, CSRF: current.csrf, Section: "sales", Error: fmt.Sprintf("Only quotation and invoice drafts can be edited. Current state is %s %s at version %d.", record.Type, record.Status, record.Version)})
+		s.render(w, http.StatusConflict, "error", basePage{Actor: current.actor, CSRF: current.csrf, Section: "sales", Error: fmt.Sprintf("Only quotation and invoice drafts can be edited. Current state is %s %s at version %d.", record.Type, record.Status, record.Version)})
 		return
 	}
 	s.renderSalesEditor(w, r, http.StatusOK, current, salesInputFromView(view), view, nil, nil)
@@ -565,8 +643,16 @@ func (s *Server) renderSalesEditor(w http.ResponseWriter, r *http.Request, statu
 	if key == "" {
 		key = mustToken()
 	}
-	data := pageData{Actor: current.actor, CSRF: current.csrf, Section: "sales", SalesInput: input, Sale: record, CustomerContacts: masterData.customers,
-		SalesProjectOptions: projectOptions(masterData.salesProjects, input.ProjectID), Error: message, Key: key, FieldErrors: salesEditorFieldErrors(validation), EditorLines: input.Lines, EditorLinePath: "/sales"}
+	data := salesEditorPage{
+		basePage:            basePage{Actor: current.actor, CSRF: current.csrf, Section: "sales", Error: message, FieldErrors: salesEditorFieldErrors(validation)},
+		SalesInput:          input,
+		Sale:                record,
+		CustomerContacts:    masterData.customers,
+		SalesProjectOptions: projectOptions(masterData.salesProjects, input.ProjectID),
+		EditorLines:         input.Lines,
+		EditorLinePath:      "/sales",
+		Key:                 key,
+	}
 	if totals != nil {
 		data.Totals = *totals
 	}
@@ -706,6 +792,12 @@ func (s *Server) renderSalesAction(w http.ResponseWriter, r *http.Request, statu
 	if action == "issue" {
 		canAct = salesCanIssue(record, view)
 	}
-	s.render(w, status, "sales-action", pageData{Actor: current.actor, CSRF: current.csrf, Section: "sales", Sale: view, SalesAction: action,
-		SalesActionInput: input, SalesCanAct: canAct, Error: message, FieldErrors: salesEditorFieldErrors(validation), Key: key})
+	s.render(w, status, "sales-action", salesActionPage{
+		basePage:         basePage{Actor: current.actor, CSRF: current.csrf, Section: "sales", Error: message, FieldErrors: salesEditorFieldErrors(validation)},
+		Sale:             view,
+		SalesAction:      action,
+		SalesActionInput: input,
+		SalesCanAct:      canAct,
+		Key:              key,
+	})
 }

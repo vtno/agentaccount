@@ -23,10 +23,24 @@ type exportSummaryView struct {
 	Currency  string
 }
 
-func exportPageData(current session, input accounting.ExportFilter) pageData {
-	return pageData{
-		Actor: current.actor, CSRF: current.csrf, Section: "exports", ExportInput: input,
-		ExportWorksheets: append([]string(nil), accounting.ExportSheets...), Key: mustToken(),
+type exportPage struct {
+	basePage
+	ExportInput      accounting.ExportFilter
+	ExportPreview    *accounting.ExportPreview
+	ExportJob        accounting.ExportJob
+	ExportCounts     []exportCountView
+	ExportSummary    []exportSummaryView
+	ExportWorksheets []string
+	ExportAudit      []auditJSON
+	Key              string
+}
+
+func exportPageData(current session, input accounting.ExportFilter) exportPage {
+	return exportPage{
+		basePage:         basePage{Actor: current.actor, CSRF: current.csrf, Section: "exports"},
+		ExportInput:      input,
+		ExportWorksheets: append([]string(nil), accounting.ExportSheets...),
+		Key:              mustToken(),
 	}
 }
 

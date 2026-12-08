@@ -10,13 +10,26 @@ import (
 	"agentaccount/tax"
 )
 
+type masterDataPage struct {
+	basePage
+	Items               []itemJSON
+	ItemInput           itemInputJSON
+	Projects            []projectJSON
+	ProjectInput        projectInputJSON
+	Categories          []categoryJSON
+	CategoryInput       categoryInputJSON
+	PaymentAccounts     []paymentAccountJSON
+	PaymentAccountInput paymentAccountInputJSON
+	Key                 string
+}
+
 func (s *Server) webMasterData(w http.ResponseWriter, r *http.Request, current session, kind string) {
 	if r.Method != http.MethodGet && r.Method != http.MethodPost {
 		w.Header().Set("Allow", "GET, POST")
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	data := masterDataPage(kind)
+	data := newMasterDataPage(kind)
 	if r.Method == http.MethodPost {
 		data = masterDataForm(r, kind)
 		var id string
@@ -38,8 +51,8 @@ func (s *Server) webMasterData(w http.ResponseWriter, r *http.Request, current s
 	s.renderMasterData(w, r, http.StatusOK, current, data, nil)
 }
 
-func masterDataPage(kind string) pageData {
-	data := pageData{MasterDataKind: kind}
+func newMasterDataPage(kind string) masterDataPage {
+	data := masterDataPage{basePage: basePage{MasterDataKind: kind}}
 	switch kind {
 	case "items":
 		data.ItemInput = itemInputJSON{DefaultSellPrice: "0.00", DefaultPurchasePrice: "0.00", DefaultVATTreatment: "none"}
@@ -53,8 +66,8 @@ func masterDataPage(kind string) pageData {
 	return data
 }
 
-func masterDataForm(r *http.Request, kind string) pageData {
-	data := pageData{MasterDataKind: kind}
+func masterDataForm(r *http.Request, kind string) masterDataPage {
+	data := masterDataPage{basePage: basePage{MasterDataKind: kind}}
 	switch kind {
 	case "items":
 		data.ItemInput = itemInputJSON{Description: r.Form.Get("description"), Unit: r.Form.Get("unit"), DefaultSellPrice: r.Form.Get("default_sell_price"),
@@ -70,7 +83,7 @@ func masterDataForm(r *http.Request, kind string) pageData {
 	return data
 }
 
-func (s *Server) createMasterData(r *http.Request, actor party.Actor, data pageData) (string, error) {
+func (s *Server) createMasterData(r *http.Request, actor party.Actor, data masterDataPage) (string, error) {
 	key := r.Form.Get("idempotency_key")
 	switch data.MasterDataKind {
 	case "items":
@@ -112,7 +125,7 @@ func (s *Server) createMasterData(r *http.Request, actor party.Actor, data pageD
 	return "", fmt.Errorf("unknown master data type %q", data.MasterDataKind)
 }
 
-func (s *Server) renderMasterData(w http.ResponseWriter, r *http.Request, status int, current session, data pageData, validation error) {
+func (s *Server) renderMasterData(w http.ResponseWriter, r *http.Request, status int, current session, data masterDataPage, validation error) {
 	var err error
 	switch data.MasterDataKind {
 	case "items":

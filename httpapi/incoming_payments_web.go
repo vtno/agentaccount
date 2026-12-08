@@ -127,6 +127,29 @@ func (s *Server) webIncomingPaymentAllocationRemove(w http.ResponseWriter, r *ht
 	s.renderIncomingPaymentForm(w, r, http.StatusOK, current, input, paymentPreview{}, nil)
 }
 
+type incomingPaymentFormPage struct {
+	basePage
+	IncomingPaymentInput incomingPaymentForm
+	Preview              paymentPreview
+	PaymentAccounts      []paymentAccountJSON
+	Key                  string
+}
+
+type incomingPaymentDetailPage struct {
+	basePage
+	evidencePage
+	IncomingPayment incomingPaymentJSON
+	Reason          string
+	Key             string
+}
+
+type incomingPaymentHistoryPage struct {
+	basePage
+	Sale             salesDocumentJSON
+	InvoiceBalance   *invoiceBalanceJSON
+	IncomingPayments []incomingPaymentJSON
+}
+
 func (s *Server) renderIncomingPaymentForm(w http.ResponseWriter, r *http.Request, status int, current session, input incomingPaymentForm, preview paymentPreview, validation error) {
 	if len(input.Allocations) == 0 {
 		input.Allocations = []incomingPaymentAllocationInputJSON{{Cash: "0.00", ConfirmedWithholding: "0.00"}}
@@ -151,8 +174,13 @@ func (s *Server) renderIncomingPaymentForm(w http.ResponseWriter, r *http.Reques
 	if key == "" {
 		key = mustToken()
 	}
-	data := pageData{Actor: current.actor, CSRF: current.csrf, Section: "sales", IncomingPaymentInput: input,
-		Preview: preview, Error: message, FieldErrors: incomingPaymentFieldErrors(validation), Key: key, PaymentAccounts: accounts}
+	data := incomingPaymentFormPage{
+		basePage:             basePage{Actor: current.actor, CSRF: current.csrf, Section: "sales", Error: message, FieldErrors: incomingPaymentFieldErrors(validation)},
+		IncomingPaymentInput: input,
+		Preview:              preview,
+		PaymentAccounts:      accounts,
+		Key:                  key,
+	}
 	templateName := "incoming-payment-new"
 	if isHTMX(r) && r.Method != http.MethodGet {
 		status = http.StatusOK
@@ -220,8 +248,12 @@ func (s *Server) renderIncomingPaymentDetail(w http.ResponseWriter, r *http.Requ
 	if validation != nil {
 		message = validation.Error()
 	}
-	data := pageData{Actor: current.actor, CSRF: current.csrf, Section: "sales", IncomingPayment: fromIncomingPayment(record, current.actor),
-		Error: message, FieldErrors: incomingPaymentFieldErrors(validation), Reason: reason, Key: key}
+	data := incomingPaymentDetailPage{
+		basePage:        basePage{Actor: current.actor, CSRF: current.csrf, Section: "sales", Error: message, FieldErrors: incomingPaymentFieldErrors(validation)},
+		IncomingPayment: fromIncomingPayment(record, current.actor),
+		Reason:          reason,
+		Key:             key,
+	}
 	if s.attachments != nil {
 		attachments, listErr := s.attachments.ListPayment(r.Context(), current.actor, id, payment.DirectionIncoming)
 		if listErr != nil {
@@ -249,8 +281,12 @@ func (s *Server) webIncomingPaymentHistory(w http.ResponseWriter, r *http.Reques
 		s.webError(w, r, current, err)
 		return
 	}
-	s.render(w, http.StatusOK, "incoming-payment-history", pageData{Actor: current.actor, CSRF: current.csrf, Section: "sales",
-		Sale: record, InvoiceBalance: balance, IncomingPayments: history})
+	s.render(w, http.StatusOK, "incoming-payment-history", incomingPaymentHistoryPage{
+		basePage:         basePage{Actor: current.actor, CSRF: current.csrf, Section: "sales"},
+		Sale:             record,
+		InvoiceBalance:   balance,
+		IncomingPayments: history,
+	})
 }
 
 func (s *Server) incomingInvoiceView(r *http.Request, current session, invoiceID string) (salesDocumentJSON, *invoiceBalanceJSON, []incomingPaymentJSON, error) {

@@ -88,6 +88,14 @@ func transitionCompleted(action string) string {
 	return "voided"
 }
 
+type purchaseTransitionPage struct {
+	basePage
+	Purchase           purchaseOrderJSON
+	PurchaseTransition string
+	TransitionInput    purchaseTransitionForm
+	Key                string
+}
+
 func (s *Server) renderPurchaseTransition(w http.ResponseWriter, r *http.Request, status int, current session, record purchase.Order, action string, input purchaseTransitionForm, validation error) {
 	view, err := purchaseView(record, current.actor)
 	if err != nil {
@@ -105,7 +113,11 @@ func (s *Server) renderPurchaseTransition(w http.ResponseWriter, r *http.Request
 	if key == "" {
 		key = mustToken()
 	}
-	s.render(w, status, "purchase-transition", pageData{Actor: current.actor, CSRF: current.csrf, Section: "purchases",
-		Purchase: view, PurchaseTransition: action, TransitionInput: input,
-		Error: message, FieldErrors: purchaseEditorFieldErrors(validation), Key: key})
+	s.render(w, status, "purchase-transition", purchaseTransitionPage{
+		basePage:           basePage{Actor: current.actor, CSRF: current.csrf, Section: "purchases", Error: message, FieldErrors: purchaseEditorFieldErrors(validation)},
+		Purchase:           view,
+		PurchaseTransition: action,
+		TransitionInput:    input,
+		Key:                key,
+	})
 }

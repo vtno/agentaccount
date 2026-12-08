@@ -76,6 +76,14 @@ func (s *Server) webPurchaseIssue(w http.ResponseWriter, r *http.Request, curren
 	s.renderPurchaseIssue(w, r, status, current, record, input, err)
 }
 
+type purchaseIssuePage struct {
+	basePage
+	Purchase           purchaseOrderJSON
+	PurchaseCanIssue   bool
+	PurchaseIssueInput purchaseIssueForm
+	Key                string
+}
+
 func (s *Server) renderPurchaseIssue(w http.ResponseWriter, r *http.Request, status int, current session, record purchase.Order, input purchaseIssueForm, validation error) {
 	view, err := purchaseView(record, current.actor)
 	if err != nil {
@@ -93,7 +101,11 @@ func (s *Server) renderPurchaseIssue(w http.ResponseWriter, r *http.Request, sta
 	if key == "" {
 		key = mustToken()
 	}
-	s.render(w, status, "purchase-issue", pageData{Actor: current.actor, CSRF: current.csrf, Section: "purchases",
-		Purchase: view, PurchaseCanIssue: record.CanIssue(), PurchaseIssueInput: input,
-		Error: message, FieldErrors: purchaseEditorFieldErrors(validation), Key: key})
+	s.render(w, status, "purchase-issue", purchaseIssuePage{
+		basePage:           basePage{Actor: current.actor, CSRF: current.csrf, Section: "purchases", Error: message, FieldErrors: purchaseEditorFieldErrors(validation)},
+		Purchase:           view,
+		PurchaseCanIssue:   record.CanIssue(),
+		PurchaseIssueInput: input,
+		Key:                key,
+	})
 }
