@@ -1,33 +1,105 @@
-{{define "contacts"}}{{template "header" (dict "Title" "Contacts")}}{{template "navigation" .}}
-{{if .Success}}<div class="draft-notice" role="status" id="contact-create-success">{{.Success}}</div>{{end}}
-{{if .Error}}<div class="alert" role="alert" id="contact-create-error"><strong>Contact needs attention.</strong><br>{{.Error}}</div>{{end}}
-<div class="page-header"><div><h1>Contacts</h1><p class="muted">Customers and suppliers used by your buying and selling records.</p></div>
-{{if .Actor.CanPrepare}}
-<details class="contact-create" id="contact-create-panel" {{if .Error}}open{{end}}>
-  <summary class="button add-menu-trigger" aria-label="Add contact" title="Add contact">+</summary>
-  <form id="contact-create-form" class="settings-form" method="post" action="/contacts" hx-boost="false" data-pending-form data-pending-status="contact-create-pending" aria-labelledby="contact-create-heading">
-    <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="idempotency_key" value="{{.Key}}">
-    <h2 id="contact-create-heading">New contact</h2>
-    <div class="form-grid">
-      <div class="field"><label for="contact-role">Role</label><select id="contact-role" name="role" aria-invalid="{{if .ErrorFor "role"}}true{{else}}false{{end}}" aria-describedby="error-contact-role"><option value="customer" {{if eq .ContactInput.Role "customer"}}selected{{end}}>Customer</option><option value="supplier" {{if eq .ContactInput.Role "supplier"}}selected{{end}}>Supplier</option><option value="both" {{if eq .ContactInput.Role "both"}}selected{{end}}>Customer and supplier</option></select>{{if .ErrorFor "role"}}<p class="field-error" id="error-contact-role">{{.ErrorFor "role"}}</p>{{end}}</div>
-      <div class="field wide"><label for="contact-legal-name">Legal name</label><input id="contact-legal-name" name="legal_name" value="{{.ContactInput.LegalName}}" aria-invalid="{{if .ErrorFor "legal_name"}}true{{else}}false{{end}}" aria-describedby="error-contact-legal-name">{{if .ErrorFor "legal_name"}}<p class="field-error" id="error-contact-legal-name">{{.ErrorFor "legal_name"}}</p>{{end}}</div>
-      <div class="field"><label for="contact-display-name">Display name</label><input id="contact-display-name" name="display_name" value="{{.ContactInput.DisplayName}}"></div>
-      <div class="field"><label for="contact-tax-id">Tax ID</label><input id="contact-tax-id" name="tax_id" value="{{.ContactInput.TaxID}}"></div>
-      <div class="field"><label for="contact-branch">Head office / branch</label><input id="contact-branch" name="branch" value="{{.ContactInput.Branch}}"></div>
-      <div class="field wide"><label for="contact-address">Address</label><textarea id="contact-address" name="address">{{.ContactInput.Address}}</textarea></div>
-      <div class="field"><label for="contact-email">Email</label><input id="contact-email" name="email" type="email" value="{{.ContactInput.Email}}"></div>
-      <div class="field"><label for="contact-phone">Phone</label><input id="contact-phone" name="phone" type="tel" value="{{.ContactInput.Phone}}"></div>
-      <div class="field"><label for="contact-payment-terms">Default payment terms</label><input id="contact-payment-terms" name="default_payment_terms" value="{{.ContactInput.DefaultPaymentTerms}}"></div>
-    </div>
-    <div class="button-row"><button class="button button-primary" id="create-contact" type="submit" data-pending-submit>Add contact</button><button class="button" type="button" data-close-create>Cancel</button><span class="muted" id="contact-create-pending" role="status" aria-live="polite"></span></div>
-  </form>
-</details>
-{{else}}<p class="muted" id="contacts-read-only">Your role can view contacts but cannot create them.</p>{{end}}
+{{define "contacts"}}
+{{template "header" (dict "Title" "Contacts")}}{{template "navigation" .}} {{if .Success}}
+<div class="draft-notice" role="status" id="contact-create-success">{{.Success}}</div>
+{{end}} {{if .Error}}
+<div class="alert" role="alert" id="contact-create-error"><strong>Contact needs attention.</strong><br>{{.Error}}</div>
+{{end}}
+<div class="page-header">
+  <div>
+    <h1>Contacts</h1>
+    <p class="muted">Customers and suppliers used by your buying and selling records.</p>
+  </div>
+  {{if .Actor.CanPrepare}}
+  <details class="contact-create" id="contact-create-panel" {{if .Error}}open{{end}}>
+    <summary class="button add-menu-trigger" aria-label="Add contact" title="Add contact">+</summary>
+    <form id="contact-create-form" class="settings-form" method="post" action="/contacts" hx-boost="false" data-pending-form data-pending-status="contact-create-pending" aria-labelledby="contact-create-heading">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <input type="hidden" name="idempotency_key" value="{{.Key}}">
+      <h2 id="contact-create-heading">New contact</h2>
+      <div class="form-grid">
+        <div class="field">
+          <label for="contact-role">Role</label>
+          <select id="contact-role" name="role" aria-invalid="{{if .ErrorFor "role"}}true{{else}}false{{end}}" aria-describedby="error-contact-role">
+            <option value="customer" {{if eq .ContactInput.Role "customer"}}selected{{end}}>Customer</option>
+            <option value="supplier" {{if eq .ContactInput.Role "supplier"}}selected{{end}}>Supplier</option>
+            <option value="both" {{if eq .ContactInput.Role "both"}}selected{{end}}>Customer and supplier</option>
+          </select>
+          {{if .ErrorFor "role"}}
+          <p class="field-error" id="error-contact-role">{{.ErrorFor "role"}}</p>
+          {{end}}
+        </div>
+        <div class="field wide">
+          <label for="contact-legal-name">Legal name</label><input id="contact-legal-name" name="legal_name" value="{{.ContactInput.LegalName}}" aria-invalid="{{if .ErrorFor "legal_name"}}true{{else}}false{{end}}" aria-describedby="error-contact-legal-name">{{if .ErrorFor "legal_name"}}
+          <p class="field-error" id="error-contact-legal-name">{{.ErrorFor "legal_name"}}</p>
+          {{end}}
+        </div>
+        <div class="field">
+          <label for="contact-display-name">Display name</label><input id="contact-display-name" name="display_name" value="{{.ContactInput.DisplayName}}">
+        </div>
+        <div class="field">
+          <label for="contact-tax-id">Tax ID</label><input id="contact-tax-id" name="tax_id" value="{{.ContactInput.TaxID}}">
+        </div>
+        <div class="field">
+          <label for="contact-branch">Head office / branch</label><input id="contact-branch" name="branch" value="{{.ContactInput.Branch}}">
+        </div>
+        <div class="field wide">
+          <label for="contact-address">Address</label><textarea id="contact-address" name="address">{{.ContactInput.Address}}</textarea>
+        </div>
+        <div class="field">
+          <label for="contact-email">Email</label><input id="contact-email" name="email" type="email" value="{{.ContactInput.Email}}">
+        </div>
+        <div class="field">
+          <label for="contact-phone">Phone</label><input id="contact-phone" name="phone" type="tel" value="{{.ContactInput.Phone}}">
+        </div>
+        <div class="field">
+          <label for="contact-payment-terms">Default payment terms</label><input id="contact-payment-terms" name="default_payment_terms" value="{{.ContactInput.DefaultPaymentTerms}}">
+        </div>
+      </div>
+      <div class="button-row">
+        <button class="button button-primary" id="create-contact" type="submit" data-pending-submit>Add contact</button>
+        <button class="button" type="button" data-close-create>Cancel</button>
+        <span class="muted" id="contact-create-pending" role="status" aria-live="polite"></span>
+      </div>
+    </form>
+  </details>
+  {{else}}
+  <p class="muted" id="contacts-read-only">Your role can view contacts but cannot create them.</p>
+  {{end}}
 </div>
 <section class="card" id="contact-results" aria-labelledby="contact-list-heading">
   <h2 id="contact-list-heading">All contacts <span class="muted">({{len .Contacts}})</span></h2>
-  {{if .Contacts}}<div class="table-wrap contact-table"><table><thead><tr><th scope="col">Contact</th><th scope="col">Role</th><th scope="col">Tax ID / branch</th><th scope="col">Email / phone</th><th scope="col">Payment terms</th></tr></thead><tbody>
-  {{range .Contacts}}<tr id="contact-{{.ID}}"><td data-label="Contact"><a href="/contacts#contact-{{.ID}}">{{if .DisplayName}}{{.DisplayName}}{{else}}{{.LegalName}}{{end}}</a><br><span class="muted">{{.LegalName}}</span></td><td data-label="Role">{{.Role}}</td><td data-label="Tax ID / branch">{{if .TaxID}}{{.TaxID}}{{else}}—{{end}}<br>{{if .Branch}}{{.Branch}}{{else}}—{{end}}</td><td data-label="Email / phone">{{if .Email}}{{.Email}}{{else}}—{{end}}<br>{{if .Phone}}{{.Phone}}{{else}}—{{end}}</td><td data-label="Payment terms">{{if .DefaultPaymentTerms}}{{.DefaultPaymentTerms}}{{else}}—{{end}}</td></tr>{{end}}
-  </tbody></table></div>{{else}}<div class="empty"><p>No contacts yet.</p>{{if .Actor.CanPrepare}}<p>Use Create contact to add a customer or supplier.</p>{{end}}</div>{{end}}
+  {{if .Contacts}}
+  <div class="table-wrap contact-table">
+    <table>
+      <thead>
+        <tr>
+          <th scope="col">Contact</th>
+          <th scope="col">Role</th>
+          <th scope="col">Tax ID / branch</th>
+          <th scope="col">Email / phone</th>
+          <th scope="col">Payment terms</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{range .Contacts}}
+        <tr id="contact-{{.ID}}">
+          <td data-label="Contact"><a href="/contacts#contact-{{.ID}}">{{if .DisplayName}}{{.DisplayName}}{{else}}{{.LegalName}}{{end}}</a><br><span class="muted">{{.LegalName}}</span></td>
+          <td data-label="Role">{{.Role}}</td>
+          <td data-label="Tax ID / branch">{{if .TaxID}}{{.TaxID}}{{else}}—{{end}}<br>{{if .Branch}}{{.Branch}}{{else}}—{{end}}</td>
+          <td data-label="Email / phone">{{if .Email}}{{.Email}}{{else}}—{{end}}<br>{{if .Phone}}{{.Phone}}{{else}}—{{end}}</td>
+          <td data-label="Payment terms">{{if .DefaultPaymentTerms}}{{.DefaultPaymentTerms}}{{else}}—{{end}}</td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+  {{else}}
+  <div class="empty">
+    <p>No contacts yet.</p>
+    {{if .Actor.CanPrepare}}
+    <p>Use Create contact to add a customer or supplier.</p>
+    {{end}}
+  </div>
+  {{end}}
 </section>
 {{template "footer" .}}{{end}}

@@ -1,13 +1,9 @@
-{{define "dropdown-sort"}}<details class="dropdown sort-menu">
+{{define "dropdown-sort"}}
+<details class="dropdown sort-menu">
   <summary class="button dropdown-summary">{{if .SortLabel}}{{.SortLabel}}{{else}}Sort by{{end}}</summary>
   <div class="dropdown-panel card dropdown-options">
-    <label class="dropdown-option"><input type="radio" name="sort" value="document_date_desc" {{if eq .Sort "document_date_desc"}}checked{{end}}>Newest</label>
-    <label class="dropdown-option"><input type="radio" name="sort" value="document_date_asc" {{if eq .Sort "document_date_asc"}}checked{{end}}>Oldest</label>
-    {{if eq .Section "sales"}}<label class="dropdown-option"><input type="radio" name="sort" value="customer_asc" {{if eq .Sort "customer_asc"}}checked{{end}}>Customer A–Z</label>{{else}}<label class="dropdown-option"><input type="radio" name="sort" value="supplier_asc" {{if eq .Sort "supplier_asc"}}checked{{end}}>Supplier A–Z</label>{{end}}
-    <label class="dropdown-option"><input type="radio" name="sort" value="gross_asc" {{if eq .Sort "gross_asc"}}checked{{end}}>Gross low to high</label>
-    <label class="dropdown-option"><input type="radio" name="sort" value="gross_desc" {{if eq .Sort "gross_desc"}}checked{{end}}>Gross high to low</label>
-    {{if eq .Section "payables"}}<label class="dropdown-option"><input type="radio" name="sort" value="outstanding_total_asc" {{if eq .Sort "outstanding_total_asc"}}checked{{end}}>Outstanding low to high</label>
-    <label class="dropdown-option"><input type="radio" name="sort" value="outstanding_total_desc" {{if eq .Sort "outstanding_total_desc"}}checked{{end}}>Outstanding high to low</label>{{end}}
+    <label class="dropdown-option"><input type="radio" name="sort" value="document_date_desc" {{if eq .Sort "document_date_desc"}}checked{{end}}>Newest</label> <label class="dropdown-option"><input type="radio" name="sort" value="document_date_asc" {{if eq .Sort "document_date_asc"}}checked{{end}}>Oldest</label> {{if eq .Section "sales"}}<label class="dropdown-option"><input type="radio" name="sort" value="customer_asc" {{if eq .Sort "customer_asc"}}checked{{end}}>Customer A–Z</label>{{else}}<label class="dropdown-option"><input type="radio" name="sort" value="supplier_asc" {{if eq .Sort "supplier_asc"}}checked{{end}}>Supplier A–Z</label>{{end}} <label class="dropdown-option"><input type="radio" name="sort" value="gross_asc" {{if eq .Sort "gross_asc"}}checked{{end}}>Gross low to high</label> <label class="dropdown-option"><input type="radio" name="sort" value="gross_desc" {{if eq .Sort "gross_desc"}}checked{{end}}>Gross high to low</label> {{if eq .Section "payables"}}<label class="dropdown-option"><input type="radio" name="sort" value="outstanding_total_asc" {{if eq .Sort "outstanding_total_asc"}}checked{{end}}>Outstanding low to high</label> <label class="dropdown-option"><input type="radio" name="sort" value="outstanding_total_desc" {{if eq .Sort "outstanding_total_desc"}}checked{{end}}>Outstanding high to low</label>{{end}}
     <button class="button button-primary dropdown-apply" type="submit">Apply sort</button>
   </div>
-</details>{{end}}
+</details>
+{{end}}

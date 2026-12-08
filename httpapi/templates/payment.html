@@ -1,58 +1,409 @@
-{{define "payment-form"}}<form id="payment-form" class="payment-editor" method="post" action="/payments" hx-boost="false" hx-post="/payments" hx-target="#payment-form" hx-swap="outerHTML">
-  <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="idempotency_key" value="{{.Key}}"><input type="hidden" name="kind" value="{{.PaymentInput.Kind}}">
-  {{if .Error}}<div class="alert" role="alert" id="payment-error-summary"><strong>Payment could not be recorded.</strong><br>{{.Error}}<p class="small">Review the associated field below. No values were changed in the payment history.</p></div>{{end}}
-  <div class="editor-layout"><div class="editor-main">
-    <section class="card"><h2>{{if .PaymentInput.CashPayment}}Outgoing cash payment{{else}}Zero-cash withholding settlement{{end}}</h2>
-      {{if .PaymentInput.CashPayment}}<p class="muted">Record cash already paid to suppliers. This records an outgoing allocation; it does not execute a bank transfer.</p>{{else}}<p class="muted">Confirm expected withholding with evidence. Cash remains exactly 0.00 THB; this is not a bank transfer or outgoing cash payment.</p>{{end}}
-      <div class="form-grid">
-        <div class="field"><label for="payment_date">{{if .PaymentInput.CashPayment}}Payment date{{else}}Settlement date{{end}}</label><input id="payment_date" name="payment_date" type="date" value="{{.PaymentInput.PaymentDate}}" required {{if .ErrorFor "payment_date"}}aria-invalid="true" aria-describedby="error-payment_date"{{end}}>{{if .ErrorFor "payment_date"}}<p class="field-error" id="error-payment_date">{{.ErrorFor "payment_date"}}</p>{{end}}</div>
-        {{if .PaymentInput.CashPayment}}<div class="field"><label for="method">Payment method</label><select id="method" name="method" required {{if .ErrorFor "method"}}aria-invalid="true" aria-describedby="error-method"{{end}}><option value="bank_transfer" {{if eq .PaymentInput.Method "bank_transfer"}}selected{{end}}>Bank transfer (recorded externally)</option><option value="cash" {{if eq .PaymentInput.Method "cash"}}selected{{end}}>Cash</option><option value="cheque" {{if eq .PaymentInput.Method "cheque"}}selected{{end}}>Cheque</option><option value="other" {{if eq .PaymentInput.Method "other"}}selected{{end}}>Other</option></select>{{if .ErrorFor "method"}}<p class="field-error" id="error-method">{{.ErrorFor "method"}}</p>{{end}}</div>{{end}}
-        <div class="field"><label for="reference">{{if .PaymentInput.CashPayment}}Payment reference{{else}}Settlement reference{{end}}</label><input id="reference" name="reference" value="{{.PaymentInput.Reference}}" required {{if .ErrorFor "reference"}}aria-invalid="true" aria-describedby="error-reference"{{end}}>{{if .ErrorFor "reference"}}<p class="field-error" id="error-reference">{{.ErrorFor "reference"}}</p>{{end}}</div>
-        {{if .PaymentInput.CashPayment}}<div class="field"><label for="cash">Total outgoing cash THB</label><input id="cash" name="cash" inputmode="decimal" value="{{.PaymentInput.Cash}}" required {{if .ErrorFor "cash"}}aria-invalid="true" aria-describedby="error-cash"{{end}}>{{if .ErrorFor "cash"}}<p class="field-error" id="error-cash">{{.ErrorFor "cash"}}</p>{{end}}</div>{{end}}
-      </div>
-    </section>
-    <section class="card"><div class="line-heading"><div><h2>Expense allocations</h2><p class="small muted">Use approved expense IDs. Allocation indexes are preserved in validation errors.</p></div><button class="button" id="add-payment-allocation" type="submit" hx-include="closest form" hx-target="#payment-form" hx-swap="outerHTML" hx-disabled-elt="this" formaction="/payments/allocations/add" hx-post="/payments/allocations/add">Add allocation</button></div>
-      {{if .ErrorFor "allocations"}}<p class="field-error" id="error-allocations">{{.ErrorFor "allocations"}}</p>{{end}}
-      <div class="lines-editor">{{range $index, $allocation := .PaymentInput.Allocations}}<fieldset class="line-card payment-allocation" data-allocation-index="{{$index}}"><div class="line-heading"><legend>Allocation {{$index}}</legend>{{if gt (len $.PaymentInput.Allocations) 1}}<button class="button button-danger" type="submit" hx-include="closest form" hx-target="#payment-form" hx-swap="outerHTML" hx-disabled-elt="this" formaction="/payments/allocations/remove?index={{$index}}" hx-post="/payments/allocations/remove?index={{$index}}">Remove allocation {{$index}}</button>{{end}}</div>
-        <input type="hidden" name="allocation_{{$index}}_present" value="1">
-        {{if $.ErrorFor (printf "allocation_%d" $index)}}<p class="field-error" id="error-allocation_{{$index}}">{{$.ErrorFor (printf "allocation_%d" $index)}}</p>{{end}}
+{{define "payment-form"}}
+<form id="payment-form" class="payment-editor" method="post" action="/payments" hx-boost="false" hx-post="/payments" hx-target="#payment-form" hx-swap="outerHTML">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <input type="hidden" name="idempotency_key" value="{{.Key}}">
+  <input type="hidden" name="kind" value="{{.PaymentInput.Kind}}">
+  {{if .Error}}
+  <div class="alert" role="alert" id="payment-error-summary">
+    <strong>Payment could not be recorded.</strong><br>{{.Error}}
+    <p class="small">Review the associated field below. No values were changed in the payment history.</p>
+  </div>
+  {{end}}
+  <div class="editor-layout">
+    <div class="editor-main">
+      <section class="card">
+        <h2>{{if .PaymentInput.CashPayment}}Outgoing cash payment{{else}}Zero-cash withholding settlement{{end}}</h2>
+        {{if .PaymentInput.CashPayment}}
+        <p class="muted">Record cash already paid to suppliers. This records an outgoing allocation; it does not execute a bank transfer.</p>
+        {{else}}
+        <p class="muted">Confirm expected withholding with evidence. Cash remains exactly 0.00 THB; this is not a bank transfer or outgoing cash payment.</p>
+        {{end}}
         <div class="form-grid">
-          <div class="field wide"><label for="allocation_{{$index}}_expense_id">Approved expense ID</label><input id="allocation_{{$index}}_expense_id" name="allocation_{{$index}}_expense_id" value="{{$allocation.ExpenseID}}" required {{if $.ErrorFor (printf "allocation_%d_expense_id" $index)}}aria-invalid="true" aria-describedby="error-allocation_{{$index}}_expense_id"{{end}}>{{if $.ErrorFor (printf "allocation_%d_expense_id" $index)}}<p class="field-error" id="error-allocation_{{$index}}_expense_id">{{$.ErrorFor (printf "allocation_%d_expense_id" $index)}}</p>{{end}}</div>
-          {{if $.PaymentInput.CashPayment}}<div class="field"><label for="allocation_{{$index}}_cash">Allocated cash THB</label><input id="allocation_{{$index}}_cash" name="allocation_{{$index}}_cash" inputmode="decimal" value="{{$allocation.Cash}}" required {{if $.ErrorFor (printf "allocation_%d_cash" $index)}}aria-invalid="true" aria-describedby="error-allocation_{{$index}}_cash"{{end}}>{{if $.ErrorFor (printf "allocation_%d_cash" $index)}}<p class="field-error" id="error-allocation_{{$index}}_cash">{{$.ErrorFor (printf "allocation_%d_cash" $index)}}</p>{{end}}</div>{{end}}
-          <div class="field"><label for="allocation_{{$index}}_confirmed_withholding">Confirmed withholding THB</label><input id="allocation_{{$index}}_confirmed_withholding" name="allocation_{{$index}}_confirmed_withholding" inputmode="decimal" value="{{$allocation.ConfirmedWithholding}}" required {{if $.ErrorFor (printf "allocation_%d_confirmed_withholding" $index)}}aria-invalid="true" aria-describedby="error-allocation_{{$index}}_confirmed_withholding"{{end}}>{{if $.ErrorFor (printf "allocation_%d_confirmed_withholding" $index)}}<p class="field-error" id="error-allocation_{{$index}}_confirmed_withholding">{{$.ErrorFor (printf "allocation_%d_confirmed_withholding" $index)}}</p>{{end}}</div>
-          <div class="field wide"><label for="allocation_{{$index}}_withholding_reference">Withholding evidence reference</label><input id="allocation_{{$index}}_withholding_reference" name="allocation_{{$index}}_withholding_reference" value="{{$allocation.WithholdingReference}}" {{if not $.PaymentInput.CashPayment}}required{{end}} {{if $.ErrorFor (printf "allocation_%d_withholding_reference" $index)}}aria-invalid="true" aria-describedby="error-allocation_{{$index}}_withholding_reference"{{end}}>{{if $.ErrorFor (printf "allocation_%d_withholding_reference" $index)}}<p class="field-error" id="error-allocation_{{$index}}_withholding_reference">{{$.ErrorFor (printf "allocation_%d_withholding_reference" $index)}}</p>{{end}}<p class="small muted">Required whenever confirmed withholding is greater than zero.</p></div>
+          <div class="field">
+            <label for="payment_date">{{if .PaymentInput.CashPayment}}Payment date{{else}}Settlement date{{end}}</label><input id="payment_date" name="payment_date" type="date" value="{{.PaymentInput.PaymentDate}}" required {{if .ErrorFor "payment_date"}}aria-invalid="true" aria-describedby="error-payment_date"{{end}}>{{if .ErrorFor "payment_date"}}
+            <p class="field-error" id="error-payment_date">{{.ErrorFor "payment_date"}}</p>
+            {{end}}
+          </div>
+          {{if .PaymentInput.CashPayment}}
+          <div class="field">
+            <label for="method">Payment method</label>
+            <select id="method" name="method" required {{if .ErrorFor "method"}}aria-invalid="true" aria-describedby="error-method"{{end}}>
+              <option value="bank_transfer" {{if eq .PaymentInput.Method "bank_transfer"}}selected{{end}}>Bank transfer (recorded externally)</option>
+              <option value="cash" {{if eq .PaymentInput.Method "cash"}}selected{{end}}>Cash</option>
+              <option value="cheque" {{if eq .PaymentInput.Method "cheque"}}selected{{end}}>Cheque</option>
+              <option value="other" {{if eq .PaymentInput.Method "other"}}selected{{end}}>Other</option>
+            </select>
+            {{if .ErrorFor "method"}}
+            <p class="field-error" id="error-method">{{.ErrorFor "method"}}</p>
+            {{end}}
+          </div>
+          {{end}}
+          <div class="field">
+            <label for="reference">{{if .PaymentInput.CashPayment}}Payment reference{{else}}Settlement reference{{end}}</label><input id="reference" name="reference" value="{{.PaymentInput.Reference}}" required {{if .ErrorFor "reference"}}aria-invalid="true" aria-describedby="error-reference"{{end}}>{{if .ErrorFor "reference"}}
+            <p class="field-error" id="error-reference">{{.ErrorFor "reference"}}</p>
+            {{end}}
+          </div>
+          {{if .PaymentInput.CashPayment}}
+          <div class="field">
+            <label for="cash">Total outgoing cash THB</label><input id="cash" name="cash" inputmode="decimal" value="{{.PaymentInput.Cash}}" required {{if .ErrorFor "cash"}}aria-invalid="true" aria-describedby="error-cash"{{end}}>{{if .ErrorFor "cash"}}
+            <p class="field-error" id="error-cash">{{.ErrorFor "cash"}}</p>
+            {{end}}
+          </div>
+          {{end}}
         </div>
-      </fieldset>{{end}}</div>
-    </section>
-  </div><aside class="detail-stack detail-sidebar"><section class="card totals" id="payment-preview" aria-live="polite"><h2>Payment preview</h2>
-    {{if not .PaymentInput.CashPayment}}<div class="total-row{{if not .PaymentInput.CashPayment}} grand{{end}}"><span>Confirmed withholding THB</span><strong id="preview-confirmed-withholding">{{.Preview.ConfirmedWithholding}}</strong></div>{{end}}
-    <div class="total-row{{if .PaymentInput.CashPayment}} grand{{end}}"><span>Payment cash THB</span><strong id="preview-payment-cash">{{.Preview.Cash}}</strong></div>
-    <div class="total-row"><span>Allocated cash THB</span><strong id="preview-allocated-cash">{{.Preview.AllocatedCash}}</strong></div>
-    <div class="total-row"><span>Cash difference THB</span><strong id="preview-cash-difference">{{.Preview.CashDifference}}</strong></div>
-    {{if .PaymentInput.CashPayment}}<div class="total-row{{if not .PaymentInput.CashPayment}} grand{{end}}"><span>Confirmed withholding THB</span><strong id="preview-confirmed-withholding">{{.Preview.ConfirmedWithholding}}</strong></div>{{end}}
-    <p class="small muted">Cash and withholding remain separate. Cash difference must be 0.00 before recording. Settlement bounds are checked again by the payment use case.</p>
-    <button class="button" id="preview-payment" type="submit" hx-include="closest form" hx-target="#payment-form" hx-swap="outerHTML" hx-disabled-elt="this" formaction="/payments/preview" hx-post="/payments/preview">Preview exact totals</button>
-    {{if .PaymentInput.CashPayment}}<button class="button button-primary" id="record-payment" type="submit" hx-include="closest form" hx-post="/payments" hx-target="#payment-form" hx-swap="outerHTML" hx-disabled-elt="this">Record outgoing cash payment</button>{{else}}<button class="button button-primary" id="record-payment" type="submit" hx-include="closest form" hx-post="/payments" hx-target="#payment-form" hx-swap="outerHTML" hx-disabled-elt="this">Record zero-cash settlement</button>{{end}}
-    <p class="small">Submission is idempotent with the retained request key. Recording appends history; it does not edit the expense.</p>
-  </section></aside></div>
-</form>{{end}}
-{{define "payment-new"}}{{template "header" (dict "Title" "Record supplier settlement")}}{{template "navigation" .}}
-<div class="page-header"><div><a class="small" href="/payables">← Supplier payables</a><h1>{{if .PaymentInput.CashPayment}}Record supplier payment{{else}}Confirm supplier withholding{{end}}</h1><p class="muted">Preview and confirm exact THB allocations. No bank transfer is executed.</p></div></div>
+      </section>
+      <section class="card">
+        <div class="line-heading">
+          <div>
+            <h2>Expense allocations</h2>
+            <p class="small muted">Use approved expense IDs. Allocation indexes are preserved in validation errors.</p>
+          </div>
+          <button class="button" id="add-payment-allocation" type="submit" hx-include="closest form" hx-target="#payment-form" hx-swap="outerHTML" hx-disabled-elt="this" formaction="/payments/allocations/add" hx-post="/payments/allocations/add">Add allocation</button>
+        </div>
+        {{if .ErrorFor "allocations"}}
+        <p class="field-error" id="error-allocations">{{.ErrorFor "allocations"}}</p>
+        {{end}}
+        <div class="lines-editor">
+          {{range $index, $allocation := .PaymentInput.Allocations}}
+          <fieldset class="line-card payment-allocation" data-allocation-index="{{$index}}">
+            <div class="line-heading">
+              <legend>Allocation {{$index}}</legend>
+              {{if gt (len $.PaymentInput.Allocations) 1}}
+              <button class="button button-danger" type="submit" hx-include="closest form" hx-target="#payment-form" hx-swap="outerHTML" hx-disabled-elt="this" formaction="/payments/allocations/remove?index={{$index}}" hx-post="/payments/allocations/remove?index={{$index}}">Remove allocation {{$index}}</button>
+              {{end}}
+            </div>
+            <input type="hidden" name="allocation_{{$index}}_present" value="1">
+            {{if $.ErrorFor (printf "allocation_%d" $index)}}
+            <p class="field-error" id="error-allocation_{{$index}}">{{$.ErrorFor (printf "allocation_%d" $index)}}</p>
+            {{end}}
+            <div class="form-grid">
+              <div class="field wide">
+                <label for="allocation_{{$index}}_expense_id">Approved expense ID</label><input id="allocation_{{$index}}_expense_id" name="allocation_{{$index}}_expense_id" value="{{$allocation.ExpenseID}}" required {{if $.ErrorFor (printf "allocation_%d_expense_id" $index)}}aria-invalid="true" aria-describedby="error-allocation_{{$index}}_expense_id"{{end}}>{{if $.ErrorFor (printf "allocation_%d_expense_id" $index)}}
+                <p class="field-error" id="error-allocation_{{$index}}_expense_id">{{$.ErrorFor (printf "allocation_%d_expense_id" $index)}}</p>
+                {{end}}
+              </div>
+              {{if $.PaymentInput.CashPayment}}
+              <div class="field">
+                <label for="allocation_{{$index}}_cash">Allocated cash THB</label><input id="allocation_{{$index}}_cash" name="allocation_{{$index}}_cash" inputmode="decimal" value="{{$allocation.Cash}}" required {{if $.ErrorFor (printf "allocation_%d_cash" $index)}}aria-invalid="true" aria-describedby="error-allocation_{{$index}}_cash"{{end}}>{{if $.ErrorFor (printf "allocation_%d_cash" $index)}}
+                <p class="field-error" id="error-allocation_{{$index}}_cash">{{$.ErrorFor (printf "allocation_%d_cash" $index)}}</p>
+                {{end}}
+              </div>
+              {{end}}
+              <div class="field">
+                <label for="allocation_{{$index}}_confirmed_withholding">Confirmed withholding THB</label><input id="allocation_{{$index}}_confirmed_withholding" name="allocation_{{$index}}_confirmed_withholding" inputmode="decimal" value="{{$allocation.ConfirmedWithholding}}" required {{if $.ErrorFor (printf "allocation_%d_confirmed_withholding" $index)}}aria-invalid="true" aria-describedby="error-allocation_{{$index}}_confirmed_withholding"{{end}}>{{if $.ErrorFor (printf "allocation_%d_confirmed_withholding" $index)}}
+                <p class="field-error" id="error-allocation_{{$index}}_confirmed_withholding">{{$.ErrorFor (printf "allocation_%d_confirmed_withholding" $index)}}</p>
+                {{end}}
+              </div>
+              <div class="field wide">
+                <label for="allocation_{{$index}}_withholding_reference">Withholding evidence reference</label><input id="allocation_{{$index}}_withholding_reference" name="allocation_{{$index}}_withholding_reference" value="{{$allocation.WithholdingReference}}" {{if not $.PaymentInput.CashPayment}}required{{end}} {{if $.ErrorFor (printf "allocation_%d_withholding_reference" $index)}}aria-invalid="true" aria-describedby="error-allocation_{{$index}}_withholding_reference"{{end}}>{{if $.ErrorFor (printf "allocation_%d_withholding_reference" $index)}}
+                <p class="field-error" id="error-allocation_{{$index}}_withholding_reference">{{$.ErrorFor (printf "allocation_%d_withholding_reference" $index)}}</p>
+                {{end}}
+                <p class="small muted">Required whenever confirmed withholding is greater than zero.</p>
+              </div>
+            </div>
+          </fieldset>
+          {{end}}
+        </div>
+      </section>
+    </div>
+    <aside class="detail-stack detail-sidebar">
+      <section class="card totals" id="payment-preview" aria-live="polite">
+        <h2>Payment preview</h2>
+        {{if not .PaymentInput.CashPayment}}
+        <div class="total-row{{if not .PaymentInput.CashPayment}} grand{{end}}">
+          <span>Confirmed withholding THB</span><strong id="preview-confirmed-withholding">{{.Preview.ConfirmedWithholding}}</strong>
+        </div>
+        {{end}}
+        <div class="total-row{{if .PaymentInput.CashPayment}} grand{{end}}">
+          <span>Payment cash THB</span><strong id="preview-payment-cash">{{.Preview.Cash}}</strong>
+        </div>
+        <div class="total-row"><span>Allocated cash THB</span><strong id="preview-allocated-cash">{{.Preview.AllocatedCash}}</strong></div>
+        <div class="total-row"><span>Cash difference THB</span><strong id="preview-cash-difference">{{.Preview.CashDifference}}</strong></div>
+        {{if .PaymentInput.CashPayment}}
+        <div class="total-row{{if not .PaymentInput.CashPayment}} grand{{end}}">
+          <span>Confirmed withholding THB</span><strong id="preview-confirmed-withholding">{{.Preview.ConfirmedWithholding}}</strong>
+        </div>
+        {{end}}
+        <p class="small muted">Cash and withholding remain separate. Cash difference must be 0.00 before recording. Settlement bounds are checked again by the payment use case.</p>
+        <button class="button" id="preview-payment" type="submit" hx-include="closest form" hx-target="#payment-form" hx-swap="outerHTML" hx-disabled-elt="this" formaction="/payments/preview" hx-post="/payments/preview">Preview exact totals</button>
+        {{if .PaymentInput.CashPayment}}
+        <button class="button button-primary" id="record-payment" type="submit" hx-include="closest form" hx-post="/payments" hx-target="#payment-form" hx-swap="outerHTML" hx-disabled-elt="this">Record outgoing cash payment</button>
+        {{else}}
+        <button class="button button-primary" id="record-payment" type="submit" hx-include="closest form" hx-post="/payments" hx-target="#payment-form" hx-swap="outerHTML" hx-disabled-elt="this">Record zero-cash settlement</button>
+        {{end}}
+        <p class="small">Submission is idempotent with the retained request key. Recording appends history; it does not edit the expense.</p>
+      </section>
+    </aside>
+  </div>
+</form>
+{{end}}
+
+{{define "payment-new"}}
+{{template "header" (dict "Title" "Record supplier settlement")}}{{template "navigation" .}}
+<div class="page-header">
+  <div>
+    <a class="small" href="/payables">← Supplier payables</a>
+    <h1>{{if .PaymentInput.CashPayment}}Record supplier payment{{else}}Confirm supplier withholding{{end}}</h1>
+    <p class="muted">Preview and confirm exact THB allocations. No bank transfer is executed.</p>
+  </div>
+</div>
 {{template "payment-form" .}}{{template "footer" .}}{{end}}
-{{define "payment-detail"}}<div id="payment-detail">
-  <div class="page-header"><div><a class="small" href="/payables">← Supplier payables</a><h1>{{if eq .Payment.Kind "cash_payment"}}Outgoing cash payment{{else}}Zero-cash withholding settlement{{end}}</h1><p class="muted">{{.Payment.ID}} · {{.Payment.PaymentDate}}</p></div><span class="status status-{{.Payment.Status}}">{{if eq .Payment.Status "reversed"}}↶ Reversed{{else}}✓ Recorded{{end}}</span></div>
-  {{if .Error}}<div class="alert" role="alert" id="reversal-error-summary"><strong>Reversal could not be recorded.</strong><br>{{.Error}}</div>{{end}}
-  <div class="detail-grid"><div class="detail-stack"><section class="card"><h2>Settlement metadata</h2><div class="form-grid"><div><p class="label">Kind</p><p>{{.Payment.Kind}}</p></div>{{if eq .Payment.Kind "cash_payment"}}<div><p class="label">Direction</p><p>Outgoing actual cash</p></div><div><p class="label">Method</p><p>{{.Payment.Method}}</p></div>{{else}}<div><p class="label">Cash movement</p><p>None · 0.00 THB</p></div><div><p class="label">Method</p><p>Not applicable · no bank transfer</p></div>{{end}}<div><p class="label">Reference</p><p>{{.Payment.Reference}}</p></div><div><p class="label">Recorded by</p><p>{{.Payment.CreatedBy}}<br><span class="small muted">{{.Payment.CreatedAt}}</span></p></div></div></section>
-  <section class="card"><h2>Original allocations</h2><div class="table-wrap"><table><thead><tr><th>Expense</th><th>Allocated at</th><th class="money">Cash THB</th><th class="money">Confirmed WHT THB</th><th>Evidence reference</th></tr></thead><tbody>{{range .Payment.Allocations}}<tr><td><a href="{{.WebURL}}">{{.ExpenseID}}</a></td><td>{{.AllocatedAt}}</td><td class="money">{{.Cash}}</td><td class="money">{{.ConfirmedWithholding}}</td><td>{{if .WithholdingReference}}{{.WithholdingReference}}{{else}}—{{end}}</td></tr>{{end}}</tbody></table></div></section>
-  {{template "evidence" .}}
-  {{if .Payment.Reversal}}<section class="card reversal-history"><h2>Append-only reversal history</h2><p><strong>Reason:</strong> {{.Payment.Reversal.Reason}}</p><p class="small muted">Reversed by {{.Payment.Reversal.ActorUserID}} at {{.Payment.Reversal.ReversedAt}} · reversal {{.Payment.Reversal.ID}}</p><div class="table-wrap"><table><thead><tr><th>Expense</th><th class="money">Reversed cash THB</th><th class="money">Reversed WHT THB</th><th>Effect</th></tr></thead><tbody>{{range .Payment.Reversal.Allocations}}<tr><td><a href="{{.WebURL}}">{{.ExpenseID}}</a></td><td class="money negative">{{.Cash}}</td><td class="money negative">{{.ConfirmedWithholding}}</td><td>Negative allocation restores the payable balance</td></tr>{{end}}</tbody></table></div></section>{{end}}
-  </div><aside class="detail-stack detail-sidebar"><section class="card totals"><h2>Recorded totals</h2><div class="total-row grand"><span>Actual cash THB</span><strong>{{.Payment.Cash}}</strong></div><p class="small muted">{{if eq .Payment.Kind "withholding_settlement"}}Zero-cash withholding evidence, never a bank transfer.{{else}}Observed outgoing cash, not a bank balance.{{end}}</p><h3>Allocated expenses</h3>{{range .Payment.Allocations}}<p><a href="/expenses/{{.ExpenseID}}/payments">{{.ExpenseID}} allocation history</a></p>{{end}}</section>
-  {{if and .Actor.CanPay (not .Payment.Reversal)}}<section class="card actions-card"><details class="reverse-panel" id="reverse-payment-panel"><summary class="button button-danger">Reverse this settlement</summary><form method="post" action="/payments/{{.Payment.ID}}/reverse" hx-boost="false" hx-post="/payments/{{.Payment.ID}}/reverse" hx-target="#payment-detail" hx-swap="outerHTML"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="idempotency_key" value="{{.Key}}"><p><strong>Consequence:</strong> negative allocations will restore the affected payable cash and withholding balances. The original settlement and this reversal remain visible forever.</p><div class="field"><label for="reason">Reversal reason</label><textarea id="reason" name="reason" required {{if .ErrorFor "reason"}}aria-invalid="true" aria-describedby="error-reason"{{end}}>{{.Reason}}</textarea>{{if .ErrorFor "reason"}}<p class="field-error" id="error-reason">{{.ErrorFor "reason"}}</p>{{end}}</div><div class="field checkbox-field"><label for="confirm"><input id="confirm" name="confirm" type="checkbox" value="yes" required {{if .ErrorFor "confirm"}}aria-invalid="true" aria-describedby="error-confirm"{{end}}> I understand the negative balance effects and want to append this reversal.</label>{{if .ErrorFor "confirm"}}<p class="field-error" id="error-confirm">{{.ErrorFor "confirm"}}</p>{{end}}</div><button class="button button-danger" id="reverse-payment" type="submit" hx-include="closest form" hx-post="/payments/{{.Payment.ID}}/reverse" hx-target="#payment-detail" hx-swap="outerHTML" hx-disabled-elt="this">Append payment reversal</button></form></details></section>{{else if .Payment.Reversal}}<section class="card"><p class="muted">This settlement is reversed. No further settlement action is valid on this record.</p></section>{{else}}<section class="card"><p class="muted">Reversal requires an approver or owner. Payment history remains readable for your role.</p></section>{{end}}
-  </aside></div>
-</div>{{end}}
-{{define "payment-detail-page"}}{{template "header" (dict "Title" "Supplier payment detail")}}{{template "navigation" .}}{{template "payment-detail" .}}{{template "footer" .}}{{end}}
-{{define "payment-history"}}{{template "header" (dict "Title" "Expense allocation history")}}{{template "navigation" .}}
-<div class="page-header"><div><a class="small" href="/expenses/{{.Expense.ID}}">← {{.Expense.SupplierDocumentNumber}}</a><h1>Expense allocation history</h1><p class="muted">{{.Expense.Supplier.LegalName}} · original events and negative reversals are append-only.</p></div>{{with .Payable}}<span class="status status-{{.Status}}">{{if eq .Status "unpaid"}}○ Unpaid{{else if eq .Status "partially_paid"}}◐ Partially paid{{else}}✓ Settled{{end}}</span>{{end}}</div>
-{{with .Payable}}<section class="summary" aria-label="Current payable balance"><div class="card"><p class="muted">Accrual gross</p><div class="metric">{{.Gross}}</div><p class="small muted">THB</p></div><div class="card"><p class="muted">Expected withholding</p><div class="metric" id="history-expected-withholding">{{.ExpectedWithholding}}</div><p class="small muted">THB · expected, not confirmed</p></div><div class="card"><p class="muted">Actual cash paid</p><div class="metric" id="history-cash-paid">{{.CashPaid}}</div><p class="small muted">THB</p></div><div class="card"><p class="muted">Confirmed withholding</p><div class="metric" id="history-confirmed-withholding">{{.ConfirmedWithholding}}</div><p class="small muted">THB</p></div><div class="card"><p class="muted">Outstanding cash</p><div class="metric" id="history-outstanding-cash">{{.OutstandingCash}}</div><p class="small muted">THB</p></div><div class="card"><p class="muted">Outstanding withholding</p><div class="metric" id="history-outstanding-withholding">{{.OutstandingWithholding}}</div><p class="small muted">THB · expected withholding not yet confirmed</p></div><div class="card"><p class="muted">Outstanding total</p><div class="metric" id="history-outstanding-total">{{.OutstandingTotal}}</div><p class="small muted">THB · cash plus withholding still to settle</p></div></section>{{end}}
-<div class="detail-stack">{{range .Payments}}<section class="card payment-history-record" data-payment-id="{{.ID}}"><div class="line-heading"><div><h2><a href="{{.WebURL}}">{{.ID}}</a></h2><p class="muted">{{.PaymentDate}} · {{if eq .Kind "cash_payment"}}Outgoing cash · {{.Method}}{{else}}Zero-cash withholding settlement · no bank transfer{{end}}</p></div><span class="status status-{{.Status}}">{{if eq .Status "reversed"}}↶ Reversed{{else}}✓ Recorded{{end}}</span></div><p>Reference: <strong>{{.Reference}}</strong> · recorded by {{.CreatedBy}}</p><div class="table-wrap"><table><thead><tr><th>Event</th><th class="money">Cash THB</th><th class="money">Confirmed WHT THB</th><th>Evidence</th></tr></thead><tbody>{{range .Allocations}}<tr><td>Original allocation</td><td class="money">{{.Cash}}</td><td class="money">{{.ConfirmedWithholding}}</td><td>{{if .WithholdingReference}}{{.WithholdingReference}}{{else}}—{{end}}</td></tr>{{end}}{{if .Reversal}}{{range .Reversal.Allocations}}<tr><td>Negative reversal</td><td class="money negative">{{.Cash}}</td><td class="money negative">{{.ConfirmedWithholding}}</td><td>{{if .WithholdingReference}}{{.WithholdingReference}}{{else}}—{{end}}</td></tr>{{end}}{{end}}</tbody></table></div>{{if .Reversal}}<p class="reversal-reason"><strong>Reversal reason:</strong> {{.Reversal.Reason}} · {{.Reversal.ActorUserID}} · {{.Reversal.ReversedAt}}</p>{{end}}</section>{{else}}<section class="card empty"><h2>No payment allocations</h2><p class="muted">Approved does not mean paid. Cash and withholding will appear here only after separate settlement events.</p></section>{{end}}</div>
+
+{{define "payment-detail"}}
+<div id="payment-detail">
+  <div class="page-header">
+    <div>
+      <a class="small" href="/payables">← Supplier payables</a>
+      <h1>{{if eq .Payment.Kind "cash_payment"}}Outgoing cash payment{{else}}Zero-cash withholding settlement{{end}}</h1>
+      <p class="muted">{{.Payment.ID}} · {{.Payment.PaymentDate}}</p>
+    </div>
+    <span class="status status-{{.Payment.Status}}">{{if eq .Payment.Status "reversed"}}↶ Reversed{{else}}✓ Recorded{{end}}</span>
+  </div>
+  {{if .Error}}
+  <div class="alert" role="alert" id="reversal-error-summary"><strong>Reversal could not be recorded.</strong><br>{{.Error}}</div>
+  {{end}}
+  <div class="detail-grid">
+    <div class="detail-stack">
+      <section class="card">
+        <h2>Settlement metadata</h2>
+        <div class="form-grid">
+          <div>
+            <p class="label">Kind</p>
+            <p>{{.Payment.Kind}}</p>
+          </div>
+          {{if eq .Payment.Kind "cash_payment"}}
+          <div>
+            <p class="label">Direction</p>
+            <p>Outgoing actual cash</p>
+          </div>
+          <div>
+            <p class="label">Method</p>
+            <p>{{.Payment.Method}}</p>
+          </div>
+          {{else}}
+          <div>
+            <p class="label">Cash movement</p>
+            <p>None · 0.00 THB</p>
+          </div>
+          <div>
+            <p class="label">Method</p>
+            <p>Not applicable · no bank transfer</p>
+          </div>
+          {{end}}
+          <div>
+            <p class="label">Reference</p>
+            <p>{{.Payment.Reference}}</p>
+          </div>
+          <div>
+            <p class="label">Recorded by</p>
+            <p>{{.Payment.CreatedBy}}<br><span class="small muted">{{.Payment.CreatedAt}}</span></p>
+          </div>
+        </div>
+      </section>
+      <section class="card">
+        <h2>Original allocations</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Expense</th>
+                <th>Allocated at</th>
+                <th class="money">Cash THB</th>
+                <th class="money">Confirmed WHT THB</th>
+                <th>Evidence reference</th>
+              </tr>
+            </thead>
+            <tbody>
+              {{range .Payment.Allocations}}
+              <tr>
+                <td><a href="{{.WebURL}}">{{.ExpenseID}}</a></td>
+                <td>{{.AllocatedAt}}</td>
+                <td class="money">{{.Cash}}</td>
+                <td class="money">{{.ConfirmedWithholding}}</td>
+                <td>{{if .WithholdingReference}}{{.WithholdingReference}}{{else}}—{{end}}</td>
+              </tr>
+              {{end}}
+            </tbody>
+          </table>
+        </div>
+      </section>
+      {{template "evidence" .}} {{if .Payment.Reversal}}
+      <section class="card reversal-history">
+        <h2>Append-only reversal history</h2>
+        <p><strong>Reason:</strong> {{.Payment.Reversal.Reason}}</p>
+        <p class="small muted">Reversed by {{.Payment.Reversal.ActorUserID}} at {{.Payment.Reversal.ReversedAt}} · reversal {{.Payment.Reversal.ID}}</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Expense</th>
+                <th class="money">Reversed cash THB</th>
+                <th class="money">Reversed WHT THB</th>
+                <th>Effect</th>
+              </tr>
+            </thead>
+            <tbody>
+              {{range .Payment.Reversal.Allocations}}
+              <tr>
+                <td><a href="{{.WebURL}}">{{.ExpenseID}}</a></td>
+                <td class="money negative">{{.Cash}}</td>
+                <td class="money negative">{{.ConfirmedWithholding}}</td>
+                <td>Negative allocation restores the payable balance</td>
+              </tr>
+              {{end}}
+            </tbody>
+          </table>
+        </div>
+      </section>
+      {{end}}
+    </div>
+    <aside class="detail-stack detail-sidebar">
+      <section class="card totals">
+        <h2>Recorded totals</h2>
+        <div class="total-row grand"><span>Actual cash THB</span><strong>{{.Payment.Cash}}</strong></div>
+        <p class="small muted">{{if eq .Payment.Kind "withholding_settlement"}}Zero-cash withholding evidence, never a bank transfer.{{else}}Observed outgoing cash, not a bank balance.{{end}}</p>
+        <h3>Allocated expenses</h3>
+        {{range .Payment.Allocations}}
+        <p><a href="/expenses/{{.ExpenseID}}/payments">{{.ExpenseID}} allocation history</a></p>
+        {{end}}
+      </section>
+      {{if and .Actor.CanPay (not .Payment.Reversal)}}
+      <section class="card actions-card">
+        <details class="reverse-panel" id="reverse-payment-panel">
+          <summary class="button button-danger">Reverse this settlement</summary>
+          <form method="post" action="/payments/{{.Payment.ID}}/reverse" hx-boost="false" hx-post="/payments/{{.Payment.ID}}/reverse" hx-target="#payment-detail" hx-swap="outerHTML">
+            <input type="hidden" name="csrf" value="{{.CSRF}}">
+            <input type="hidden" name="idempotency_key" value="{{.Key}}">
+            <p><strong>Consequence:</strong> negative allocations will restore the affected payable cash and withholding balances. The original settlement and this reversal remain visible forever.</p>
+            <div class="field">
+              <label for="reason">Reversal reason</label><textarea id="reason" name="reason" required {{if .ErrorFor "reason"}}aria-invalid="true" aria-describedby="error-reason"{{end}}>{{.Reason}}</textarea>{{if .ErrorFor "reason"}}
+              <p class="field-error" id="error-reason">{{.ErrorFor "reason"}}</p>
+              {{end}}
+            </div>
+            <div class="field checkbox-field">
+              <label for="confirm"><input id="confirm" name="confirm" type="checkbox" value="yes" required {{if .ErrorFor "confirm"}}aria-invalid="true" aria-describedby="error-confirm"{{end}}> I understand the negative balance effects and want to append this reversal.</label>{{if .ErrorFor "confirm"}}
+              <p class="field-error" id="error-confirm">{{.ErrorFor "confirm"}}</p>
+              {{end}}
+            </div>
+            <button class="button button-danger" id="reverse-payment" type="submit" hx-include="closest form" hx-post="/payments/{{.Payment.ID}}/reverse" hx-target="#payment-detail" hx-swap="outerHTML" hx-disabled-elt="this">Append payment reversal</button>
+          </form>
+        </details>
+      </section>
+      {{else if .Payment.Reversal}}
+      <section class="card">
+        <p class="muted">This settlement is reversed. No further settlement action is valid on this record.</p>
+      </section>
+      {{else}}
+      <section class="card">
+        <p class="muted">Reversal requires an approver or owner. Payment history remains readable for your role.</p>
+      </section>
+      {{end}}
+    </aside>
+  </div>
+</div>
+{{end}}
+
+{{define "payment-detail-page"}}
+{{template "header" (dict "Title" "Supplier payment detail")}}{{template "navigation" .}}{{template "payment-detail" .}}{{template "footer" .}}{{end}}
+
+{{define "payment-history"}}
+{{template "header" (dict "Title" "Expense allocation history")}}{{template "navigation" .}}
+<div class="page-header">
+  <div>
+    <a class="small" href="/expenses/{{.Expense.ID}}">← {{.Expense.SupplierDocumentNumber}}</a>
+    <h1>Expense allocation history</h1>
+    <p class="muted">{{.Expense.Supplier.LegalName}} · original events and negative reversals are append-only.</p>
+  </div>
+  {{with .Payable}}<span class="status status-{{.Status}}">{{if eq .Status "unpaid"}}○ Unpaid{{else if eq .Status "partially_paid"}}◐ Partially paid{{else}}✓ Settled{{end}}</span>{{end}}
+</div>
+{{with .Payable}}
+<section class="summary" aria-label="Current payable balance">
+  <div class="card">
+    <p class="muted">Accrual gross</p>
+    <div class="metric">{{.Gross}}</div>
+    <p class="small muted">THB</p>
+  </div>
+  <div class="card">
+    <p class="muted">Expected withholding</p>
+    <div class="metric" id="history-expected-withholding">{{.ExpectedWithholding}}</div>
+    <p class="small muted">THB · expected, not confirmed</p>
+  </div>
+  <div class="card">
+    <p class="muted">Actual cash paid</p>
+    <div class="metric" id="history-cash-paid">{{.CashPaid}}</div>
+    <p class="small muted">THB</p>
+  </div>
+  <div class="card">
+    <p class="muted">Confirmed withholding</p>
+    <div class="metric" id="history-confirmed-withholding">{{.ConfirmedWithholding}}</div>
+    <p class="small muted">THB</p>
+  </div>
+  <div class="card">
+    <p class="muted">Outstanding cash</p>
+    <div class="metric" id="history-outstanding-cash">{{.OutstandingCash}}</div>
+    <p class="small muted">THB</p>
+  </div>
+  <div class="card">
+    <p class="muted">Outstanding withholding</p>
+    <div class="metric" id="history-outstanding-withholding">{{.OutstandingWithholding}}</div>
+    <p class="small muted">THB · expected withholding not yet confirmed</p>
+  </div>
+  <div class="card">
+    <p class="muted">Outstanding total</p>
+    <div class="metric" id="history-outstanding-total">{{.OutstandingTotal}}</div>
+    <p class="small muted">THB · cash plus withholding still to settle</p>
+  </div>
+</section>
+{{end}}
+<div class="detail-stack">
+  {{range .Payments}}
+  <section class="card payment-history-record" data-payment-id="{{.ID}}">
+    <div class="line-heading">
+      <div>
+        <h2><a href="{{.WebURL}}">{{.ID}}</a></h2>
+        <p class="muted">{{.PaymentDate}} · {{if eq .Kind "cash_payment"}}Outgoing cash · {{.Method}}{{else}}Zero-cash withholding settlement · no bank transfer{{end}}</p>
+      </div>
+      <span class="status status-{{.Status}}">{{if eq .Status "reversed"}}↶ Reversed{{else}}✓ Recorded{{end}}</span>
+    </div>
+    <p>Reference: <strong>{{.Reference}}</strong> · recorded by {{.CreatedBy}}</p>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Event</th>
+            <th class="money">Cash THB</th>
+            <th class="money">Confirmed WHT THB</th>
+            <th>Evidence</th>
+          </tr>
+        </thead>
+        <tbody>
+          {{range .Allocations}}
+          <tr>
+            <td>Original allocation</td>
+            <td class="money">{{.Cash}}</td>
+            <td class="money">{{.ConfirmedWithholding}}</td>
+            <td>{{if .WithholdingReference}}{{.WithholdingReference}}{{else}}—{{end}}</td>
+          </tr>
+          {{end}}{{if .Reversal}}{{range .Reversal.Allocations}}
+          <tr>
+            <td>Negative reversal</td>
+            <td class="money negative">{{.Cash}}</td>
+            <td class="money negative">{{.ConfirmedWithholding}}</td>
+            <td>{{if .WithholdingReference}}{{.WithholdingReference}}{{else}}—{{end}}</td>
+          </tr>
+          {{end}}{{end}}
+        </tbody>
+      </table>
+    </div>
+    {{if .Reversal}}
+    <p class="reversal-reason"><strong>Reversal reason:</strong> {{.Reversal.Reason}} · {{.Reversal.ActorUserID}} · {{.Reversal.ReversedAt}}</p>
+    {{end}}
+  </section>
+  {{else}}
+  <section class="card empty">
+    <h2>No payment allocations</h2>
+    <p class="muted">Approved does not mean paid. Cash and withholding will appear here only after separate settlement events.</p>
+  </section>
+  {{end}}
+</div>
 {{template "footer" .}}{{end}}

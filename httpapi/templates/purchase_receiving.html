@@ -1,15 +1,109 @@
-{{define "purchase-receiving"}}{{template "header" (dict "Title" "Record goods receipt")}}{{template "navigation" .}}<div id="purchase-receiving">
-<div class="page-header"><div><a class="small" href="/purchases/{{.Purchase.ID}}">← Purchase order</a><h1>Record goods receipt</h1><p class="muted">{{if .Purchase.Number}}{{.Purchase.Number}} · {{end}}{{.Purchase.Supplier.LegalName}}</p></div><span class="status status-{{.Purchase.Status}}">{{.Purchase.Status}}</span></div>
-{{if .Error}}<div class="alert" role="alert" id="purchase-receiving-error-summary"><strong>Goods receipt was not recorded.</strong><br>{{.Error}}</div>{{end}}
-<div class="detail-grid"><div class="detail-stack">
-<section class="card"><h2>Current purchase order</h2><div class="form-grid"><div><p class="label">Supplier</p><p>{{.Purchase.Supplier.LegalName}}</p></div><div><p class="label">Current status</p><p>{{.Purchase.Status}}</p></div><div><p class="label">Current version</p><p id="purchase-receiving-version">{{.Purchase.Version}}</p></div></div></section>
-<section class="card"><h2>Ordered and remaining quantities</h2><p class="small muted">Enter quantities for the rows received. Leave other rows blank.</p><div class="table-wrap"><table id="purchase-receiving-lines"><thead><tr><th>No.</th><th>Description</th><th>Unit</th><th class="number">Ordered</th><th class="number">Previously received</th><th class="number">Remaining</th>{{if and .Actor.CanPrepare .PurchaseCanReceive}}<th class="number">Receive now</th>{{end}}</tr></thead><tbody>{{range .PurchaseReceivingInput.Lines}}<tr data-line-number="{{.Number}}"><td>{{.Number}}</td><td>{{.Description}}</td><td>{{.Unit}}</td><td class="number">{{.Ordered}}</td><td class="number" data-previously-received="{{.Number}}">{{.Received}}</td><td class="number" data-remaining="{{.Number}}">{{.Remaining}}</td>{{if and $.Actor.CanPrepare $.PurchaseCanReceive}}<td class="number"><label class="sr-only" for="receive-quantity-{{.Number}}">Quantity received for line {{.Number}}, {{.Description}}</label><input class="number" id="receive-quantity-{{.Number}}" name="quantity_{{.Number}}" form="purchase-receiving-form" value="{{.Quantity}}" inputmode="decimal" autocomplete="off" {{if $.ErrorFor (printf "line_%d_quantity" .Index)}}aria-invalid="true" aria-describedby="error-receive-quantity-{{.Number}}"{{end}}>{{if $.ErrorFor (printf "line_%d_quantity" .Index)}}<p class="field-error" id="error-receive-quantity-{{.Number}}">{{$.ErrorFor (printf "line_%d_quantity" .Index)}}</p>{{end}}</td>{{end}}</tr>{{end}}</tbody></table></div></section>
-</div><aside class="detail-stack detail-sidebar">{{if and .Actor.CanPrepare .PurchaseCanReceive}}<section class="card actions-card"><h2>Receipt details</h2><form id="purchase-receiving-form" method="post" action="/purchases/{{.Purchase.ID}}/receive" hx-boost="false" data-pending-form data-pending-status="purchase-receiving-pending">
-<input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="version" value="{{.Purchase.Version}}"><input type="hidden" name="idempotency_key" value="{{.Key}}">
-<div class="field"><label for="receipt-date">Receipt date</label><input id="receipt-date" type="date" name="receipt_date" value="{{.PurchaseReceivingInput.ReceiptDate}}" required {{if .ErrorFor "receipt_date"}}aria-invalid="true" aria-describedby="error-receipt-date"{{end}}>{{if .ErrorFor "receipt_date"}}<p class="field-error" id="error-receipt-date">{{.ErrorFor "receipt_date"}}</p>{{end}}</div>
-<div class="field"><label for="receipt-warehouse">Warehouse (optional)</label><input id="receipt-warehouse" name="warehouse" value="{{.PurchaseReceivingInput.Warehouse}}"></div>
-<div class="field"><label for="receipt-note">Note (optional)</label><textarea id="receipt-note" name="note">{{.PurchaseReceivingInput.Note}}</textarea></div>
-{{if .ErrorFor "quantities"}}<p class="field-error" id="error-receiving-quantities">{{.ErrorFor "quantities"}}</p>{{end}}
-<button class="button button-primary" id="confirm-receive-purchase" type="submit" data-pending-submit>Record receipt</button><p class="small muted">Receiving records quantities only. It does not create supplier evidence, an expense, a payment, an approval, or inventory valuation.</p><p class="small muted">Keep this idempotency key when retrying the same request. A replay returns the original receipt without another history row or audit event.</p>
-</form><p class="small muted" id="purchase-receiving-pending" role="status" aria-live="polite"></p></section>{{else}}<section class="card"><h2>No receiving action available</h2><p class="muted">Current status is {{.Purchase.Status}} at version {{.Purchase.Version}}. Return to the purchase order to review exact remaining quantities and receiving history.</p><a class="button" href="/purchases/{{.Purchase.ID}}">Back to purchase order</a></section>{{end}}</aside></div>
-</div>{{template "footer" .}}{{end}}
+{{define "purchase-receiving"}}
+{{template "header" (dict "Title" "Record goods receipt")}}{{template "navigation" .}}
+<div id="purchase-receiving">
+  <div class="page-header">
+    <div>
+      <a class="small" href="/purchases/{{.Purchase.ID}}">← Purchase order</a>
+      <h1>Record goods receipt</h1>
+      <p class="muted">{{if .Purchase.Number}}{{.Purchase.Number}} · {{end}}{{.Purchase.Supplier.LegalName}}</p>
+    </div>
+    <span class="status status-{{.Purchase.Status}}">{{.Purchase.Status}}</span>
+  </div>
+  {{if .Error}}
+  <div class="alert" role="alert" id="purchase-receiving-error-summary"><strong>Goods receipt was not recorded.</strong><br>{{.Error}}</div>
+  {{end}}
+  <div class="detail-grid">
+    <div class="detail-stack">
+      <section class="card">
+        <h2>Current purchase order</h2>
+        <div class="form-grid">
+          <div>
+            <p class="label">Supplier</p>
+            <p>{{.Purchase.Supplier.LegalName}}</p>
+          </div>
+          <div>
+            <p class="label">Current status</p>
+            <p>{{.Purchase.Status}}</p>
+          </div>
+          <div>
+            <p class="label">Current version</p>
+            <p id="purchase-receiving-version">{{.Purchase.Version}}</p>
+          </div>
+        </div>
+      </section>
+      <section class="card">
+        <h2>Ordered and remaining quantities</h2>
+        <p class="small muted">Enter quantities for the rows received. Leave other rows blank.</p>
+        <div class="table-wrap">
+          <table id="purchase-receiving-lines">
+            <thead>
+              <tr>
+                <th>No.</th>
+                <th>Description</th>
+                <th>Unit</th>
+                <th class="number">Ordered</th>
+                <th class="number">Previously received</th>
+                <th class="number">Remaining</th>
+                {{if and .Actor.CanPrepare .PurchaseCanReceive}}
+                <th class="number">Receive now</th>
+                {{end}}
+              </tr>
+            </thead>
+            <tbody>
+              {{range .PurchaseReceivingInput.Lines}}
+              <tr data-line-number="{{.Number}}">
+                <td>{{.Number}}</td>
+                <td>{{.Description}}</td>
+                <td>{{.Unit}}</td>
+                <td class="number">{{.Ordered}}</td>
+                <td class="number" data-previously-received="{{.Number}}">{{.Received}}</td>
+                <td class="number" data-remaining="{{.Number}}">{{.Remaining}}</td>
+                {{if and $.Actor.CanPrepare $.PurchaseCanReceive}}
+                <td class="number"><label class="sr-only" for="receive-quantity-{{.Number}}">Quantity received for line {{.Number}}, {{.Description}}</label><input class="number" id="receive-quantity-{{.Number}}" name="quantity_{{.Number}}" form="purchase-receiving-form" value="{{.Quantity}}" inputmode="decimal" autocomplete="off" {{if $.ErrorFor (printf "line_%d_quantity" .Index)}}aria-invalid="true" aria-describedby="error-receive-quantity-{{.Number}}"{{end}}>{{if $.ErrorFor (printf "line_%d_quantity" .Index)}}<p class="field-error" id="error-receive-quantity-{{.Number}}">{{$.ErrorFor (printf "line_%d_quantity" .Index)}}</p>{{end}}</td>
+                {{end}}
+              </tr>
+              {{end}}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+    <aside class="detail-stack detail-sidebar">
+      {{if and .Actor.CanPrepare .PurchaseCanReceive}}
+      <section class="card actions-card">
+        <h2>Receipt details</h2>
+        <form id="purchase-receiving-form" method="post" action="/purchases/{{.Purchase.ID}}/receive" hx-boost="false" data-pending-form data-pending-status="purchase-receiving-pending">
+          <input type="hidden" name="csrf" value="{{.CSRF}}">
+          <input type="hidden" name="version" value="{{.Purchase.Version}}">
+          <input type="hidden" name="idempotency_key" value="{{.Key}}">
+          <div class="field">
+            <label for="receipt-date">Receipt date</label><input id="receipt-date" type="date" name="receipt_date" value="{{.PurchaseReceivingInput.ReceiptDate}}" required {{if .ErrorFor "receipt_date"}}aria-invalid="true" aria-describedby="error-receipt-date"{{end}}>{{if .ErrorFor "receipt_date"}}
+            <p class="field-error" id="error-receipt-date">{{.ErrorFor "receipt_date"}}</p>
+            {{end}}
+          </div>
+          <div class="field">
+            <label for="receipt-warehouse">Warehouse (optional)</label><input id="receipt-warehouse" name="warehouse" value="{{.PurchaseReceivingInput.Warehouse}}">
+          </div>
+          <div class="field">
+            <label for="receipt-note">Note (optional)</label><textarea id="receipt-note" name="note">{{.PurchaseReceivingInput.Note}}</textarea>
+          </div>
+          {{if .ErrorFor "quantities"}}
+          <p class="field-error" id="error-receiving-quantities">{{.ErrorFor "quantities"}}</p>
+          {{end}}
+          <button class="button button-primary" id="confirm-receive-purchase" type="submit" data-pending-submit>Record receipt</button>
+          <p class="small muted">Receiving records quantities only. It does not create supplier evidence, an expense, a payment, an approval, or inventory valuation.</p>
+          <p class="small muted">Keep this idempotency key when retrying the same request. A replay returns the original receipt without another history row or audit event.</p>
+        </form>
+        <p class="small muted" id="purchase-receiving-pending" role="status" aria-live="polite"></p>
+      </section>
+      {{else}}
+      <section class="card">
+        <h2>No receiving action available</h2>
+        <p class="muted">Current status is {{.Purchase.Status}} at version {{.Purchase.Version}}. Return to the purchase order to review exact remaining quantities and receiving history.</p>
+        <a class="button" href="/purchases/{{.Purchase.ID}}">Back to purchase order</a>
+      </section>
+      {{end}}
+    </aside>
+  </div>
+</div>
+{{template "footer" .}}{{end}}

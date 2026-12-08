@@ -1,100 +1,143 @@
-{{define "payments-list"}}{{template "header" (dict "Title" "Payment activity")}}{{template "navigation" .}}
+{{define "payments-list"}}
+{{template "header" (dict "Title" "Payment activity")}}{{template "navigation" .}}
 <div id="payment-activity-content">
-<div class="page-header">
-  <div>
-    <h1>Payment activity</h1>
-    <p class="muted">{{if .PaymentActivity}}{{.PaymentActivity.CompanyLegalName}} · Payment and reversal allocations{{else}}Company {{.Actor.CompanyID}} · Payment and reversal allocations{{end}}</p>
-  </div>
-  <div class="button-row">
+  <div class="page-header">
+    <div>
+      <h1>Payment activity</h1>
+      <p class="muted">{{if .PaymentActivity}}{{.PaymentActivity.CompanyLegalName}} · Payment and reversal allocations{{else}}Company {{.Actor.CompanyID}} · Payment and reversal allocations{{end}}</p>
+    </div>
+    <div class="button-row">
     <a class="button" href="/payables">Supplier payables</a>
   </div>
-</div>
-
-{{if .Error}}<div class="alert" role="alert" id="payment-activity-error">{{.Error}}</div>{{end}}
-
-<details class="dashboard-period payment-activity-period" id="payment-activity-period" {{if .Error}}open{{end}}>
-  <summary>
+  </div>
+  {{if .Error}}
+  <div class="alert" role="alert" id="payment-activity-error">{{.Error}}</div>
+  {{end}}
+  <details class="dashboard-period payment-activity-period" id="payment-activity-period" {{if .Error}}open{{end}}>
+    <summary>
     <span class="button dashboard-period-button">Reporting period</span>
     <span class="dashboard-period-selection">
       <strong>{{.PaymentActivityFilter.PeriodStart}} to {{.PaymentActivityFilter.PeriodEnd}}</strong>
       <span class="muted">{{.PaymentActivityFilter.TimeZone}} · Payment date · {{if eq .PaymentActivityFilter.Direction "incoming"}}Incoming (customer){{else if eq .PaymentActivityFilter.Direction "outgoing"}}Outgoing (supplier){{else}}All directions{{end}}</span>
     </span>
   </summary>
-  <form class="card" id="payment-activity-filters" method="get" action="/payments" hx-get="/payments" hx-target="#payment-activity-content" hx-select="#payment-activity-content" hx-swap="outerHTML" hx-push-url="true">
-    <div class="dashboard-filter-grid">
-      <div class="field"><label for="pay-from">Period start (payment date)</label><input id="pay-from" name="from" type="date" required value="{{.PaymentActivityFilter.PeriodStart}}"></div>
-      <div class="field"><label for="pay-to">Period end (inclusive)</label><input id="pay-to" name="to" type="date" required value="{{.PaymentActivityFilter.PeriodEnd}}"></div>
-      <div class="field"><label for="pay-direction">Direction</label><select id="pay-direction" name="direction"><option value="">All directions</option><option value="incoming" {{if eq .PaymentActivityFilter.Direction "incoming"}}selected{{end}}>Incoming (customer)</option><option value="outgoing" {{if eq .PaymentActivityFilter.Direction "outgoing"}}selected{{end}}>Outgoing (supplier)</option></select></div>
-      <div class="field"><label for="pay-time-zone">IANA time zone</label><input id="pay-time-zone" name="time_zone" required value="{{.PaymentActivityFilter.TimeZone}}" placeholder="Asia/Bangkok"></div>
-    </div>
-    <div class="button-row">
-      <button class="button button-dark" id="apply-payment-activity-filters" type="submit">Apply filters</button>
-      <a class="button" href="/payments">Current month</a>
-    </div>
-  </form>
-</details>
-
-{{if .PaymentActivity}}
-<section class="draft-notice">
-  <strong>Cash movement semantics</strong>
-  <ul>
-    {{range .PaymentActivity.Disclaimers}}<li>{{.}}</li>{{end}}
-  </ul>
-  <p class="small muted">As of {{.PaymentActivity.AsOfDate}} · source snapshot {{.PaymentActivity.SourceTimestamp}} · revision {{.PaymentActivity.SourceRevision}}</p>
-</section>
-
-<div class="payment-activity-summary" id="payment-activity-summary">
-  <section class="card metric-accent payment-net-movement">
-    <div class="payment-metric-label">Net cash movement</div>
-    <div class="metric">{{.PaymentActivity.Summary.NetCashMovement}} <span>THB</span></div>
-    <p class="small muted">{{.PaymentActivity.Summary.PaymentAllocationCount}} allocation &amp; reversal events</p>
-    <span class="payment-summary-note">Based on payment date · Not a bank balance</span>
+    <form class="card" id="payment-activity-filters" method="get" action="/payments" hx-get="/payments" hx-target="#payment-activity-content" hx-select="#payment-activity-content" hx-swap="outerHTML" hx-push-url="true">
+      <div class="dashboard-filter-grid">
+        <div class="field">
+          <label for="pay-from">Period start (payment date)</label><input id="pay-from" name="from" type="date" required value="{{.PaymentActivityFilter.PeriodStart}}">
+        </div>
+        <div class="field">
+          <label for="pay-to">Period end (inclusive)</label><input id="pay-to" name="to" type="date" required value="{{.PaymentActivityFilter.PeriodEnd}}">
+        </div>
+        <div class="field">
+          <label for="pay-direction">Direction</label>
+          <select id="pay-direction" name="direction">
+            <option value="">All directions</option>
+            <option value="incoming" {{if eq .PaymentActivityFilter.Direction "incoming"}}selected{{end}}>Incoming (customer)</option>
+            <option value="outgoing" {{if eq .PaymentActivityFilter.Direction "outgoing"}}selected{{end}}>Outgoing (supplier)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="pay-time-zone">IANA time zone</label><input id="pay-time-zone" name="time_zone" required value="{{.PaymentActivityFilter.TimeZone}}" placeholder="Asia/Bangkok">
+        </div>
+      </div>
+      <div class="button-row">
+        <button class="button button-dark" id="apply-payment-activity-filters" type="submit">Apply filters</button>
+        <a class="button" href="/payments">Current month</a>
+      </div>
+    </form>
+  </details>
+  {{if .PaymentActivity}}
+  <section class="draft-notice">
+    <strong>Cash movement semantics</strong>
+    <ul>
+      {{range .PaymentActivity.Disclaimers}}
+      <li>
+        {{.}}
+      </li>
+      {{end}}
+    </ul>
+    <p class="small muted">As of {{.PaymentActivity.AsOfDate}} · source snapshot {{.PaymentActivity.SourceTimestamp}} · revision {{.PaymentActivity.SourceRevision}}</p>
   </section>
-  <section class="card payment-direction-card">
-    <div class="payment-direction-heading"><span class="payment-direction-mark incoming-mark" aria-hidden="true">↓</span><div><h3>Incoming cash</h3><p class="small muted">{{.PaymentActivity.Summary.IncomingCount}} events</p></div></div>
-    <div class="metric">{{.PaymentActivity.Summary.IncomingCash}} <span>THB</span></div>
-    <p class="payment-wht-note"><span>Confirmed withholding</span><strong>{{.PaymentActivity.Summary.IncomingConfirmedWithholding}} THB</strong></p>
-  </section>
-  <section class="card payment-direction-card">
-    <div class="payment-direction-heading"><span class="payment-direction-mark outgoing-mark" aria-hidden="true">↑</span><div><h3>Outgoing cash</h3><p class="small muted">{{.PaymentActivity.Summary.OutgoingCount}} events</p></div></div>
-    <div class="metric">{{.PaymentActivity.Summary.OutgoingCash}} <span>THB</span></div>
-    <p class="payment-wht-note"><span>Confirmed withholding</span><strong>{{.PaymentActivity.Summary.OutgoingConfirmedWithholding}} THB</strong></p>
-  </section>
-  <section class="card payment-withholding-card">
-    <div class="payment-direction-heading"><span class="payment-direction-mark withholding-mark" aria-hidden="true">%</span><div><h3>Confirmed withholding</h3><p class="small muted">{{.PaymentActivity.Summary.ConfirmedWithholdingCount}} events</p></div></div>
-    <div class="metric">{{.PaymentActivity.Summary.ConfirmedWithholding}} <span>THB</span></div>
-    <p class="small muted">Actual withholding certificates and settlements</p>
-  </section>
-</div>
-
-<section class="card" id="payment-activity-results">
-  <h2>Allocations and reversals ({{len .PaymentActivity.Items}})</h2>
-  {{if .PaymentActivity.Items}}
-  <div class="table-wrap dashboard-table">
-    <table>
-      <thead><tr><th>Date</th><th>Payment</th><th>Direction / Method</th><th>Document</th><th>Reference</th><th class="money">Cash THB</th><th class="money">Withholding THB</th></tr></thead>
-      <tbody>
-        {{range .PaymentActivity.Items}}
-        <tr>
-          <td data-label="Date">{{.PaymentDate}}</td>
-          <td class="payment-activity-detail" data-label="Payment"><a href="{{.WebURL}}"><strong>{{.PaymentID}}</strong></a>{{if .ReversedPaymentID}}<br><span class="small muted">Reverses {{.ReversedPaymentID}}</span>{{end}}</td>
-          <td data-label="Direction">{{.Direction}}{{if .Method}}<br><span class="small muted">{{.Method}}</span>{{end}}</td>
-          <td class="payment-activity-detail" data-label="Document"><a href="{{.DocumentWebURL}}">{{.DocumentNumber}}</a><br><span class="small muted">{{.DocumentType}}</span></td>
-          <td data-label="Reference">{{if .PaymentReference}}{{.PaymentReference}}{{else}}—{{end}}</td>
-          <td class="money" data-label="Cash THB">{{.Cash}}</td>
-          <td class="money" data-label="Withholding THB">{{.Withholding}}</td>
-        </tr>
-        {{end}}
-      </tbody>
-    </table>
+  <div class="payment-activity-summary" id="payment-activity-summary">
+    <section class="card metric-accent payment-net-movement">
+      <div class="payment-metric-label">Net cash movement</div>
+      <div class="metric">{{.PaymentActivity.Summary.NetCashMovement}} <span>THB</span></div>
+      <p class="small muted">{{.PaymentActivity.Summary.PaymentAllocationCount}} allocation &amp; reversal events</p>
+      <span class="payment-summary-note">Based on payment date · Not a bank balance</span>
+    </section>
+    <section class="card payment-direction-card">
+      <div class="payment-direction-heading">
+        <span class="payment-direction-mark incoming-mark" aria-hidden="true">↓</span>
+        <div>
+          <h3>Incoming cash</h3>
+          <p class="small muted">{{.PaymentActivity.Summary.IncomingCount}} events</p>
+        </div>
+      </div>
+      <div class="metric">{{.PaymentActivity.Summary.IncomingCash}} <span>THB</span></div>
+      <p class="payment-wht-note"><span>Confirmed withholding</span><strong>{{.PaymentActivity.Summary.IncomingConfirmedWithholding}} THB</strong></p>
+    </section>
+    <section class="card payment-direction-card">
+      <div class="payment-direction-heading">
+        <span class="payment-direction-mark outgoing-mark" aria-hidden="true">↑</span>
+        <div>
+          <h3>Outgoing cash</h3>
+          <p class="small muted">{{.PaymentActivity.Summary.OutgoingCount}} events</p>
+        </div>
+      </div>
+      <div class="metric">{{.PaymentActivity.Summary.OutgoingCash}} <span>THB</span></div>
+      <p class="payment-wht-note"><span>Confirmed withholding</span><strong>{{.PaymentActivity.Summary.OutgoingConfirmedWithholding}} THB</strong></p>
+    </section>
+    <section class="card payment-withholding-card">
+      <div class="payment-direction-heading">
+        <span class="payment-direction-mark withholding-mark" aria-hidden="true">%</span>
+        <div>
+          <h3>Confirmed withholding</h3>
+          <p class="small muted">{{.PaymentActivity.Summary.ConfirmedWithholdingCount}} events</p>
+        </div>
+      </div>
+      <div class="metric">{{.PaymentActivity.Summary.ConfirmedWithholding}} <span>THB</span></div>
+      <p class="small muted">Actual withholding certificates and settlements</p>
+    </section>
   </div>
-  {{else}}
-  <div class="empty">
-    <h3>No payment allocations or reversals in this period</h3>
-    <p class="muted">Record customer receipts or supplier payments on issued invoices or approved bills.</p>
-  </div>
+  <section class="card" id="payment-activity-results">
+    <h2>Allocations and reversals ({{len .PaymentActivity.Items}})</h2>
+    {{if .PaymentActivity.Items}}
+    <div class="table-wrap dashboard-table">
+      <table>
+        <thead>
+          <tr>
+            <th>Date</th>
+            <th>Payment</th>
+            <th>Direction / Method</th>
+            <th>Document</th>
+            <th>Reference</th>
+            <th class="money">Cash THB</th>
+            <th class="money">Withholding THB</th>
+          </tr>
+        </thead>
+        <tbody>
+          {{range .PaymentActivity.Items}}
+          <tr>
+            <td data-label="Date">{{.PaymentDate}}</td>
+            <td class="payment-activity-detail" data-label="Payment"><a href="{{.WebURL}}"><strong>{{.PaymentID}}</strong></a>{{if .ReversedPaymentID}}<br><span class="small muted">Reverses {{.ReversedPaymentID}}</span>{{end}}</td>
+            <td data-label="Direction">{{.Direction}}{{if .Method}}<br><span class="small muted">{{.Method}}</span>{{end}}</td>
+            <td class="payment-activity-detail" data-label="Document"><a href="{{.DocumentWebURL}}">{{.DocumentNumber}}</a><br><span class="small muted">{{.DocumentType}}</span></td>
+            <td data-label="Reference">{{if .PaymentReference}}{{.PaymentReference}}{{else}}—{{end}}</td>
+            <td class="money" data-label="Cash THB">{{.Cash}}</td>
+            <td class="money" data-label="Withholding THB">{{.Withholding}}</td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+    {{else}}
+    <div class="empty">
+      <h3>No payment allocations or reversals in this period</h3>
+      <p class="muted">Record customer receipts or supplier payments on issued invoices or approved bills.</p>
+    </div>
+    {{end}}
+  </section>
   {{end}}
-</section>
-{{end}}
 </div>
 {{template "footer" .}}{{end}}
