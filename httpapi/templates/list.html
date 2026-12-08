@@ -43,14 +43,7 @@
         <div class="field">
           <label for="to">To</label><input id="to" name="to" type="date" value="{{.To}}">
         </div>
-        <div class="field">
-          <label for="page_size">Rows per page</label>
-          <select id="page_size" name="page_size">
-            <option {{if eq .Pagination.PageSize 20}}selected{{end}}>20</option>
-            <option {{if eq .Pagination.PageSize 50}}selected{{end}}>50</option>
-            <option {{if eq .Pagination.PageSize 100}}selected{{end}}>100</option>
-          </select>
-        </div>
+        {{template "page-size-field" .Pagination.PageSize}}
         <div class="button-row filter-actions">
           <button class="button button-primary" type="submit">Apply filters</button>
           <a class="button" href="/expenses">Clear</a>
@@ -94,8 +87,6 @@
     </div>
     {{end}}
   </div>
-  <nav class="pagination" aria-label="Expense pages">
-    <span>{{if .PrevURL}}<a class="button" rel="prev" href="{{.PrevURL}}">Previous</a>{{end}}</span><span>Page {{.Pagination.Page}}</span><span>{{if .NextURL}}<a class="button" rel="next" href="{{.NextURL}}">Next</a>{{end}}</span>
-  </nav>
+  {{template "pagination" (dict "Label" "Expense pages" "Page" .Pagination.Page "PrevURL" .PrevURL "NextURL" .NextURL)}}
 </section>
 {{template "footer" .}}{{end}}

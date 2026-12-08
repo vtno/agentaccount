@@ -79,14 +79,7 @@
         <div class="field">
           <label for="to">{{if eq .DateBasis "tax_date"}}To tax date{{else}}To document date{{end}}</label><input id="to" name="to" type="date" value="{{.To}}">
         </div>
-        <div class="field">
-          <label for="page_size">Rows per page</label>
-          <select id="page_size" name="page_size">
-            <option value="20" {{if eq .SalesPagination.PageSize 20}}selected{{end}}>20</option>
-            <option value="50" {{if eq .SalesPagination.PageSize 50}}selected{{end}}>50</option>
-            <option value="100" {{if eq .SalesPagination.PageSize 100}}selected{{end}}>100</option>
-          </select>
-        </div>
+        {{template "page-size-field" .SalesPagination.PageSize}}
         <div class="button-row filter-actions">
           <button class="button button-primary" type="submit">Apply filters</button>
           <a class="button" href="/sales">Clear</a>
@@ -95,40 +88,9 @@
     </details>
     {{template "list-table-options-end" .}}
   </form>
-  {{if .SalesActiveFilters}}
-  <div class="active-filters" id="active-sales-filters" aria-label="Active sales filters">
-    <span class="small muted">Active filters:</span>{{range .SalesActiveFilters}}<span class="filter-chip" data-active-filter="{{.Name}}"><span>{{.Label}}</span><a class="filter-remove" data-remove-filter="{{.Name}}" href="{{.RemoveURL}}" aria-label="Remove {{.Label}}">×</a></span>{{end}}<a class="button filter-clear" id="clear-sales-filters" href="/sales">Clear all</a>
-  </div>
-  {{end}}
+  {{template "active-filters" (dict "Filters" .SalesActiveFilters "ID" "active-sales-filters" "Label" "Active sales filters" "ClearID" "clear-sales-filters" "ClearURL" "/sales")}}
   <p class="small muted" aria-live="polite">{{.SalesPagination.Total}} matching sales documents · filtered totals include every matching page · page {{.SalesPagination.Page}} of {{.SalesPagination.TotalPages}}</p>
-  {{if not .Error}}
-  <section class="card filtered-totals-card" id="sales-filtered-totals" aria-label="Filtered sales totals">
-    <p class="filtered-totals-caption">Filtered totals · {{.SalesTotals.Count}} sales documents · THB</p>
-    <dl class="filtered-totals-grid">
-      <div>
-        <dt>Subtotal</dt><dd data-total="subtotal">{{.SalesTotals.Subtotal}}</dd>
-      </div>
-      <div>
-        <dt>Discount</dt><dd data-total="discount">{{.SalesTotals.Discount}}</dd>
-      </div>
-      <div>
-        <dt>Taxable base</dt><dd data-total="taxable-base">{{.SalesTotals.TaxableBase}}</dd>
-      </div>
-      <div>
-        <dt>VAT</dt><dd data-total="vat">{{.SalesTotals.VAT}}</dd>
-      </div>
-      <div>
-        <dt>Gross</dt><dd data-total="gross">{{.SalesTotals.Gross}}</dd>
-      </div>
-      <div>
-        <dt>Expected withholding</dt><dd data-total="withholding">{{.SalesTotals.Withholding}}</dd>
-      </div>
-      <div>
-        <dt>Expected net</dt><dd data-total="net">{{.SalesTotals.Net}}</dd>
-      </div>
-    </dl>
-  </section>
-  {{end}}
+  {{if not .Error}}{{template "filtered-totals" (dict "Totals" .SalesTotals "ID" "sales-filtered-totals" "Label" "Filtered sales totals" "Noun" "sales documents")}}{{end}}
   <div class="table-wrap payable-table list-table">
     {{if .Sales}}
     <table id="sales-table">
@@ -166,9 +128,7 @@
     </div>
     {{end}}
   </div>
-  <nav class="pagination" aria-label="Sales document pages">
-    <span>{{if .PrevURL}}<a class="button" rel="prev" href="{{.PrevURL}}">Previous</a>{{end}}</span><span>Page {{.SalesPagination.Page}}</span><span>{{if .NextURL}}<a class="button" rel="next" href="{{.NextURL}}">Next</a>{{end}}</span>
-  </nav>
+  {{template "pagination" (dict "Label" "Sales document pages" "Page" .SalesPagination.Page "PrevURL" .PrevURL "NextURL" .NextURL)}}
 </section>
 {{template "footer" .}}{{end}}
 
