@@ -191,31 +191,12 @@ func (s *Server) renderIncomingPaymentForm(w http.ResponseWriter, r *http.Reques
 	s.render(w, status, templateName, data)
 }
 
-func (s *Server) webIncomingPayment(w http.ResponseWriter, r *http.Request, current session, remainder string) {
-	parts := strings.Split(strings.Trim(remainder, "/"), "/")
-	if len(parts) == 2 && parts[0] != "" && parts[1] == "attachments" && s.attachments != nil {
-		if r.Method != http.MethodPost {
-			w.Header().Set("Allow", http.MethodPost)
-			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
-		s.webPaymentAttachmentUpload(w, r, current, parts[0], payment.DirectionIncoming)
-		return
-	}
-	if len(parts) != 1 && !(len(parts) == 2 && parts[1] == "reverse" && r.Method == http.MethodPost) || parts[0] == "" {
-		http.NotFound(w, r)
-		return
-	}
-	id := parts[0]
-	if len(parts) == 1 && r.Method == http.MethodGet {
-		s.renderIncomingPaymentDetail(w, r, http.StatusOK, current, id, "", nil)
-		return
-	}
-	if len(parts) == 1 {
-		w.Header().Set("Allow", http.MethodGet)
-		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
+func (s *Server) webIncomingPaymentDetail(w http.ResponseWriter, r *http.Request, current session) {
+	s.renderIncomingPaymentDetail(w, r, http.StatusOK, current, r.PathValue("id"), "", nil)
+}
+
+func (s *Server) webIncomingPaymentReverse(w http.ResponseWriter, r *http.Request, current session) {
+	id := r.PathValue("id")
 	if !current.actor.CanPay() {
 		http.Error(w, "An approver or owner role is required to reverse incoming payments.", http.StatusForbidden)
 		return

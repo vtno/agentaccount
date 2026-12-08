@@ -78,6 +78,54 @@ type purchaseDetailPage struct {
 	PurchaseAudit      []purchaseAuditView
 }
 
+func (s *Server) purchaseWebRoutes(r *webRouter) {
+	if s.purchases == nil {
+		return
+	}
+	r.Group("/purchases", func(r *webRouter) {
+		r.Get("", s.webPurchases).
+			Get("/new", s.webPurchaseNew).
+			Post("", s.webPurchaseCreate).
+			Post("/preview", s.webPurchasePreview).
+			Post("/supplier/select", s.webPurchaseSupplierSelect).
+			Post("/lines/add", s.webPurchaseAddLine).
+			Post("/lines/remove", s.webPurchaseRemoveLine).
+			Get("/{id}", s.webPurchaseDetail).
+			Post("/{id}", func(w http.ResponseWriter, req *http.Request, _ session) {
+				http.NotFound(w, req)
+			}).
+			Get("/{id}/edit", func(w http.ResponseWriter, req *http.Request, current session) {
+				s.webPurchaseEdit(w, req, current, req.PathValue("id"))
+			}).
+			Post("/{id}/edit", func(w http.ResponseWriter, req *http.Request, current session) {
+				s.webPurchaseUpdate(w, req, current, req.PathValue("id"))
+			}).
+			Get("/{id}/issue", func(w http.ResponseWriter, req *http.Request, current session) {
+				s.webPurchaseIssue(w, req, current, req.PathValue("id"))
+			}).
+			Post("/{id}/issue", func(w http.ResponseWriter, req *http.Request, current session) {
+				s.webPurchaseIssue(w, req, current, req.PathValue("id"))
+			}).
+			Get("/{id}/receive", func(w http.ResponseWriter, req *http.Request, current session) {
+				s.webPurchaseReceive(w, req, current, req.PathValue("id"))
+			}).
+			Post("/{id}/receive", func(w http.ResponseWriter, req *http.Request, current session) {
+				s.webPurchaseReceive(w, req, current, req.PathValue("id"))
+			})
+		for _, action := range []string{"close", "void"} {
+			handler := func(w http.ResponseWriter, req *http.Request, current session) {
+				s.webPurchaseTransition(w, req, current, req.PathValue("id"), action)
+			}
+			r.Get("/{id}/"+action, handler).Post("/{id}/"+action, handler)
+		}
+		if s.purchasePDFs != nil {
+			r.Get("/{id}/pdf", func(w http.ResponseWriter, req *http.Request, current session) {
+				s.webPurchasePDF(w, req, current, req.PathValue("id"))
+			})
+		}
+	})
+}
+
 func (s *Server) webPurchases(w http.ResponseWriter, r *http.Request, current session) {
 	filter, err := parsePurchaseFilter(r)
 	if err != nil {
@@ -182,39 +230,8 @@ func purchaseSortLabel(value string) string {
 	return "Sort: " + label
 }
 
-func (s *Server) webPurchase(w http.ResponseWriter, r *http.Request, current session, remainder string) {
-	parts := strings.Split(strings.Trim(remainder, "/"), "/")
-	if len(parts) == 2 && parts[0] != "" && parts[1] == "pdf" && s.purchasePDFs != nil {
-		if r.Method != http.MethodGet {
-			w.Header().Set("Allow", http.MethodGet)
-			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
-		s.webPurchasePDF(w, r, current, parts[0])
-		return
-	}
-	if len(parts) == 2 && parts[0] != "" && (parts[1] == "edit" || parts[1] == "issue" || parts[1] == "receive" || parts[1] == "close" || parts[1] == "void") {
-		switch {
-		case parts[1] == "edit" && r.Method == http.MethodGet:
-			s.webPurchaseEdit(w, r, current, parts[0])
-		case parts[1] == "edit" && r.Method == http.MethodPost:
-			s.webPurchaseUpdate(w, r, current, parts[0])
-		case parts[1] == "issue" && (r.Method == http.MethodGet || r.Method == http.MethodPost):
-			s.webPurchaseIssue(w, r, current, parts[0])
-		case parts[1] == "receive" && (r.Method == http.MethodGet || r.Method == http.MethodPost):
-			s.webPurchaseReceive(w, r, current, parts[0])
-		case (parts[1] == "close" || parts[1] == "void") && (r.Method == http.MethodGet || r.Method == http.MethodPost):
-			s.webPurchaseTransition(w, r, current, parts[0], parts[1])
-		default:
-			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
-		}
-		return
-	}
-	if len(parts) != 1 || parts[0] == "" || r.Method != http.MethodGet {
-		http.NotFound(w, r)
-		return
-	}
-	id := parts[0]
+func (s *Server) webPurchaseDetail(w http.ResponseWriter, r *http.Request, current session) {
+	id := r.PathValue("id")
 	record, err := s.purchases.Get(r.Context(), current.actor, id)
 	if err != nil {
 		s.webError(w, r, current, err)

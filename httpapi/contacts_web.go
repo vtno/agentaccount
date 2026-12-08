@@ -15,6 +15,14 @@ type contactsPage struct {
 	Key          string
 }
 
+func (s *Server) contactsWebRoutes(r *webRouter) {
+	if s.contacts == nil {
+		return
+	}
+	r.Get("/contacts", s.webContacts).
+		Post("/contacts", s.webContacts)
+}
+
 func (s *Server) webContacts(w http.ResponseWriter, r *http.Request, current session) {
 	if r.Method != http.MethodGet && r.Method != http.MethodPost {
 		w.Header().Set("Allow", "GET, POST")

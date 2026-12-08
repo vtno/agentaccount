@@ -20,6 +20,21 @@ type numberingForm struct {
 	FormatVersion string
 }
 
+func (s *Server) settingsWebRoutes(r *webRouter) {
+	if s.settings == nil {
+		return
+	}
+	numbering := func(w http.ResponseWriter, req *http.Request, current session) {
+		s.webSettingsNumbering(w, req, current, req.PathValue("type"))
+	}
+	r.Group("/settings", func(r *webRouter) {
+		r.Get("/company", s.webSettingsCompany).
+			Post("/company", s.webSettingsCompany).
+			Get("/numbering/{type}", numbering).
+			Post("/numbering/{type}", numbering)
+	})
+}
+
 func (s *Server) webSettingsCompany(w http.ResponseWriter, r *http.Request, current session) {
 	if r.Method != http.MethodGet && r.Method != http.MethodPost {
 		w.Header().Set("Allow", "GET, POST")

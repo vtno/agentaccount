@@ -136,6 +136,40 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/login", http.StatusSeeOther)
 }
 
+func (s *Server) expenseWebRoutes(r *webRouter) {
+	r.Group("/expenses", func(r *webRouter) {
+		r.Get("", s.webList).
+			Get("/new", s.webNew).
+			Post("", s.webCreate).
+			Post("/preview", s.webPreview).
+			Post("/supplier/select", s.webExpenseSupplierSelect).
+			Post("/lines/add", s.webAddLine).
+			Post("/lines/remove", s.webRemoveLine).
+			Get("/{id}", func(w http.ResponseWriter, req *http.Request, current session) {
+				s.webDetail(w, req, current, req.PathValue("id"), "")
+			}).
+			Get("/{id}/edit", s.webExpenseEdit).
+			Post("/{id}/edit", func(w http.ResponseWriter, req *http.Request, current session) {
+				s.webUpdate(w, req, current, req.PathValue("id"))
+			})
+		if s.payments != nil {
+			r.Get("/{id}/payments", func(w http.ResponseWriter, req *http.Request, current session) {
+				s.webPaymentHistory(w, req, current, req.PathValue("id"))
+			})
+		}
+		if s.attachments != nil {
+			r.PostMultipart("/{id}/attachments", document.EvidenceMaxBytes+(64<<10), func(w http.ResponseWriter, req *http.Request, current session) {
+				s.webExpenseAttachmentUpload(w, req, current, req.PathValue("id"))
+			})
+		}
+		for _, action := range []string{"submit", "approve", "reject"} {
+			r.Post("/{id}/"+action, func(w http.ResponseWriter, req *http.Request, current session) {
+				s.webExpenseAction(w, req, current, req.PathValue("id"), action)
+			})
+		}
+	})
+}
+
 func (s *Server) webList(w http.ResponseWriter, r *http.Request, current session) {
 	filter, err := parseFilter(r)
 	if err != nil {
@@ -216,75 +250,42 @@ func (s *Server) webPreview(w http.ResponseWriter, r *http.Request, current sess
 	s.renderEditor(w, r, http.StatusOK, current, input, expenseJSON{ID: r.Form.Get("id"), Version: versionForm(r)}, err, totals)
 }
 
-func (s *Server) webExpense(w http.ResponseWriter, r *http.Request, current session, remainder string) {
-	parts := strings.Split(strings.Trim(remainder, "/"), "/")
-	id := parts[0]
-	if len(parts) == 1 && r.Method == http.MethodGet {
-		s.webDetail(w, r, current, id, "")
+func (s *Server) webExpenseEdit(w http.ResponseWriter, r *http.Request, current session) {
+	record, err := s.expenses.Get(r.Context(), current.actor, r.PathValue("id"))
+	if err != nil {
+		s.webError(w, r, current, err)
 		return
 	}
-	if len(parts) == 2 && parts[1] == "payments" && r.Method == http.MethodGet && s.payments != nil {
-		s.webPaymentHistory(w, r, current, id)
+	s.renderEditor(w, r, http.StatusOK, current, draftFromExpense(fromExpense(record, current.actor)), fromExpense(record, current.actor), nil, nil)
+}
+
+func (s *Server) webExpenseAction(w http.ResponseWriter, r *http.Request, current session, id, action string) {
+	version, err := expectedVersion(r.Form.Get("version"))
+	if err != nil {
+		s.webDetail(w, r, current, id, err.Error())
 		return
 	}
-	if len(parts) == 2 && parts[1] == "attachments" && s.attachments != nil {
-		if r.Method != http.MethodPost {
-			w.Header().Set("Allow", http.MethodPost)
-			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
-		s.webExpenseAttachmentUpload(w, r, current, id)
-		return
+	var record expense.Expense
+	switch action {
+	case "submit":
+		record, err = s.expenses.Submit(r.Context(), current.actor, id, version, r.Form.Get("idempotency_key"))
+	case "approve":
+		record, err = s.expenses.Approve(r.Context(), current.actor, id, version, r.Form.Get("idempotency_key"))
+	case "reject":
+		record, err = s.expenses.Reject(r.Context(), current.actor, id, version, r.Form.Get("reason"), r.Form.Get("idempotency_key"))
 	}
-	if len(parts) == 2 && parts[1] == "edit" {
-		switch r.Method {
-		case http.MethodGet:
-			record, err := s.expenses.Get(r.Context(), current.actor, id)
-			if err != nil {
-				s.webError(w, r, current, err)
+	if err != nil {
+		if action == "submit" && errors.Is(err, expense.ErrInvalid) {
+			if currentRecord, getErr := s.expenses.Get(r.Context(), current.actor, id); getErr == nil {
+				jsonRecord := fromExpense(currentRecord, current.actor)
+				s.renderEditor(w, r, http.StatusBadRequest, current, draftFromExpense(jsonRecord), jsonRecord, err, nil)
 				return
 			}
-			s.renderEditor(w, r, http.StatusOK, current, draftFromExpense(fromExpense(record, current.actor)), fromExpense(record, current.actor), nil, nil)
-		case http.MethodPost:
-			s.webUpdate(w, r, current, id)
-		default:
-			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		}
+		s.webDetail(w, r, current, id, err.Error())
 		return
 	}
-	if len(parts) == 2 && r.Method == http.MethodPost {
-		version, err := expectedVersion(r.Form.Get("version"))
-		if err != nil {
-			s.webDetail(w, r, current, id, err.Error())
-			return
-		}
-		var record expense.Expense
-		switch parts[1] {
-		case "submit":
-			record, err = s.expenses.Submit(r.Context(), current.actor, id, version, r.Form.Get("idempotency_key"))
-		case "approve":
-			record, err = s.expenses.Approve(r.Context(), current.actor, id, version, r.Form.Get("idempotency_key"))
-		case "reject":
-			record, err = s.expenses.Reject(r.Context(), current.actor, id, version, r.Form.Get("reason"), r.Form.Get("idempotency_key"))
-		default:
-			http.NotFound(w, r)
-			return
-		}
-		if err != nil {
-			if parts[1] == "submit" && errors.Is(err, expense.ErrInvalid) {
-				if currentRecord, getErr := s.expenses.Get(r.Context(), current.actor, id); getErr == nil {
-					jsonRecord := fromExpense(currentRecord, current.actor)
-					s.renderEditor(w, r, http.StatusBadRequest, current, draftFromExpense(jsonRecord), jsonRecord, err, nil)
-					return
-				}
-			}
-			s.webDetail(w, r, current, id, err.Error())
-			return
-		}
-		redirectWeb(w, r, "/expenses/"+record.ID)
-		return
-	}
-	http.NotFound(w, r)
+	redirectWeb(w, r, "/expenses/"+record.ID)
 }
 
 func (s *Server) webUpdate(w http.ResponseWriter, r *http.Request, current session, id string) {

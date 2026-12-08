@@ -23,6 +23,27 @@ type masterDataPage struct {
 	Key                 string
 }
 
+func (s *Server) masterDataWebRoutes(r *webRouter) {
+	register := func(kind string) {
+		handler := func(w http.ResponseWriter, req *http.Request, current session) {
+			s.webMasterData(w, req, current, kind)
+		}
+		r.Get("/"+kind, handler).Post("/"+kind, handler)
+	}
+	if s.items != nil {
+		register("items")
+	}
+	if s.projects != nil {
+		register("projects")
+	}
+	if s.categories != nil {
+		register("categories")
+	}
+	if s.paymentAccounts != nil {
+		register("payment-accounts")
+	}
+}
+
 func (s *Server) webMasterData(w http.ResponseWriter, r *http.Request, current session, kind string) {
 	if r.Method != http.MethodGet && r.Method != http.MethodPost {
 		w.Header().Set("Allow", "GET, POST")
