@@ -150,16 +150,17 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /logout", s.logout)
 	mux.HandleFunc("/api/v1/", s.handleAPI)
 	web := newWebRouter(s).
-		Use(s.dashboardWebRoutes).
-		Use(s.attachmentWebRoutes).
-		Use(s.exportsWebRoutes).
-		Use(s.contactsWebRoutes).
-		Use(s.masterDataWebRoutes).
-		Use(s.settingsWebRoutes).
-		Use(s.paymentWebRoutes).
-		Use(s.salesWebRoutes).
-		Use(s.purchaseWebRoutes).
-		Use(s.expenseWebRoutes)
+		Use(redirectRoot, s.requireWebSession, normalizeTrailingSlash, stripHeadAllow).
+		Mount(s.dashboardWebRoutes).
+		Mount(s.attachmentWebRoutes).
+		Mount(s.exportsWebRoutes).
+		Mount(s.contactsWebRoutes).
+		Mount(s.masterDataWebRoutes).
+		Mount(s.settingsWebRoutes).
+		Mount(s.paymentWebRoutes).
+		Mount(s.salesWebRoutes).
+		Mount(s.purchaseWebRoutes).
+		Mount(s.expenseWebRoutes)
 	mux.Handle("/", web)
 	return securityHeaders(mux)
 }

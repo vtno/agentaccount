@@ -26,9 +26,13 @@ func testRouterServer(t *testing.T) (*Server, *http.Cookie, string) {
 	return server, &http.Cookie{Name: sessionCookie, Value: token}, csrf
 }
 
+func newTestWebRouter(s *Server) *webRouter {
+	return newWebRouter(s).Use(redirectRoot, s.requireWebSession, normalizeTrailingSlash, stripHeadAllow)
+}
+
 func TestWebRouterRootAuthTrailingSlashAndGroups(t *testing.T) {
 	server, cookie, csrf := testRouterServer(t)
-	router := newWebRouter(server).Use(func(r *webRouter) {
+	router := newTestWebRouter(server).Mount(func(r *webRouter) {
 		r.Group("/items", func(r *webRouter) {
 			r.Get("", func(w http.ResponseWriter, _ *http.Request, current session) {
 				_, _ = w.Write([]byte("list:" + current.actor.UserID))
@@ -103,7 +107,7 @@ func TestWebRouterRootAuthTrailingSlashAndGroups(t *testing.T) {
 
 func TestWebRouterMultipartLimitsAndCSRFOrder(t *testing.T) {
 	server, cookie, csrf := testRouterServer(t)
-	router := newWebRouter(server).
+	router := newTestWebRouter(server).
 		Post("/plain", func(w http.ResponseWriter, _ *http.Request, _ session) {
 			w.WriteHeader(http.StatusOK)
 		}).
@@ -167,7 +171,7 @@ func TestWebRouterHeadDoesNotEnterPostMutationBranch(t *testing.T) {
 		mutated = true
 		w.WriteHeader(http.StatusSeeOther)
 	}
-	router := newWebRouter(server).
+	router := newTestWebRouter(server).
 		Get("/readonly", func(w http.ResponseWriter, _ *http.Request, _ session) {
 			w.WriteHeader(http.StatusOK)
 		}).
@@ -193,5 +197,60 @@ func TestWebRouterHeadDoesNotEnterPostMutationBranch(t *testing.T) {
 	router.ServeHTTP(headReadOnlyResp, headReadOnly)
 	if headReadOnlyResp.Code != http.StatusMethodNotAllowed || headReadOnlyResp.Header().Get("Allow") != http.MethodGet {
 		t.Fatalf("HEAD /readonly = %d Allow=%q", headReadOnlyResp.Code, headReadOnlyResp.Header().Get("Allow"))
+	}
+}
+
+func TestWebRouterMiddlewareOrderingAndGroupScoping(t *testing.T) {
+	server, _, _ := testRouterServer(t)
+	var trace []string
+	record := func(label string) middleware {
+		return func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				trace = append(trace, label)
+				next.ServeHTTP(w, r)
+			})
+		}
+	}
+
+	router := newWebRouter(server).
+		Use(record("root-1"), record("root-2")).
+		Get("/public", func(w http.ResponseWriter, _ *http.Request, _ session) {
+			trace = append(trace, "public")
+			w.WriteHeader(http.StatusOK)
+		}).
+		Group("/admin", func(r *webRouter) {
+			r.Use(record("admin")).
+				Get("/panel", func(w http.ResponseWriter, _ *http.Request, _ session) {
+					trace = append(trace, "panel")
+					w.WriteHeader(http.StatusOK)
+				}).
+				Group("/nested", func(r *webRouter) {
+					r.Use(record("nested")).
+						Get("/leaf", func(w http.ResponseWriter, _ *http.Request, _ session) {
+							trace = append(trace, "leaf")
+							w.WriteHeader(http.StatusOK)
+						})
+				})
+		})
+
+	trace = nil
+	resp := httptest.NewRecorder()
+	router.ServeHTTP(resp, httptest.NewRequest(http.MethodGet, "/public", nil))
+	if got := strings.Join(trace, ">"); got != "root-1>root-2>public" {
+		t.Fatalf("/public trace = %q, want root-1>root-2>public", got)
+	}
+
+	trace = nil
+	resp = httptest.NewRecorder()
+	router.ServeHTTP(resp, httptest.NewRequest(http.MethodGet, "/admin/panel", nil))
+	if got := strings.Join(trace, ">"); got != "root-1>root-2>admin>panel" {
+		t.Fatalf("/admin/panel trace = %q, want root-1>root-2>admin>panel", got)
+	}
+
+	trace = nil
+	resp = httptest.NewRecorder()
+	router.ServeHTTP(resp, httptest.NewRequest(http.MethodGet, "/admin/nested/leaf", nil))
+	if got := strings.Join(trace, ">"); got != "root-1>root-2>admin>nested>leaf" {
+		t.Fatalf("/admin/nested/leaf trace = %q, want root-1>root-2>admin>nested>leaf", got)
 	}
 }

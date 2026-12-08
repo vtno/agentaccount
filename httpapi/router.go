@@ -4,39 +4,67 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 
 	"agentaccount/document"
 )
 
+type middleware func(http.Handler) http.Handler
+
 type webHandler func(http.ResponseWriter, *http.Request, session)
+
+type webMiddleware func(webHandler) webHandler
 
 type webSessionKey struct{}
 
 type webRouter struct {
-	server  *Server
-	mux     *http.ServeMux
-	prefix  string
-	hasPost map[string]bool
+	server   *Server
+	mux      *http.ServeMux
+	prefix   string
+	hasPost  map[string]bool
+	routerMW []middleware
+	groupMW  []middleware
+	isGroup  bool
 }
 
 func newWebRouter(s *Server) *webRouter {
 	return &webRouter{server: s, mux: http.NewServeMux(), hasPost: map[string]bool{}}
 }
 
-func (r *webRouter) Use(fn func(*webRouter)) *webRouter {
+func (r *webRouter) Use(mw ...middleware) *webRouter {
+	if r.isGroup {
+		r.groupMW = append(r.groupMW, mw...)
+	} else {
+		r.routerMW = append(r.routerMW, mw...)
+	}
+	return r
+}
+
+func (r *webRouter) Mount(fn func(*webRouter)) *webRouter {
 	fn(r)
 	return r
 }
 
 func (r *webRouter) Group(prefix string, fn func(*webRouter)) *webRouter {
-	fn(&webRouter{server: r.server, mux: r.mux, prefix: r.prefix + prefix, hasPost: r.hasPost})
+	fn(&webRouter{
+		server:  r.server,
+		mux:     r.mux,
+		prefix:  r.prefix + prefix,
+		hasPost: r.hasPost,
+		groupMW: slices.Clone(r.groupMW),
+		isGroup: true,
+	})
 	return r
+}
+
+func (r *webRouter) handle(pattern string, fn http.HandlerFunc) {
+	r.mux.Handle(pattern, chainMiddleware(fn, r.groupMW...))
 }
 
 func (r *webRouter) Get(path string, fn webHandler) *webRouter {
 	fullPath := r.prefix + path
-	r.mux.HandleFunc("GET "+fullPath, func(w http.ResponseWriter, req *http.Request) {
+	r.handle("GET "+fullPath, func(w http.ResponseWriter, req *http.Request) {
 		if req.Method != http.MethodGet {
 			allow := http.MethodGet
 			if r.hasPost[fullPath] {
@@ -54,17 +82,14 @@ func (r *webRouter) Get(path string, fn webHandler) *webRouter {
 func (r *webRouter) Post(path string, fn webHandler) *webRouter {
 	fullPath := r.prefix + path
 	r.hasPost[fullPath] = true
-	r.mux.HandleFunc("POST "+fullPath, func(w http.ResponseWriter, req *http.Request) {
+	guarded := r.server.requireCSRF(fn)
+	r.handle("POST "+fullPath, func(w http.ResponseWriter, req *http.Request) {
 		current := webSessionFrom(req)
 		if isMultipartForm(req) {
 			r.server.webError(w, req, current, errInvalidMultipart)
 			return
 		}
-		if !r.server.validCSRF(req, current) {
-			http.Error(w, "The form expired. Return to the record and try again.", http.StatusForbidden)
-			return
-		}
-		fn(w, req, current)
+		guarded(w, req, current)
 	})
 	return r
 }
@@ -72,7 +97,8 @@ func (r *webRouter) Post(path string, fn webHandler) *webRouter {
 func (r *webRouter) PostMultipart(path string, maxBytes int64, fn webHandler) *webRouter {
 	fullPath := r.prefix + path
 	r.hasPost[fullPath] = true
-	r.mux.HandleFunc("POST "+fullPath, func(w http.ResponseWriter, req *http.Request) {
+	guarded := r.server.requireCSRF(fn)
+	r.handle("POST "+fullPath, func(w http.ResponseWriter, req *http.Request) {
 		current := webSessionFrom(req)
 		if isMultipartForm(req) {
 			req.Body = http.MaxBytesReader(w, req.Body, maxBytes)
@@ -89,33 +115,71 @@ func (r *webRouter) PostMultipart(path string, maxBytes int64, fn webHandler) *w
 				defer req.MultipartForm.RemoveAll()
 			}
 		}
-		if !r.server.validCSRF(req, current) {
-			http.Error(w, "The form expired. Return to the record and try again.", http.StatusForbidden)
-			return
-		}
-		fn(w, req, current)
+		guarded(w, req, current)
 	})
 	return r
 }
 
 func (r *webRouter) ServeHTTP(w http.ResponseWriter, req *http.Request) {
-	if req.URL.Path == "/" {
-		http.Redirect(w, req, "/expenses", http.StatusSeeOther)
-		return
+	chainMiddleware(r.mux, r.routerMW...).ServeHTTP(w, req)
+}
+
+func chainMiddleware(h http.Handler, mws ...middleware) http.Handler {
+	for i := len(mws) - 1; i >= 0; i-- {
+		h = mws[i](h)
 	}
-	current, ok := r.server.browserSession(req)
-	if !ok {
-		http.Redirect(w, req, "/login?next="+req.URL.RequestURI(), http.StatusSeeOther)
-		return
+	return h
+}
+
+func redirectRoot(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/" {
+			http.Redirect(w, r, "/expenses", http.StatusSeeOther)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) requireWebSession(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		current, ok := s.browserSession(r)
+		if !ok {
+			http.Redirect(w, r, "/login?next="+r.URL.RequestURI(), http.StatusSeeOther)
+			return
+		}
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), webSessionKey{}, current)))
+	})
+}
+
+func normalizeTrailingSlash(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if len(r.URL.Path) > 1 && strings.HasSuffix(r.URL.Path, "/") {
+			u := *r.URL
+			u.Path = strings.TrimSuffix(u.Path, "/")
+			u.RawPath = strings.TrimSuffix(u.RawPath, "/")
+			req := *r
+			req.URL = &u
+			r = &req
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func stripHeadAllow(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next.ServeHTTP(stripHeadAllowWriter{w}, r)
+	})
+}
+
+func (s *Server) requireCSRF(next webHandler) webHandler {
+	return func(w http.ResponseWriter, r *http.Request, current session) {
+		if !s.validCSRF(r, current) {
+			http.Error(w, "The form expired. Return to the record and try again.", http.StatusForbidden)
+			return
+		}
+		next(w, r, current)
 	}
-	req = req.WithContext(context.WithValue(req.Context(), webSessionKey{}, current))
-	if len(req.URL.Path) > 1 && strings.HasSuffix(req.URL.Path, "/") {
-		u := *req.URL
-		u.Path = strings.TrimSuffix(u.Path, "/")
-		u.RawPath = strings.TrimSuffix(u.RawPath, "/")
-		req.URL = &u
-	}
-	r.mux.ServeHTTP(stripHeadAllowWriter{w}, req)
 }
 
 func webSessionFrom(r *http.Request) session {
