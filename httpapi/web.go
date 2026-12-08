@@ -21,121 +21,64 @@ import (
 
 const sessionCookie = "kimi_demo_session"
 
-type pageData struct {
-	Actor                  party.Actor
-	CSRF                   string
-	Section                string
-	Error                  string
-	FieldErrors            map[string]string
-	Expenses               []expenseJSON
-	Expense                expenseJSON
-	Audit                  []auditJSON
-	Report                 accounting.ApprovedReport
-	Totals                 totalsJSON
-	Input                  draftJSON
-	SupplierContacts       []contactJSON
-	ProjectOptions         []selectOption
-	Version                uint64
-	Status                 string
-	Query                  string
-	Party                  string
-	Project                string
-	From                   string
-	To                     string
-	Sort                   string
-	SortLabel              string
-	Pagination             accounting.ExpensePage
-	Payables               []payableJSON
-	Payable                *payableJSON
-	PayableTotals          payableTotalsJSON
-	PayablePagination      accounting.PayablePage
-	OutstandingOnly        bool
-	PaymentInput           paymentForm
-	Preview                paymentPreview
-	Payment                paymentJSON
-	Payments               []paymentJSON
-	IncomingPaymentInput   incomingPaymentForm
-	IncomingPayment        incomingPaymentJSON
-	IncomingPayments       []incomingPaymentJSON
-	InvoiceBalance         *invoiceBalanceJSON
-	Purchases              []purchaseOrderJSON
-	Purchase               purchaseOrderJSON
-	PurchaseInput          purchaseDraftJSON
-	PurchaseIssueInput     purchaseIssueForm
-	PurchaseReceivingInput purchaseReceivingForm
-	PurchaseTransition     string
-	TransitionInput        purchaseTransitionForm
-	PurchaseCanIssue       bool
-	PurchaseCanReceive     bool
-	PurchaseLines          []purchaseLineView
-	PurchaseAudit          []purchaseAuditView
-	PurchaseExpenses       []purchaseExpenseView
-	PurchaseTotals         purchaseTotalsJSON
-	PurchasePagination     accounting.PurchasePage
-	PurchaseActiveFilters  []purchaseActiveFilterView
-	Sales                  []salesDocumentJSON
-	SalesPagination        accounting.SalesPage
-	SalesTotals            purchaseTotalsJSON
-	SalesActiveFilters     []purchaseActiveFilterView
-	Sale                   salesDocumentJSON
-	SalesInput             salesDraftJSON
-	FiscalInput            fiscalDraftJSON
-	FiscalType             string
-	FiscalInvoice          salesDocumentJSON
-	ReceiptAllocations     []receiptAllocationOption
-	AdjustmentInput        adjustmentForm
-	AdjustmentType         string
-	AdjustmentCollection   string
-	AdjustmentSource       salesDocumentJSON
-	AdjustmentPreview      *salesDocumentJSON
-	SalesRelations         []salesRelationView
-	SalesAudit             []auditJSON
-	SalesAction            string
-	SalesActionInput       salesActionForm
-	SalesCanAct            bool
-	CustomerContacts       []contactJSON
-	SalesProjectOptions    []selectOption
-	DocumentType           string
-	EditorLines            []lineJSON
-	EditorLinePath         string
-	Company                companyJSON
-	CompanyInput           companyJSON
-	Attachments            []attachmentView
-	EvidenceEnabled        bool
-	CanUploadAttachments   bool
-	AttachmentUploadURL    string
-	Contacts               []contactJSON
-	ContactInput           contactInputJSON
-	MasterDataKind         string
-	Items                  []itemJSON
-	ItemInput              itemInputJSON
-	Projects               []projectJSON
-	ProjectInput           projectInputJSON
-	Categories             []categoryJSON
-	CategoryInput          categoryInputJSON
-	PaymentAccounts        []paymentAccountJSON
-	PaymentAccountInput    paymentAccountInputJSON
-	Numbering              numberingJSON
-	NumberingInput         numberingForm
-	Success                string
-	Reason                 string
-	PrevURL                string
-	NextURL                string
-	Key                    string
-	Next                   string
-	ExportInput            accounting.ExportFilter
-	ExportPreview          *accounting.ExportPreview
-	ExportJob              accounting.ExportJob
-	ExportCounts           []exportCountView
-	ExportSummary          []exportSummaryView
-	ExportWorksheets       []string
-	ExportAudit            []auditJSON
-	Dashboard              *dashboardPageView
-	DashboardFilter        accounting.DashboardFilter
-	SalesScope             string
-	DateBasis              string
-	PaymentActivity        *paymentActivityPageView
-	PaymentActivityFilter  accounting.PaymentActivityFilter
+type basePage struct {
+	Actor          party.Actor
+	CSRF           string
+	Section        string
+	MasterDataKind string
+	Error          string
+	Success        string
+	FieldErrors    map[string]string
+}
+
+func (d basePage) ErrorFor(field string) string { return d.FieldErrors[field] }
+
+type evidencePage struct {
+	EvidenceEnabled      bool
+	Attachments          []attachmentView
+	CanUploadAttachments bool
+	AttachmentUploadURL  string
+}
+
+type loginPage struct {
+	basePage
+	Next string
+}
+
+type expenseListPage struct {
+	basePage
+	Expenses   []expenseJSON
+	Totals     totalsJSON
+	Pagination accounting.ExpensePage
+	Status     string
+	Query      string
+	Party      string
+	Project    string
+	From       string
+	To         string
+	Sort       string
+	SortLabel  string
+	PrevURL    string
+	NextURL    string
+}
+
+type expenseDetailPage struct {
+	basePage
+	evidencePage
+	Expense expenseJSON
+	Payable *payableJSON
+	Audit   []auditJSON
+	Key     string
+}
+
+type expenseEditorPage struct {
+	basePage
+	Input            draftJSON
+	Expense          expenseJSON
+	Totals           totalsJSON
+	SupplierContacts []contactJSON
+	ProjectOptions   []selectOption
+	Key              string
 }
 
 func (s *Server) browserSession(r *http.Request) (session, bool) {
@@ -155,7 +98,7 @@ func (s *Server) validCSRF(r *http.Request, current session) bool {
 }
 
 func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
-	s.render(w, http.StatusOK, "login", pageData{Next: r.URL.Query().Get("next")})
+	s.render(w, http.StatusOK, "login", loginPage{Next: r.URL.Query().Get("next")})
 }
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
@@ -165,7 +108,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	}
 	actor, ok := s.auth.Actor(r.Form.Get("identity"))
 	if !ok {
-		s.render(w, http.StatusUnauthorized, "login", pageData{Error: "Choose a fictional demo identity.", Next: r.Form.Get("next")})
+		s.render(w, http.StatusUnauthorized, "login", loginPage{basePage: basePage{Error: "Choose a fictional demo identity."}, Next: r.Form.Get("next")})
 		return
 	}
 	token, _, err := s.sessions.create(actor)
@@ -196,7 +139,7 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 func (s *Server) webList(w http.ResponseWriter, r *http.Request, current session) {
 	filter, err := parseFilter(r)
 	if err != nil {
-		s.render(w, http.StatusBadRequest, "list", pageData{Actor: current.actor, CSRF: current.csrf, Error: err.Error()})
+		s.render(w, http.StatusBadRequest, "list", expenseListPage{basePage: basePage{Actor: current.actor, CSRF: current.csrf, Error: err.Error()}})
 		return
 	}
 	page, err := s.expenses.List(r.Context(), current.actor, filter)
@@ -213,7 +156,7 @@ func (s *Server) webList(w http.ResponseWriter, r *http.Request, current session
 	for i, record := range page.Expenses {
 		result[i] = fromExpense(record, current.actor)
 	}
-	data := pageData{Actor: current.actor, CSRF: current.csrf, Expenses: result, Report: report, Pagination: page,
+	data := expenseListPage{basePage: basePage{Actor: current.actor, CSRF: current.csrf}, Expenses: result, Pagination: page,
 		Totals: fromTotals(report.Totals), Status: r.URL.Query().Get("status"), Query: r.URL.Query().Get("q"), Party: filter.Party,
 		Project: filter.Project, From: r.URL.Query().Get("from"), To: r.URL.Query().Get("to"), Sort: filter.Sort}
 	if page.Page > 1 {
@@ -384,7 +327,7 @@ func (s *Server) webDetail(w http.ResponseWriter, r *http.Request, current sessi
 			return
 		}
 	}
-	data := pageData{Actor: current.actor, CSRF: current.csrf, Expense: fromExpense(record, current.actor), Payable: payable, Audit: fromAudit(events), Error: message, Key: mustToken()}
+	data := expenseDetailPage{basePage: basePage{Actor: current.actor, CSRF: current.csrf, Error: message}, Expense: fromExpense(record, current.actor), Payable: payable, Audit: fromAudit(events), Key: mustToken()}
 	if s.attachments != nil {
 		attachments, listErr := s.attachments.ListExpense(r.Context(), current.actor, id)
 		if listErr != nil {
@@ -433,8 +376,9 @@ func (s *Server) renderEditor(w http.ResponseWriter, r *http.Request, status int
 	for i := range input.Lines {
 		categoryOptions(masterData.categories, &input.Lines[i])
 	}
-	data := pageData{Actor: current.actor, CSRF: current.csrf, Input: input, Expense: record, SupplierContacts: masterData.contacts,
-		ProjectOptions: projectOptions(masterData.projects, input.Project), Version: record.Version, Error: message, Key: mustToken(), FieldErrors: editorFieldErrors(validation)}
+	data := expenseEditorPage{basePage: basePage{Actor: current.actor, CSRF: current.csrf, Error: message, FieldErrors: editorFieldErrors(validation)},
+		Input: input, Expense: record, SupplierContacts: masterData.contacts,
+		ProjectOptions: projectOptions(masterData.projects, input.Project), Key: mustToken()}
 	if totals != nil {
 		data.Totals = *totals
 	}
@@ -448,7 +392,7 @@ func (s *Server) renderEditor(w http.ResponseWriter, r *http.Request, status int
 	s.render(w, status, templateName, data)
 }
 
-func (s *Server) render(w http.ResponseWriter, status int, name string, data pageData) {
+func (s *Server) render(w http.ResponseWriter, status int, name string, data any) {
 	var output bytes.Buffer
 	if err := s.templates.ExecuteTemplate(&output, name, data); err != nil {
 		http.Error(w, "Template rendering failed", http.StatusInternalServerError)
@@ -497,7 +441,7 @@ func (s *Server) webError(w http.ResponseWriter, r *http.Request, current sessio
 	if strings.HasPrefix(r.URL.Path, "/exports") {
 		section = "exports"
 	}
-	s.render(w, status, "error", pageData{Actor: current.actor, CSRF: current.csrf, Section: section, Error: err.Error()})
+	s.render(w, status, "error", basePage{Actor: current.actor, CSRF: current.csrf, Section: section, Error: err.Error()})
 }
 
 func (s *Server) formDraft(r *http.Request, actor party.Actor) (draftJSON, error) {

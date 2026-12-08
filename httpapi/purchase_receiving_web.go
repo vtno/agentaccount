@@ -135,6 +135,14 @@ func purchaseReceivingValidationError(err error, selectedLines []int) error {
 	return purchase.NewValidationError(selectedLines[validation.Line], validation.Field, validation.Cause)
 }
 
+type purchaseReceivingPage struct {
+	basePage
+	Purchase               purchaseOrderJSON
+	PurchaseCanReceive     bool
+	PurchaseReceivingInput purchaseReceivingForm
+	Key                    string
+}
+
 func (s *Server) renderPurchaseReceiving(w http.ResponseWriter, r *http.Request, status int, current session, record purchase.Order, input purchaseReceivingForm, validation error) {
 	_, lines, err := purchaseDetailView(record, current.actor)
 	if err != nil {
@@ -160,7 +168,11 @@ func (s *Server) renderPurchaseReceiving(w http.ResponseWriter, r *http.Request,
 		key = mustToken()
 	}
 	view := fromPurchase(record, current.actor)
-	s.render(w, status, "purchase-receiving", pageData{Actor: current.actor, CSRF: current.csrf, Section: "purchases",
-		Purchase: view, PurchaseCanReceive: record.CanReceive(), PurchaseReceivingInput: input,
-		Error: message, FieldErrors: purchaseEditorFieldErrors(validation), Key: key})
+	s.render(w, status, "purchase-receiving", purchaseReceivingPage{
+		basePage:               basePage{Actor: current.actor, CSRF: current.csrf, Section: "purchases", Error: message, FieldErrors: purchaseEditorFieldErrors(validation)},
+		Purchase:               view,
+		PurchaseCanReceive:     record.CanReceive(),
+		PurchaseReceivingInput: input,
+		Key:                    key,
+	})
 }

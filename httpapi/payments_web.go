@@ -36,6 +36,42 @@ type paymentPreview struct {
 
 func (f paymentForm) CashPayment() bool { return f.Kind == payment.KindCashPayment }
 
+type payablesPage struct {
+	basePage
+	Payables          []payableJSON
+	PayablePagination accounting.PayablePage
+	OutstandingOnly   bool
+	Status            string
+	Party             string
+	From              string
+	To                string
+	Sort              string
+	PrevURL           string
+	NextURL           string
+}
+
+type paymentFormPage struct {
+	basePage
+	PaymentInput paymentForm
+	Preview      paymentPreview
+	Key          string
+}
+
+type paymentDetailPage struct {
+	basePage
+	evidencePage
+	Payment paymentJSON
+	Reason  string
+	Key     string
+}
+
+type paymentHistoryPage struct {
+	basePage
+	Expense  expenseJSON
+	Payments []paymentJSON
+	Payable  *payableJSON
+}
+
 func (s *Server) webPayables(w http.ResponseWriter, r *http.Request, current session, outstandingOnly bool) {
 	filter, err := parsePayableFilter(r)
 	if err != nil {
@@ -47,10 +83,16 @@ func (s *Server) webPayables(w http.ResponseWriter, r *http.Request, current ses
 				templateName = "payable-results"
 			}
 		}
-		s.render(w, status, templateName, pageData{Actor: current.actor, CSRF: current.csrf, Section: "payables",
-			Error: err.Error(), FieldErrors: paymentFieldErrors(err), OutstandingOnly: outstandingOnly,
-			PayablePagination: accounting.PayablePage{Page: 1, PageSize: 20}, Status: r.URL.Query().Get("status"),
-			Party: r.URL.Query().Get("party"), From: r.URL.Query().Get("from"), To: r.URL.Query().Get("to"), Sort: r.URL.Query().Get("sort")})
+		s.render(w, status, templateName, payablesPage{
+			basePage:          basePage{Actor: current.actor, CSRF: current.csrf, Section: "payables", Error: err.Error(), FieldErrors: paymentFieldErrors(err)},
+			OutstandingOnly:   outstandingOnly,
+			PayablePagination: accounting.PayablePage{Page: 1, PageSize: 20},
+			Status:            r.URL.Query().Get("status"),
+			Party:             r.URL.Query().Get("party"),
+			From:              r.URL.Query().Get("from"),
+			To:                r.URL.Query().Get("to"),
+			Sort:              r.URL.Query().Get("sort"),
+		})
 		return
 	}
 	var page accounting.PayablePage
@@ -67,9 +109,17 @@ func (s *Server) webPayables(w http.ResponseWriter, r *http.Request, current ses
 	for i, payable := range page.Payables {
 		result[i] = fromPayable(payable, current.actor)
 	}
-	data := pageData{Actor: current.actor, CSRF: current.csrf, Section: "payables", Payables: result,
-		PayableTotals: fromPayableTotals(page.Totals), PayablePagination: page, OutstandingOnly: outstandingOnly,
-		Status: r.URL.Query().Get("status"), Party: filter.Party, From: r.URL.Query().Get("from"), To: r.URL.Query().Get("to"), Sort: filter.Sort}
+	data := payablesPage{
+		basePage:          basePage{Actor: current.actor, CSRF: current.csrf, Section: "payables"},
+		Payables:          result,
+		PayablePagination: page,
+		OutstandingOnly:   outstandingOnly,
+		Status:            r.URL.Query().Get("status"),
+		Party:             filter.Party,
+		From:              r.URL.Query().Get("from"),
+		To:                r.URL.Query().Get("to"),
+		Sort:              filter.Sort,
+	}
 	if page.Page > 1 {
 		data.PrevURL = payablePageURL(r, page.Page-1)
 	}
@@ -210,8 +260,12 @@ func (s *Server) renderPaymentForm(w http.ResponseWriter, r *http.Request, statu
 	if key == "" {
 		key = mustToken()
 	}
-	data := pageData{Actor: current.actor, CSRF: current.csrf, Section: "payables", PaymentInput: input,
-		Preview: preview, Error: message, FieldErrors: paymentFieldErrors(validation), Key: key}
+	data := paymentFormPage{
+		basePage:     basePage{Actor: current.actor, CSRF: current.csrf, Section: "payables", Error: message, FieldErrors: paymentFieldErrors(validation)},
+		PaymentInput: input,
+		Preview:      preview,
+		Key:          key,
+	}
 	templateName := "payment-new"
 	if isHTMX(r) && r.Method != http.MethodGet {
 		status = http.StatusOK
@@ -292,8 +346,12 @@ func (s *Server) renderPaymentDetail(w http.ResponseWriter, r *http.Request, sta
 			fieldErrors[field.Field] = message
 		}
 	}
-	data := pageData{Actor: current.actor, CSRF: current.csrf, Section: "payables", Payment: fromPayment(record, current.actor),
-		Error: message, FieldErrors: fieldErrors, Reason: reason, Key: key}
+	data := paymentDetailPage{
+		basePage: basePage{Actor: current.actor, CSRF: current.csrf, Section: "payables", Error: message, FieldErrors: fieldErrors},
+		Payment:  fromPayment(record, current.actor),
+		Reason:   reason,
+		Key:      key,
+	}
 	if s.attachments != nil {
 		attachments, listErr := s.attachments.ListPayment(r.Context(), current.actor, id, payment.DirectionOutgoing)
 		if listErr != nil {
@@ -338,8 +396,12 @@ func (s *Server) webPaymentHistory(w http.ResponseWriter, r *http.Request, curre
 			return
 		}
 	}
-	s.render(w, http.StatusOK, "payment-history", pageData{Actor: current.actor, CSRF: current.csrf, Section: "payables",
-		Expense: fromExpense(record, current.actor), Payments: result, Payable: payable})
+	s.render(w, http.StatusOK, "payment-history", paymentHistoryPage{
+		basePage: basePage{Actor: current.actor, CSRF: current.csrf, Section: "payables"},
+		Expense:  fromExpense(record, current.actor),
+		Payments: result,
+		Payable:  payable,
+	})
 }
 
 func (s *Server) expensePayable(ctx context.Context, actor party.Actor, record expense.Expense) (*payableJSON, error) {

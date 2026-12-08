@@ -20,8 +20,6 @@ func redirectWeb(w http.ResponseWriter, r *http.Request, location string) {
 	http.Redirect(w, r, location, http.StatusSeeOther)
 }
 
-func (d pageData) ErrorFor(field string) string { return d.FieldErrors[field] }
-
 func editorFieldErrors(err error) map[string]string {
 	var validation *expense.ValidationError
 	if !errors.As(err, &validation) {
@@ -70,7 +68,7 @@ func (s *Server) renderLineChange(w http.ResponseWriter, r *http.Request, curren
 		for i := range input.Lines {
 			categoryOptions(masterData.categories, &input.Lines[i])
 		}
-		s.render(w, http.StatusOK, "lines", pageData{Actor: current.actor, CSRF: current.csrf, Input: input})
+		s.render(w, http.StatusOK, "lines", expenseEditorPage{basePage: basePage{Actor: current.actor, CSRF: current.csrf}, Input: input})
 		return
 	}
 	s.renderEditor(w, r, http.StatusOK, current, input, expenseJSON{ID: r.Form.Get("id"), Version: versionForm(r)}, nil, nil)

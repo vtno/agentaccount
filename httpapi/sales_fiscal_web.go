@@ -69,8 +69,21 @@ func fiscalPermissionError(w http.ResponseWriter, documentType sales.Type) {
 	http.Error(w, "A preparer or owner role is required to create receipts.", http.StatusForbidden)
 }
 
+type fiscalEditorPage struct {
+	basePage
+	FiscalInput        fiscalDraftJSON
+	FiscalType         string
+	FiscalInvoice      salesDocumentJSON
+	ReceiptAllocations []receiptAllocationOption
+	Key                string
+}
+
 func (s *Server) renderFiscalEditor(w http.ResponseWriter, r *http.Request, status int, current session, documentType sales.Type, input fiscalDraftJSON, validation error) {
-	data := pageData{Actor: current.actor, CSRF: current.csrf, Section: "sales", FiscalInput: input, FiscalType: string(documentType), FieldErrors: salesEditorFieldErrors(validation)}
+	data := fiscalEditorPage{
+		basePage:    basePage{Actor: current.actor, CSRF: current.csrf, Section: "sales", FieldErrors: salesEditorFieldErrors(validation)},
+		FiscalInput: input,
+		FiscalType:  string(documentType),
+	}
 	if validation != nil {
 		data.Error = validation.Error()
 		if status >= http.StatusInternalServerError {
