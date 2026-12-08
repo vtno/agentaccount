@@ -14,13 +14,14 @@ type webHandler func(http.ResponseWriter, *http.Request, session)
 type webSessionKey struct{}
 
 type webRouter struct {
-	server *Server
-	mux    *http.ServeMux
-	prefix string
+	server  *Server
+	mux     *http.ServeMux
+	prefix  string
+	hasPost map[string]bool
 }
 
 func newWebRouter(s *Server) *webRouter {
-	return &webRouter{server: s, mux: http.NewServeMux()}
+	return &webRouter{server: s, mux: http.NewServeMux(), hasPost: map[string]bool{}}
 }
 
 func (r *webRouter) Use(fn func(*webRouter)) *webRouter {
@@ -29,19 +30,31 @@ func (r *webRouter) Use(fn func(*webRouter)) *webRouter {
 }
 
 func (r *webRouter) Group(prefix string, fn func(*webRouter)) *webRouter {
-	fn(&webRouter{server: r.server, mux: r.mux, prefix: r.prefix + prefix})
+	fn(&webRouter{server: r.server, mux: r.mux, prefix: r.prefix + prefix, hasPost: r.hasPost})
 	return r
 }
 
 func (r *webRouter) Get(path string, fn webHandler) *webRouter {
-	r.mux.HandleFunc("GET "+r.prefix+path, func(w http.ResponseWriter, req *http.Request) {
+	fullPath := r.prefix + path
+	r.mux.HandleFunc("GET "+fullPath, func(w http.ResponseWriter, req *http.Request) {
+		if req.Method != http.MethodGet {
+			allow := http.MethodGet
+			if r.hasPost[fullPath] {
+				allow = "GET, POST"
+			}
+			w.Header().Set("Allow", allow)
+			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
 		fn(w, req, webSessionFrom(req))
 	})
 	return r
 }
 
 func (r *webRouter) Post(path string, fn webHandler) *webRouter {
-	r.mux.HandleFunc("POST "+r.prefix+path, func(w http.ResponseWriter, req *http.Request) {
+	fullPath := r.prefix + path
+	r.hasPost[fullPath] = true
+	r.mux.HandleFunc("POST "+fullPath, func(w http.ResponseWriter, req *http.Request) {
 		current := webSessionFrom(req)
 		if isMultipartForm(req) {
 			r.server.webError(w, req, current, errInvalidMultipart)
@@ -57,7 +70,9 @@ func (r *webRouter) Post(path string, fn webHandler) *webRouter {
 }
 
 func (r *webRouter) PostMultipart(path string, maxBytes int64, fn webHandler) *webRouter {
-	r.mux.HandleFunc("POST "+r.prefix+path, func(w http.ResponseWriter, req *http.Request) {
+	fullPath := r.prefix + path
+	r.hasPost[fullPath] = true
+	r.mux.HandleFunc("POST "+fullPath, func(w http.ResponseWriter, req *http.Request) {
 		current := webSessionFrom(req)
 		if isMultipartForm(req) {
 			req.Body = http.MaxBytesReader(w, req.Body, maxBytes)

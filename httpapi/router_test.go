@@ -155,3 +155,43 @@ func TestWebRouterMultipartLimitsAndCSRFOrder(t *testing.T) {
 		t.Fatalf("multipart valid = %d, want 201", okResp.Code)
 	}
 }
+
+func TestWebRouterHeadDoesNotEnterPostMutationBranch(t *testing.T) {
+	server, cookie, _ := testRouterServer(t)
+	mutated := false
+	dualHandler := func(w http.ResponseWriter, req *http.Request, _ session) {
+		if req.Method == http.MethodGet {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		mutated = true
+		w.WriteHeader(http.StatusSeeOther)
+	}
+	router := newWebRouter(server).
+		Get("/readonly", func(w http.ResponseWriter, _ *http.Request, _ session) {
+			w.WriteHeader(http.StatusOK)
+		}).
+		Get("/action/{id}", dualHandler).
+		Post("/action/{id}", dualHandler)
+
+	// HEAD on dual GET/POST route must return 405 with Allow: GET, POST and never mutate.
+	headAction := httptest.NewRequest(http.MethodHead, "/action/123", nil)
+	headAction.AddCookie(cookie)
+	headActionResp := httptest.NewRecorder()
+	router.ServeHTTP(headActionResp, headAction)
+	if headActionResp.Code != http.StatusMethodNotAllowed || headActionResp.Header().Get("Allow") != "GET, POST" {
+		t.Fatalf("HEAD /action/123 = %d Allow=%q", headActionResp.Code, headActionResp.Header().Get("Allow"))
+	}
+	if mutated {
+		t.Fatal("HEAD request entered POST mutation branch")
+	}
+
+	// HEAD on GET-only route returns 405 with Allow: GET.
+	headReadOnly := httptest.NewRequest(http.MethodHead, "/readonly", nil)
+	headReadOnly.AddCookie(cookie)
+	headReadOnlyResp := httptest.NewRecorder()
+	router.ServeHTTP(headReadOnlyResp, headReadOnly)
+	if headReadOnlyResp.Code != http.StatusMethodNotAllowed || headReadOnlyResp.Header().Get("Allow") != http.MethodGet {
+		t.Fatalf("HEAD /readonly = %d Allow=%q", headReadOnlyResp.Code, headReadOnlyResp.Header().Get("Allow"))
+	}
+}
