@@ -2,6 +2,27 @@
 
 Repository conventions and workflow rules for coding agents working on `agentaccount`.
 
+## Deep-Module Navigation (Read Only What You Need)
+
+Every package has a `doc.go` summarizing its responsibility, entry points, and import boundary (enforced by `architecture_test.go`). Start by reading the relevant package's `doc.go` and only open the files for your slice:
+
+| If you are changing... | Start here (read these first) |
+| --- | --- |
+| Money / VAT / WHT math | `money/doc.go`, `tax/doc.go` |
+| Shared lines, totals, numbering, attachments | `document/doc.go` |
+| Expenses (supplier bills) | `expense/doc.go`, `accounting/expenses.go`, `httpapi/web.go`, `httpapi/templates/{list,detail,editor}.html` |
+| Purchases & goods receiving | `purchase/doc.go`, `accounting/purchases.go`, `httpapi/purchases*.go`, `httpapi/templates/purchase*.html` |
+| Sales, fiscal docs & credit/debit notes | `sales/doc.go`, `accounting/sales*.go`, `httpapi/sales*.go`, `httpapi/templates/sales*.html` |
+| Supplier & incoming payments / payables | `payment/doc.go`, `accounting/{payments,incoming_payments}.go`, `httpapi/{payments,incoming_payments}*.go`, `httpapi/templates/{payables,payment,incoming_payment,payments_list}.html` |
+| Overview dashboard | `accounting/dashboard.go`, `httpapi/dashboard*.go`, `httpapi/templates/dashboard.html` |
+| Contacts & master data | `party/doc.go`, `masterdata/doc.go`, `httpapi/{contacts,masterdata}*.go`, `httpapi/templates/{contacts,masterdata}.html` |
+| Company & numbering settings | `accounting/company_settings.go`, `httpapi/settings*.go`, `httpapi/templates/settings.html` |
+| Accountant XLSX exports | `accounting/export.go`, `xlsxexport/renderer.go`, `httpapi/exports*.go`, `httpapi/templates/exports.html` |
+| PDF generation | `pdf/doc.go`, `accounting/{sales,purchase}_pdfs.go` |
+| SQLite schema / persistence | `sqlite/doc.go`, `sqlite/migrations/` |
+| Agent CLI commands | `agent/doc.go`, `agent/cli.go` |
+| Styling / CSS | `httpapi/static/css/tokens.css`, `base.css`, `layout.css`, `components/*.css`, `pages/*.css` |
+
 ## Architecture & References
 
 Read the relevant reference docs before making non-trivial changes:
