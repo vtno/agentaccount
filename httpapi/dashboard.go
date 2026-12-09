@@ -373,12 +373,15 @@ func formatSatang(satang int64) string {
 	return money.THB(satang).String()
 }
 
-func (s *Server) apiDashboard(w http.ResponseWriter, r *http.Request, actor party.Actor) {
-	if r.Method != http.MethodGet {
-		w.Header().Set("Allow", http.MethodGet)
-		writeError(w, r, http.StatusMethodNotAllowed, "method_not_allowed", "Method not allowed.", nil)
+func (s *Server) dashboardAPIRoutes(r *apiRouter) {
+	if s.dashboard == nil {
 		return
 	}
+	r.Get("/dashboard", s.apiDashboard).
+		Get("/payments", s.apiPaymentActivity)
+}
+
+func (s *Server) apiDashboard(w http.ResponseWriter, r *http.Request, actor party.Actor) {
 	report, err := s.dashboard.Get(r.Context(), actor, dashboardFilterFromRequest(r))
 	if err != nil {
 		s.writeServiceError(w, r, actor, "", err)

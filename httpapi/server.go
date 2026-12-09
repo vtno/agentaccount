@@ -148,7 +148,20 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /login", s.loginPage)
 	mux.HandleFunc("POST /login", s.login)
 	mux.HandleFunc("POST /logout", s.logout)
-	mux.HandleFunc("/api/v1/", s.handleAPI)
+	api := newAPIRouter("/api/v1").
+		Use(s.requireAPIAuth).
+		Mount(s.dashboardAPIRoutes).
+		Mount(s.exportAPIRoutes).
+		Mount(s.attachmentAPIRoutes).
+		Mount(s.contactsAPIRoutes).
+		Mount(s.masterDataAPIRoutes).
+		Mount(s.settingsAPIRoutes).
+		Mount(s.purchaseAPIRoutes).
+		Mount(s.salesAPIRoutes).
+		Mount(s.paymentAPIRoutes).
+		Mount(s.incomingPaymentAPIRoutes).
+		Mount(s.expenseAPIRoutes)
+	mux.Handle("/api/v1/", api)
 	web := newWebRouter(s).
 		Use(redirectRoot, s.requireWebSession, normalizeTrailingSlash, stripHeadAllow).
 		Mount(s.dashboardWebRoutes).

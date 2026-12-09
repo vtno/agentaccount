@@ -7,7 +7,8 @@ import (
 	"agentaccount/party"
 )
 
-func (s *Server) apiPurchasePDF(w http.ResponseWriter, r *http.Request, actor party.Actor, id string) {
+func (s *Server) apiPurchasePDF(w http.ResponseWriter, r *http.Request, actor party.Actor) {
+	id := r.PathValue("id")
 	document, err := s.purchasePDFs.Render(r.Context(), actor, id)
 	if err != nil {
 		s.writeServiceError(w, r, actor, id, err)

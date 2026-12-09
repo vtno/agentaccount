@@ -65,80 +65,73 @@ func attachmentListResponse(records []document.Attachment) map[string]any {
 	return map[string]any{"attachments": result, "count": len(result)}
 }
 
-func (s *Server) apiExpenseAttachments(w http.ResponseWriter, r *http.Request, actor party.Actor, expenseID string) {
-	switch r.Method {
-	case http.MethodGet:
-		records, err := s.attachments.ListExpense(r.Context(), actor, expenseID)
-		if err != nil {
-			s.writeServiceError(w, r, actor, expenseID, err)
-			return
-		}
-		writeJSON(w, http.StatusOK, attachmentListResponse(records))
-	case http.MethodPost:
-		record, err := s.uploadMultipart(w, r, document.EvidenceMaxBytes, func(filename string, content io.Reader) (document.Attachment, error) {
-			return s.attachments.UploadExpense(r.Context(), actor, expenseID, filename, content)
-		})
-		if err != nil {
-			s.writeServiceError(w, r, actor, expenseID, err)
-			return
-		}
-		writeJSON(w, http.StatusCreated, map[string]any{"attachment": fromAttachment(record)})
-	default:
-		w.Header().Set("Allow", "GET, POST")
-		writeError(w, r, http.StatusMethodNotAllowed, "method_not_allowed", "Method not allowed.", nil)
-	}
-}
-
-func (s *Server) apiPaymentAttachments(w http.ResponseWriter, r *http.Request, actor party.Actor, paymentID string, direction payment.Direction) {
-	switch r.Method {
-	case http.MethodGet:
-		records, err := s.attachments.ListPayment(r.Context(), actor, paymentID, direction)
-		if err != nil {
-			s.writeServiceError(w, r, actor, paymentID, err)
-			return
-		}
-		writeJSON(w, http.StatusOK, attachmentListResponse(records))
-	case http.MethodPost:
-		record, err := s.uploadMultipart(w, r, document.EvidenceMaxBytes, func(filename string, content io.Reader) (document.Attachment, error) {
-			return s.attachments.UploadPayment(r.Context(), actor, paymentID, direction, filename, content)
-		})
-		if err != nil {
-			s.writeServiceError(w, r, actor, paymentID, err)
-			return
-		}
-		writeJSON(w, http.StatusCreated, map[string]any{"attachment": fromAttachment(record)})
-	default:
-		w.Header().Set("Allow", "GET, POST")
-		writeError(w, r, http.StatusMethodNotAllowed, "method_not_allowed", "Method not allowed.", nil)
-	}
-}
-
-func (s *Server) apiCompanyAssets(w http.ResponseWriter, r *http.Request, actor party.Actor, remainder string) {
-	if remainder == "" || remainder == "/" {
-		if r.Method != http.MethodGet {
-			w.Header().Set("Allow", http.MethodGet)
-			writeError(w, r, http.StatusMethodNotAllowed, "method_not_allowed", "Method not allowed.", nil)
-			return
-		}
-		records, err := s.attachments.ListCompanyAssets(r.Context(), actor)
-		if err != nil {
-			s.writeServiceError(w, r, actor, "", err)
-			return
-		}
-		writeJSON(w, http.StatusOK, attachmentListResponse(records))
+func (s *Server) attachmentAPIRoutes(r *apiRouter) {
+	if s.attachments == nil {
 		return
 	}
-	parts := strings.Split(strings.Trim(remainder, "/"), "/")
-	if len(parts) != 1 || !document.ValidAssetKind(document.AssetKind(parts[0])) {
+	r.Get("/attachments/{id}", s.apiGetAttachment).
+		Get("/attachments/{id}/content", s.apiDownloadAttachment).
+		Get("/settings/company/assets", s.apiListCompanyAssets).
+		Post("/settings/company/assets/{kind}", s.apiReplaceCompanyAsset)
+}
+
+func (s *Server) apiListExpenseAttachments(w http.ResponseWriter, r *http.Request, actor party.Actor) {
+	expenseID := r.PathValue("id")
+	records, err := s.attachments.ListExpense(r.Context(), actor, expenseID)
+	if err != nil {
+		s.writeServiceError(w, r, actor, expenseID, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, attachmentListResponse(records))
+}
+
+func (s *Server) apiUploadExpenseAttachment(w http.ResponseWriter, r *http.Request, actor party.Actor) {
+	expenseID := r.PathValue("id")
+	record, err := s.uploadMultipart(w, r, document.EvidenceMaxBytes, func(filename string, content io.Reader) (document.Attachment, error) {
+		return s.attachments.UploadExpense(r.Context(), actor, expenseID, filename, content)
+	})
+	if err != nil {
+		s.writeServiceError(w, r, actor, expenseID, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"attachment": fromAttachment(record)})
+}
+
+func (s *Server) apiListPaymentAttachments(w http.ResponseWriter, r *http.Request, actor party.Actor, paymentID string, direction payment.Direction) {
+	records, err := s.attachments.ListPayment(r.Context(), actor, paymentID, direction)
+	if err != nil {
+		s.writeServiceError(w, r, actor, paymentID, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, attachmentListResponse(records))
+}
+
+func (s *Server) apiUploadPaymentAttachment(w http.ResponseWriter, r *http.Request, actor party.Actor, paymentID string, direction payment.Direction) {
+	record, err := s.uploadMultipart(w, r, document.EvidenceMaxBytes, func(filename string, content io.Reader) (document.Attachment, error) {
+		return s.attachments.UploadPayment(r.Context(), actor, paymentID, direction, filename, content)
+	})
+	if err != nil {
+		s.writeServiceError(w, r, actor, paymentID, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"attachment": fromAttachment(record)})
+}
+
+func (s *Server) apiListCompanyAssets(w http.ResponseWriter, r *http.Request, actor party.Actor) {
+	records, err := s.attachments.ListCompanyAssets(r.Context(), actor)
+	if err != nil {
+		s.writeServiceError(w, r, actor, "", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, attachmentListResponse(records))
+}
+
+func (s *Server) apiReplaceCompanyAsset(w http.ResponseWriter, r *http.Request, actor party.Actor) {
+	kind := document.AssetKind(r.PathValue("kind"))
+	if !document.ValidAssetKind(kind) {
 		writeError(w, r, http.StatusNotFound, "not_found", "Company asset not found.", nil)
 		return
 	}
-	if r.Method != http.MethodPost {
-		w.Header().Set("Allow", http.MethodPost)
-		writeError(w, r, http.StatusMethodNotAllowed, "method_not_allowed", "Method not allowed.", nil)
-		return
-	}
-	kind := document.AssetKind(parts[0])
 	record, err := s.uploadMultipart(w, r, document.AssetMaxBytes, func(filename string, content io.Reader) (document.Attachment, error) {
 		return s.attachments.ReplaceCompanyAsset(r.Context(), actor, kind, filename, content)
 	})
@@ -149,28 +142,17 @@ func (s *Server) apiCompanyAssets(w http.ResponseWriter, r *http.Request, actor 
 	writeJSON(w, http.StatusCreated, map[string]any{"attachment": fromAttachment(record)})
 }
 
-func (s *Server) apiAttachment(w http.ResponseWriter, r *http.Request, actor party.Actor, remainder string) {
-	parts := strings.Split(strings.Trim(remainder, "/"), "/")
-	if len(parts) < 1 || parts[0] == "" || len(parts) > 2 || len(parts) == 2 && parts[1] != "content" {
-		writeError(w, r, http.StatusNotFound, "not_found", "Attachment not found.", nil)
+func (s *Server) apiGetAttachment(w http.ResponseWriter, r *http.Request, actor party.Actor) {
+	record, err := s.attachments.Get(r.Context(), actor, r.PathValue("id"))
+	if err != nil {
+		s.writeServiceError(w, r, actor, "", err)
 		return
 	}
-	if r.Method != http.MethodGet {
-		w.Header().Set("Allow", http.MethodGet)
-		writeError(w, r, http.StatusMethodNotAllowed, "method_not_allowed", "Method not allowed.", nil)
-		return
-	}
-	id := parts[0]
-	if len(parts) == 1 {
-		record, err := s.attachments.Get(r.Context(), actor, id)
-		if err != nil {
-			s.writeServiceError(w, r, actor, "", err)
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"attachment": fromAttachment(record)})
-		return
-	}
-	record, file, err := s.attachments.Open(r.Context(), actor, id)
+	writeJSON(w, http.StatusOK, map[string]any{"attachment": fromAttachment(record)})
+}
+
+func (s *Server) apiDownloadAttachment(w http.ResponseWriter, r *http.Request, actor party.Actor) {
+	record, file, err := s.attachments.Open(r.Context(), actor, r.PathValue("id"))
 	if err != nil {
 		s.writeServiceError(w, r, actor, "", err)
 		return

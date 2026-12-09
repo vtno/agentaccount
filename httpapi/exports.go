@@ -5,7 +5,6 @@ import (
 	"mime"
 	"net/http"
 	"strconv"
-	"strings"
 
 	"agentaccount/accounting"
 	"agentaccount/party"
@@ -22,6 +21,19 @@ func fromExportJob(job accounting.ExportJob) exportJSON {
 		actions = append(actions, actionJSON{Action: "download", Method: http.MethodGet, Href: "/api/v1/exports/" + job.ID + "/content"})
 	}
 	return exportJSON{ExportJob: job, NextActions: actions}
+}
+
+func (s *Server) exportAPIRoutes(r *apiRouter) {
+	if s.exports == nil {
+		return
+	}
+	r.Group("/exports", func(r *apiRouter) {
+		r.Post("/preview", s.apiExportPreview).
+			Post("", s.apiExportCreate).
+			Get("/{id}", s.apiGetExport).
+			Get("/{id}/content", s.apiDownloadExport).
+			Get("/{id}/audit", s.apiExportAudit)
+	})
 }
 
 func (s *Server) apiExportPreview(w http.ResponseWriter, r *http.Request, actor party.Actor) {
@@ -55,45 +67,35 @@ func (s *Server) apiExportCreate(w http.ResponseWriter, r *http.Request, actor p
 	writeJSON(w, http.StatusCreated, map[string]any{"export": fromExportJob(job)})
 }
 
-func (s *Server) apiExport(w http.ResponseWriter, r *http.Request, actor party.Actor, remainder string) {
-	parts := strings.Split(strings.Trim(remainder, "/"), "/")
-	if len(parts) == 0 || parts[0] == "" || len(parts) > 2 || r.Method != http.MethodGet {
-		writeError(w, r, http.StatusNotFound, "not_found", "Export endpoint not found.", nil)
-		return
-	}
-	id := parts[0]
-	if len(parts) == 2 && parts[1] == "content" {
-		job, workbook, err := s.exports.Download(r.Context(), actor, id)
-		if err != nil {
-			writeExportError(w, err, job)
-			return
-		}
-		w.Header().Set("Content-Type", xlsxContentType)
-		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": job.Filename}))
-		w.Header().Set("Content-Length", strconv.Itoa(len(workbook)))
-		w.Header().Set("X-Checksum-Sha256", job.ChecksumSHA256)
-		_, _ = w.Write(workbook)
-		return
-	}
-	if len(parts) == 2 && parts[1] == "audit" {
-		events, err := s.exports.Audit(r.Context(), actor, id)
-		if err != nil {
-			writeExportError(w, err, accounting.ExportJob{})
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"audit_events": fromAudit(events)})
-		return
-	}
-	if len(parts) != 1 {
-		writeError(w, r, http.StatusNotFound, "not_found", "Export endpoint not found.", nil)
-		return
-	}
-	job, err := s.exports.Get(r.Context(), actor, id)
+func (s *Server) apiGetExport(w http.ResponseWriter, r *http.Request, actor party.Actor) {
+	job, err := s.exports.Get(r.Context(), actor, r.PathValue("id"))
 	if err != nil {
 		writeExportError(w, err, job)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"export": fromExportJob(job)})
+}
+
+func (s *Server) apiDownloadExport(w http.ResponseWriter, r *http.Request, actor party.Actor) {
+	job, workbook, err := s.exports.Download(r.Context(), actor, r.PathValue("id"))
+	if err != nil {
+		writeExportError(w, err, job)
+		return
+	}
+	w.Header().Set("Content-Type", xlsxContentType)
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": job.Filename}))
+	w.Header().Set("Content-Length", strconv.Itoa(len(workbook)))
+	w.Header().Set("X-Checksum-Sha256", job.ChecksumSHA256)
+	_, _ = w.Write(workbook)
+}
+
+func (s *Server) apiExportAudit(w http.ResponseWriter, r *http.Request, actor party.Actor) {
+	events, err := s.exports.Audit(r.Context(), actor, r.PathValue("id"))
+	if err != nil {
+		writeExportError(w, err, accounting.ExportJob{})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"audit_events": fromAudit(events)})
 }
 
 func writeExportError(w http.ResponseWriter, err error, job accounting.ExportJob) {

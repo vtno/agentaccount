@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
 
 	"agentaccount/accounting"
@@ -34,86 +33,31 @@ type errorDetail struct {
 	AllocationIndex *int   `json:"allocation_index,omitempty"`
 }
 
-func (s *Server) handleAPI(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.auth.Actor(bearerToken(r.Header.Get("Authorization")))
-	if !ok {
-		writeError(w, r, http.StatusUnauthorized, "authentication_required", "A valid bearer token is required.", nil)
+func (s *Server) expenseAPIRoutes(r *apiRouter) {
+	if s.expenses == nil {
 		return
 	}
-	actor.AgentID = strings.TrimSpace(r.Header.Get("X-Agent-ID"))
-	path := strings.TrimPrefix(r.URL.Path, "/api/v1")
-	switch {
-	case path == "/dashboard" && s.dashboard != nil:
-		s.apiDashboard(w, r, actor)
-	case path == "/expenses" && r.Method == http.MethodPost:
-		s.apiCreate(w, r, actor)
-	case path == "/expenses" && r.Method == http.MethodGet:
-		s.apiList(w, r, actor)
-	case path == "/reports/approved-expenses" && r.Method == http.MethodGet:
-		s.apiApprovedTotal(w, r, actor)
-	case path == "/exports/preview" && r.Method == http.MethodPost && s.exports != nil:
-		s.apiExportPreview(w, r, actor)
-	case path == "/exports" && r.Method == http.MethodPost && s.exports != nil:
-		s.apiExportCreate(w, r, actor)
-	case strings.HasPrefix(path, "/exports/") && s.exports != nil:
-		s.apiExport(w, r, actor, strings.TrimPrefix(path, "/exports/"))
-	case strings.HasPrefix(path, "/attachments/") && s.attachments != nil:
-		s.apiAttachment(w, r, actor, strings.TrimPrefix(path, "/attachments/"))
-	case strings.HasPrefix(path, "/settings/company/assets") && s.attachments != nil:
-		s.apiCompanyAssets(w, r, actor, strings.TrimPrefix(path, "/settings/company/assets"))
-	case path == "/contacts" && s.contacts != nil:
-		s.apiContacts(w, r, actor)
-	case path == "/items" && s.items != nil:
-		s.apiItems(w, r, actor)
-	case path == "/projects" && s.projects != nil:
-		s.apiProjects(w, r, actor)
-	case path == "/categories" && s.categories != nil:
-		s.apiCategories(w, r, actor)
-	case path == "/payment-accounts" && s.paymentAccounts != nil:
-		s.apiPaymentAccounts(w, r, actor)
-	case path == "/settings/company" && s.settings != nil:
-		s.apiSettingsCompany(w, r, actor)
-	case strings.HasPrefix(path, "/settings/numbering/") && s.settings != nil:
-		s.apiSettingsNumbering(w, r, actor, strings.TrimPrefix(path, "/settings/numbering/"))
-	case path == "/purchase-orders" && s.purchases != nil:
-		s.apiPurchaseOrders(w, r, actor)
-	case strings.HasPrefix(path, "/purchase-orders/") && s.purchases != nil:
-		s.apiPurchaseOrder(w, r, actor, strings.TrimPrefix(path, "/purchase-orders/"))
-	case path == "/receipts" && s.sales != nil:
-		s.apiCreateFiscal(w, r, actor, sales.TypeReceipt)
-	case path == "/tax-invoices" && s.sales != nil:
-		s.apiCreateFiscal(w, r, actor, sales.TypeTaxInvoice)
-	case path == "/credit-notes" && s.sales != nil:
-		s.apiCreateAdjustment(w, r, actor, sales.TypeCreditNote)
-	case path == "/debit-notes" && s.sales != nil:
-		s.apiCreateAdjustment(w, r, actor, sales.TypeDebitNote)
-	case path == "/sales" && s.sales != nil:
-		s.apiSales(w, r, actor)
-	case strings.HasPrefix(path, "/sales/") && s.sales != nil:
-		s.apiSale(w, r, actor, strings.TrimPrefix(path, "/sales/"))
-	case path == "/payments/incoming" && s.incomingPayments != nil:
-		s.apiIncomingPayments(w, r, actor)
-	case path == "/payments/incoming/preview" && s.incomingPayments != nil:
-		s.apiIncomingPaymentPreview(w, r, actor)
-	case strings.HasPrefix(path, "/payments/incoming/") && s.incomingPayments != nil:
-		s.apiIncomingPayment(w, r, actor, strings.TrimPrefix(path, "/payments/incoming/"))
-	case strings.HasPrefix(path, "/invoices/") && s.incomingPayments != nil:
-		s.apiInvoiceIncomingPayments(w, r, actor, strings.TrimPrefix(path, "/invoices/"))
-	case path == "/payments" && (s.payments != nil || s.dashboard != nil):
-		s.apiPayments(w, r, actor)
-	case path == "/payments/withholding-settlements" && s.payments != nil:
-		s.apiWithholdingSettlements(w, r, actor)
-	case strings.HasPrefix(path, "/payments/") && s.payments != nil:
-		s.apiPayment(w, r, actor, strings.TrimPrefix(path, "/payments/"))
-	case path == "/payables" && r.Method == http.MethodGet && s.payments != nil:
-		s.apiPayables(w, r, actor, false)
-	case path == "/payables/outstanding" && r.Method == http.MethodGet && s.payments != nil:
-		s.apiPayables(w, r, actor, true)
-	case strings.HasPrefix(path, "/expenses/"):
-		s.apiExpense(w, r, actor, strings.TrimPrefix(path, "/expenses/"))
-	default:
-		writeError(w, r, http.StatusNotFound, "not_found", "API endpoint not found.", nil)
-	}
+	r.Get("/reports/approved-expenses", s.apiApprovedTotal).
+		Group("/expenses", func(r *apiRouter) {
+			r.Get("", s.apiList).
+				Post("", s.apiCreate).
+				Get("/{id}", s.apiGetExpense).
+				Patch("/{id}", s.apiUpdate).
+				Get("/{id}/audit", s.apiAudit).
+				Put("/{id}/purchase-order", s.apiLinkPurchase)
+			for _, action := range []string{"submit", "approve", "reject"} {
+				r.Post("/{id}/"+action, func(w http.ResponseWriter, req *http.Request, actor party.Actor) {
+					s.apiExpenseAction(w, req, actor, action)
+				})
+			}
+			if s.payments != nil {
+				r.Get("/{id}/payments", s.apiPaymentHistory)
+			}
+			if s.attachments != nil {
+				r.Get("/{id}/attachments", s.apiListExpenseAttachments).
+					Post("/{id}/attachments", s.apiUploadExpenseAttachment)
+			}
+		})
 }
 
 func (s *Server) apiCreate(w http.ResponseWriter, r *http.Request, actor party.Actor) {
@@ -153,55 +97,18 @@ func (s *Server) apiList(w http.ResponseWriter, r *http.Request, actor party.Act
 		"page": page.Page, "page_size": page.PageSize, "total_pages": page.TotalPages, "sort": filter.Sort})
 }
 
-func (s *Server) apiExpense(w http.ResponseWriter, r *http.Request, actor party.Actor, remainder string) {
-	parts := strings.Split(strings.Trim(remainder, "/"), "/")
-	if len(parts) == 0 || parts[0] == "" {
-		writeError(w, r, http.StatusNotFound, "not_found", "Expense not found.", nil)
+func (s *Server) apiGetExpense(w http.ResponseWriter, r *http.Request, actor party.Actor) {
+	id := r.PathValue("id")
+	record, err := s.expenses.Get(r.Context(), actor, id)
+	if err != nil {
+		s.writeServiceError(w, r, actor, id, err)
 		return
 	}
-	id := parts[0]
-	if len(parts) == 1 {
-		switch r.Method {
-		case http.MethodGet:
-			record, err := s.expenses.Get(r.Context(), actor, id)
-			if err != nil {
-				s.writeServiceError(w, r, actor, id, err)
-				return
-			}
-			writeJSON(w, http.StatusOK, map[string]any{"expense": fromExpense(record, actor)})
-		case http.MethodPatch:
-			s.apiUpdate(w, r, actor, id)
-		default:
-			w.Header().Set("Allow", "GET, PATCH")
-			writeError(w, r, http.StatusMethodNotAllowed, "method_not_allowed", "Method not allowed.", nil)
-		}
-		return
-	}
-	if len(parts) == 2 && parts[1] == "attachments" && s.attachments != nil {
-		s.apiExpenseAttachments(w, r, actor, id)
-		return
-	}
-	if len(parts) == 2 && parts[1] == "audit" && r.Method == http.MethodGet {
-		s.apiAudit(w, r, actor, id)
-		return
-	}
-	if len(parts) == 2 && parts[1] == "payments" && r.Method == http.MethodGet && s.payments != nil {
-		s.apiPaymentHistory(w, r, actor, id)
-		return
-	}
-	if len(parts) == 2 && parts[1] == "purchase-order" {
-		if r.Method != http.MethodPut {
-			w.Header().Set("Allow", http.MethodPut)
-			writeError(w, r, http.StatusMethodNotAllowed, "method_not_allowed", "Method not allowed.", nil)
-			return
-		}
-		s.apiLinkPurchase(w, r, actor, id)
-		return
-	}
-	if len(parts) != 2 || r.Method != http.MethodPost {
-		writeError(w, r, http.StatusNotFound, "not_found", "API endpoint not found.", nil)
-		return
-	}
+	writeJSON(w, http.StatusOK, map[string]any{"expense": fromExpense(record, actor)})
+}
+
+func (s *Server) apiExpenseAction(w http.ResponseWriter, r *http.Request, actor party.Actor, action string) {
+	id := r.PathValue("id")
 	var input struct {
 		ExpectedVersion uint64 `json:"expected_version"`
 		Reason          string `json:"reason"`
@@ -212,16 +119,13 @@ func (s *Server) apiExpense(w http.ResponseWriter, r *http.Request, actor party.
 	}
 	var record expense.Expense
 	var err error
-	switch parts[1] {
+	switch action {
 	case "submit":
 		record, err = s.expenses.Submit(r.Context(), actor, id, input.ExpectedVersion, r.Header.Get("Idempotency-Key"))
 	case "approve":
 		record, err = s.expenses.Approve(r.Context(), actor, id, input.ExpectedVersion, r.Header.Get("Idempotency-Key"))
 	case "reject":
 		record, err = s.expenses.Reject(r.Context(), actor, id, input.ExpectedVersion, input.Reason, r.Header.Get("Idempotency-Key"))
-	default:
-		writeError(w, r, http.StatusNotFound, "not_found", "Expense action not found.", nil)
-		return
 	}
 	if err != nil {
 		s.writeServiceError(w, r, actor, id, err)
@@ -230,7 +134,8 @@ func (s *Server) apiExpense(w http.ResponseWriter, r *http.Request, actor party.
 	writeJSON(w, http.StatusOK, map[string]any{"expense": fromExpense(record, actor)})
 }
 
-func (s *Server) apiLinkPurchase(w http.ResponseWriter, r *http.Request, actor party.Actor, id string) {
+func (s *Server) apiLinkPurchase(w http.ResponseWriter, r *http.Request, actor party.Actor) {
+	id := r.PathValue("id")
 	var input struct {
 		ExpectedVersion uint64 `json:"expected_version"`
 		PurchaseOrderID string `json:"purchase_order_id"`
@@ -247,7 +152,8 @@ func (s *Server) apiLinkPurchase(w http.ResponseWriter, r *http.Request, actor p
 	writeJSON(w, http.StatusOK, map[string]any{"expense": fromExpense(record, actor)})
 }
 
-func (s *Server) apiUpdate(w http.ResponseWriter, r *http.Request, actor party.Actor, id string) {
+func (s *Server) apiUpdate(w http.ResponseWriter, r *http.Request, actor party.Actor) {
+	id := r.PathValue("id")
 	var input struct {
 		ExpectedVersion uint64 `json:"expected_version"`
 		draftJSON
@@ -268,7 +174,8 @@ func (s *Server) apiUpdate(w http.ResponseWriter, r *http.Request, actor party.A
 	s.writeServiceError(w, r, actor, id, err)
 }
 
-func (s *Server) apiAudit(w http.ResponseWriter, r *http.Request, actor party.Actor, id string) {
+func (s *Server) apiAudit(w http.ResponseWriter, r *http.Request, actor party.Actor) {
+	id := r.PathValue("id")
 	events, err := s.expenses.Audit(r.Context(), actor, id)
 	if err != nil {
 		s.writeServiceError(w, r, actor, id, err)

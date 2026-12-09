@@ -9,7 +9,8 @@ import (
 	"agentaccount/sales"
 )
 
-func (s *Server) apiSalesPDF(w http.ResponseWriter, r *http.Request, actor party.Actor, id string) {
+func (s *Server) apiSalesPDF(w http.ResponseWriter, r *http.Request, actor party.Actor) {
+	id := r.PathValue("id")
 	copy, err := salesPDFCopy(r)
 	if err != nil {
 		s.writeServiceError(w, r, actor, id, err)

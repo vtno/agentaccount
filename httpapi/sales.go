@@ -158,115 +158,107 @@ type salesDocumentJSON struct {
 	NextActions                []actionJSON               `json:"next_actions"`
 }
 
-func (s *Server) apiSales(w http.ResponseWriter, r *http.Request, actor party.Actor) {
-	switch r.Method {
-	case http.MethodPost:
-		input, err := decodeSalesDraft(r)
-		if err != nil {
-			s.writeSalesDecodeError(w, r, actor, "", err)
-			return
+func (s *Server) salesAPIRoutes(r *apiRouter) {
+	if s.sales == nil {
+		return
+	}
+	r.Post("/receipts", func(w http.ResponseWriter, req *http.Request, actor party.Actor) {
+		s.apiCreateFiscal(w, req, actor, sales.TypeReceipt)
+	}).Post("/tax-invoices", func(w http.ResponseWriter, req *http.Request, actor party.Actor) {
+		s.apiCreateFiscal(w, req, actor, sales.TypeTaxInvoice)
+	}).Post("/credit-notes", func(w http.ResponseWriter, req *http.Request, actor party.Actor) {
+		s.apiCreateAdjustment(w, req, actor, sales.TypeCreditNote)
+	}).Post("/debit-notes", func(w http.ResponseWriter, req *http.Request, actor party.Actor) {
+		s.apiCreateAdjustment(w, req, actor, sales.TypeDebitNote)
+	}).Group("/sales", func(r *apiRouter) {
+		r.Get("", s.apiListSales).
+			Post("", s.apiCreateSale).
+			Get("/{id}", s.apiGetSale).
+			Patch("/{id}", s.apiUpdateSale).
+			Get("/{id}/audit", s.apiSalesAudit)
+		for _, action := range []string{"issue", "accept", "reject", "convert", "void"} {
+			r.Post("/{id}/"+action, func(w http.ResponseWriter, req *http.Request, actor party.Actor) {
+				s.apiSalesAction(w, req, actor, req.PathValue("id"), action)
+			})
 		}
-		draft, err := toSalesDraft(input)
+		if s.salesPDFs != nil {
+			r.Get("/{id}/pdf", s.apiSalesPDF)
+		}
+	})
+}
+
+func (s *Server) apiCreateSale(w http.ResponseWriter, r *http.Request, actor party.Actor) {
+	input, err := decodeSalesDraft(r)
+	if err != nil {
+		s.writeSalesDecodeError(w, r, actor, "", err)
+		return
+	}
+	draft, err := toSalesDraft(input)
+	if err == nil {
+		var record sales.Document
+		record, err = s.sales.Create(r.Context(), actor, draft, r.Header.Get("Idempotency-Key"))
 		if err == nil {
-			var record sales.Document
-			record, err = s.sales.Create(r.Context(), actor, draft, r.Header.Get("Idempotency-Key"))
+			var result salesDocumentJSON
+			result, err = s.fromSales(r.Context(), record, actor)
 			if err == nil {
-				var result salesDocumentJSON
-				result, err = s.fromSales(r.Context(), record, actor)
-				if err == nil {
-					writeJSON(w, http.StatusCreated, map[string]any{"sales_document": result})
-					return
-				}
+				writeJSON(w, http.StatusCreated, map[string]any{"sales_document": result})
+				return
 			}
 		}
+	}
+	s.writeServiceError(w, r, actor, "", err)
+}
+
+func (s *Server) apiListSales(w http.ResponseWriter, r *http.Request, actor party.Actor) {
+	filter, err := parseSalesFilter(r)
+	if err != nil {
 		s.writeServiceError(w, r, actor, "", err)
-	case http.MethodGet:
-		filter, err := parseSalesFilter(r)
-		if err != nil {
-			s.writeServiceError(w, r, actor, "", err)
-			return
-		}
-		page, err := s.sales.List(r.Context(), actor, filter)
-		if err != nil {
-			s.writeServiceError(w, r, actor, "", err)
-			return
-		}
-		result := make([]salesDocumentJSON, len(page.Documents))
-		for i, record := range page.Documents {
-			result[i], err = s.fromSales(r.Context(), record, actor)
-			if err != nil {
-				s.writeServiceError(w, r, actor, record.ID, err)
-				return
-			}
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"sales_documents": result, "count": len(result), "total": page.Total, "page": page.Page,
-			"page_size": page.PageSize, "total_pages": page.TotalPages, "sort": filter.Sort, "totals": fromTotals(page.Totals)})
-	default:
-		w.Header().Set("Allow", "GET, POST")
-		writeError(w, r, http.StatusMethodNotAllowed, "method_not_allowed", "Method not allowed.", nil)
+		return
 	}
+	page, err := s.sales.List(r.Context(), actor, filter)
+	if err != nil {
+		s.writeServiceError(w, r, actor, "", err)
+		return
+	}
+	result := make([]salesDocumentJSON, len(page.Documents))
+	for i, record := range page.Documents {
+		result[i], err = s.fromSales(r.Context(), record, actor)
+		if err != nil {
+			s.writeServiceError(w, r, actor, record.ID, err)
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"sales_documents": result, "count": len(result), "total": page.Total, "page": page.Page,
+		"page_size": page.PageSize, "total_pages": page.TotalPages, "sort": filter.Sort, "totals": fromTotals(page.Totals)})
 }
 
-func (s *Server) apiSale(w http.ResponseWriter, r *http.Request, actor party.Actor, remainder string) {
-	parts := strings.Split(strings.Trim(remainder, "/"), "/")
-	if len(parts) == 0 || parts[0] == "" {
-		writeError(w, r, http.StatusNotFound, "not_found", "API endpoint not found.", nil)
+func (s *Server) apiGetSale(w http.ResponseWriter, r *http.Request, actor party.Actor) {
+	id := r.PathValue("id")
+	record, err := s.sales.Get(r.Context(), actor, id)
+	if err != nil {
+		s.writeServiceError(w, r, actor, id, err)
 		return
 	}
-	id := parts[0]
-	if len(parts) == 2 && parts[1] == "pdf" && s.salesPDFs != nil {
-		if r.Method != http.MethodGet {
-			w.Header().Set("Allow", http.MethodGet)
-			writeError(w, r, http.StatusMethodNotAllowed, "method_not_allowed", "Method not allowed.", nil)
-			return
-		}
-		s.apiSalesPDF(w, r, actor, id)
+	result, err := s.fromSales(r.Context(), record, actor)
+	if err != nil {
+		s.writeServiceError(w, r, actor, id, err)
 		return
 	}
-	if len(parts) == 1 {
-		switch r.Method {
-		case http.MethodGet:
-			record, err := s.sales.Get(r.Context(), actor, id)
-			if err != nil {
-				s.writeServiceError(w, r, actor, id, err)
-				return
-			}
-			result, err := s.fromSales(r.Context(), record, actor)
-			if err != nil {
-				s.writeServiceError(w, r, actor, id, err)
-				return
-			}
-			writeJSON(w, http.StatusOK, map[string]any{"sales_document": result})
-		case http.MethodPatch:
-			s.apiUpdateSale(w, r, actor, id)
-		default:
-			w.Header().Set("Allow", "GET, PATCH")
-			writeError(w, r, http.StatusMethodNotAllowed, "method_not_allowed", "Method not allowed.", nil)
-		}
-		return
-	}
-	if len(parts) == 2 && parts[1] == "audit" && r.Method == http.MethodGet {
-		events, err := s.sales.Audit(r.Context(), actor, id)
-		if err != nil {
-			s.writeServiceError(w, r, actor, id, err)
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"audit_events": fromAudit(events)})
-		return
-	}
-	if len(parts) == 2 && r.Method == http.MethodPost {
-		switch parts[1] {
-		case "issue", "accept", "reject", "convert", "void":
-			s.apiSalesAction(w, r, actor, id, parts[1])
-		default:
-			writeError(w, r, http.StatusNotFound, "not_found", "API endpoint not found.", nil)
-		}
-		return
-	}
-	writeError(w, r, http.StatusNotFound, "not_found", "API endpoint not found.", nil)
+	writeJSON(w, http.StatusOK, map[string]any{"sales_document": result})
 }
 
-func (s *Server) apiUpdateSale(w http.ResponseWriter, r *http.Request, actor party.Actor, id string) {
+func (s *Server) apiSalesAudit(w http.ResponseWriter, r *http.Request, actor party.Actor) {
+	id := r.PathValue("id")
+	events, err := s.sales.Audit(r.Context(), actor, id)
+	if err != nil {
+		s.writeServiceError(w, r, actor, id, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"audit_events": fromAudit(events)})
+}
+
+func (s *Server) apiUpdateSale(w http.ResponseWriter, r *http.Request, actor party.Actor) {
+	id := r.PathValue("id")
 	input, expectedVersion, err := decodeSalesUpdate(r)
 	if err != nil {
 		s.writeSalesDecodeError(w, r, actor, id, err)

@@ -165,16 +165,23 @@ type purchaseTotalsJSON struct {
 	totalsJSON
 }
 
-func (s *Server) apiPurchaseOrders(w http.ResponseWriter, r *http.Request, actor party.Actor) {
-	switch r.Method {
-	case http.MethodPost:
-		s.apiCreatePurchase(w, r, actor)
-	case http.MethodGet:
-		s.apiListPurchases(w, r, actor)
-	default:
-		w.Header().Set("Allow", "GET, POST")
-		writeError(w, r, http.StatusMethodNotAllowed, "method_not_allowed", "Method not allowed.", nil)
+func (s *Server) purchaseAPIRoutes(r *apiRouter) {
+	if s.purchases == nil {
+		return
 	}
+	r.Group("/purchase-orders", func(r *apiRouter) {
+		r.Get("", s.apiListPurchases).
+			Post("", s.apiCreatePurchase).
+			Get("/{id}", s.apiGetPurchase).
+			Patch("/{id}", s.apiUpdatePurchase).
+			Post("/{id}/issue", s.apiIssuePurchase).
+			Post("/{id}/close", s.apiClosePurchase).
+			Post("/{id}/void", s.apiVoidPurchase).
+			Post("/{id}/receipts", s.apiReceivePurchase)
+		if s.purchasePDFs != nil {
+			r.Get("/{id}/pdf", s.apiPurchasePDF)
+		}
+	})
 }
 
 func (s *Server) apiCreatePurchase(w http.ResponseWriter, r *http.Request, actor party.Actor) {
@@ -215,58 +222,18 @@ func (s *Server) apiListPurchases(w http.ResponseWriter, r *http.Request, actor 
 	s.writeServiceError(w, r, actor, "", err)
 }
 
-func (s *Server) apiPurchaseOrder(w http.ResponseWriter, r *http.Request, actor party.Actor, remainder string) {
-	parts := strings.Split(strings.Trim(remainder, "/"), "/")
-	if len(parts) == 0 || parts[0] == "" {
-		writeError(w, r, http.StatusNotFound, "not_found", "API endpoint not found.", nil)
+func (s *Server) apiGetPurchase(w http.ResponseWriter, r *http.Request, actor party.Actor) {
+	id := r.PathValue("id")
+	record, err := s.purchases.Get(r.Context(), actor, id)
+	if err != nil {
+		s.writeServiceError(w, r, actor, id, err)
 		return
 	}
-	id := parts[0]
-	if len(parts) == 2 && parts[1] == "pdf" && s.purchasePDFs != nil {
-		if r.Method != http.MethodGet {
-			w.Header().Set("Allow", http.MethodGet)
-			writeError(w, r, http.StatusMethodNotAllowed, "method_not_allowed", "Method not allowed.", nil)
-			return
-		}
-		s.apiPurchasePDF(w, r, actor, id)
-		return
-	}
-	if len(parts) == 1 {
-		switch r.Method {
-		case http.MethodGet:
-			record, err := s.purchases.Get(r.Context(), actor, id)
-			if err != nil {
-				s.writeServiceError(w, r, actor, id, err)
-				return
-			}
-			writeJSON(w, http.StatusOK, map[string]any{"purchase_order": fromPurchase(record, actor)})
-		case http.MethodPatch:
-			s.apiUpdatePurchase(w, r, actor, id)
-		default:
-			w.Header().Set("Allow", "GET, PATCH")
-			writeError(w, r, http.StatusMethodNotAllowed, "method_not_allowed", "Method not allowed.", nil)
-		}
-		return
-	}
-	if len(parts) == 2 && r.Method == http.MethodPost {
-		switch parts[1] {
-		case "issue":
-			s.apiIssuePurchase(w, r, actor, id)
-		case "close":
-			s.apiClosePurchase(w, r, actor, id)
-		case "void":
-			s.apiVoidPurchase(w, r, actor, id)
-		case "receipts":
-			s.apiReceivePurchase(w, r, actor, id)
-		default:
-			writeError(w, r, http.StatusNotFound, "not_found", "API endpoint not found.", nil)
-		}
-		return
-	}
-	writeError(w, r, http.StatusNotFound, "not_found", "API endpoint not found.", nil)
+	writeJSON(w, http.StatusOK, map[string]any{"purchase_order": fromPurchase(record, actor)})
 }
 
-func (s *Server) apiUpdatePurchase(w http.ResponseWriter, r *http.Request, actor party.Actor, id string) {
+func (s *Server) apiUpdatePurchase(w http.ResponseWriter, r *http.Request, actor party.Actor) {
+	id := r.PathValue("id")
 	input, expectedVersion, err := decodePurchaseUpdate(r)
 	if err != nil {
 		s.writePurchaseDecodeError(w, r, actor, id, err)
@@ -284,7 +251,8 @@ func (s *Server) apiUpdatePurchase(w http.ResponseWriter, r *http.Request, actor
 	s.writeServiceError(w, r, actor, id, err)
 }
 
-func (s *Server) apiIssuePurchase(w http.ResponseWriter, r *http.Request, actor party.Actor, id string) {
+func (s *Server) apiIssuePurchase(w http.ResponseWriter, r *http.Request, actor party.Actor) {
+	id := r.PathValue("id")
 	expectedVersion, number, reason, err := decodePurchaseIssue(r)
 	if err != nil {
 		s.writePurchaseDecodeError(w, r, actor, id, err)
@@ -298,7 +266,8 @@ func (s *Server) apiIssuePurchase(w http.ResponseWriter, r *http.Request, actor 
 	writeJSON(w, http.StatusOK, map[string]any{"purchase_order": fromPurchase(record, actor)})
 }
 
-func (s *Server) apiClosePurchase(w http.ResponseWriter, r *http.Request, actor party.Actor, id string) {
+func (s *Server) apiClosePurchase(w http.ResponseWriter, r *http.Request, actor party.Actor) {
+	id := r.PathValue("id")
 	expectedVersion, reason, err := decodePurchaseTransition(r)
 	if err != nil {
 		s.writePurchaseDecodeError(w, r, actor, id, err)
@@ -312,7 +281,8 @@ func (s *Server) apiClosePurchase(w http.ResponseWriter, r *http.Request, actor 
 	writeJSON(w, http.StatusOK, map[string]any{"purchase_order": fromPurchase(record, actor)})
 }
 
-func (s *Server) apiVoidPurchase(w http.ResponseWriter, r *http.Request, actor party.Actor, id string) {
+func (s *Server) apiVoidPurchase(w http.ResponseWriter, r *http.Request, actor party.Actor) {
+	id := r.PathValue("id")
 	expectedVersion, reason, err := decodePurchaseTransition(r)
 	if err != nil {
 		s.writePurchaseDecodeError(w, r, actor, id, err)
@@ -326,7 +296,8 @@ func (s *Server) apiVoidPurchase(w http.ResponseWriter, r *http.Request, actor p
 	writeJSON(w, http.StatusOK, map[string]any{"purchase_order": fromPurchase(record, actor)})
 }
 
-func (s *Server) apiReceivePurchase(w http.ResponseWriter, r *http.Request, actor party.Actor, id string) {
+func (s *Server) apiReceivePurchase(w http.ResponseWriter, r *http.Request, actor party.Actor) {
+	id := r.PathValue("id")
 	input, expectedVersion, err := decodePurchaseReceipt(r)
 	if err != nil {
 		s.writePurchaseDecodeError(w, r, actor, id, err)
