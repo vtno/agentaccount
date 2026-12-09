@@ -54,7 +54,7 @@ func TestWebPurchaseListFiltersTotalsPaginationAndSorting(t *testing.T) {
 	if strings.Contains(body, `data-purchase-id="`+first["id"].(string)+`"`) || strings.Contains(body, `data-purchase-id="`+second["id"].(string)+`"`) {
 		t.Fatal("first filtered page included an order from another page or filter")
 	}
-	assertBodyContains(t, page, `id="new-purchase" href="/purchases/new">New purchase</a>`)
+	assertBodyContains(t, page, `id="new-purchase" href="/purchases/new">Add purchase</a>`)
 	if strings.Contains(body, "/edit") || strings.Contains(body, `class="summary"`) || strings.Contains(body, `class="metric"`) {
 		t.Fatal("purchase list contained edit controls or overview metric cards")
 	}
@@ -184,7 +184,7 @@ func TestWebPurchaseDetailSnapshotsReceivingAndSafeAudit(t *testing.T) {
 			t.Fatalf("%q rendered %d times; audit payload may have leaked: %s", value, count, body)
 		}
 	}
-	for _, forbidden := range []string{"Internal only", "Next actions", "/edit", "/issue", "/receive", "New purchase"} {
+	for _, forbidden := range []string{"Internal only", "Next actions", "/edit", "/issue", "/receive", "Add purchase"} {
 		if strings.Contains(body, forbidden) {
 			t.Fatalf("read-only purchase detail contains %q", forbidden)
 		}
