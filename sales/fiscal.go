@@ -124,7 +124,7 @@ func newFiscal(id string, actor party.Actor, sourceInvoiceID string, documentDat
 		RoundingPolicy: source.RoundingPolicy, CreatedBy: actor.UserID, CreatedAt: now.UTC(), UpdatedAt: now.UTC(),
 	}
 	if err := record.apply(Draft{
-		Type: TypeInvoice, Customer: source.Customer, DocumentDate: documentDate, DueDate: source.DueDate,
+		Type: TypeInvoice, Customer: source.Customer, DocumentDate: documentDate,
 		ProjectID: source.ProjectID, Reference: reference, Remarks: remarks, InternalNotes: source.InternalNotes,
 		WithholdingRate: source.WithholdingRate, Lines: source.Lines,
 	}); err != nil {

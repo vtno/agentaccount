@@ -88,3 +88,50 @@ func TestTaxInvoiceRequiresApproverAndExplicitTaxDate(t *testing.T) {
 		t.Fatalf("missing tax date = %v", err)
 	}
 }
+
+func TestFiscalDocumentsAfterSourceDueDate(t *testing.T) {
+	owner := party.Actor{UserID: "owner", CompanyID: "company-1", Role: party.RoleOwner}
+	source := issuedFiscalSource(t, owner)
+	source.DocumentDate = time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	source.DueDate = time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC)
+	afterDueDate := time.Date(2026, 12, 9, 0, 0, 0, 0, time.UTC)
+	now := time.Date(2026, 12, 9, 9, 0, 0, 0, time.UTC)
+	issuer := sales.IssuerSnapshot{LegalName: "Issuer", Address: "Address", TaxID: "0105550000000", Branch: "00000", Language: "en"}
+
+	payments := []sales.PaymentSnapshot{{
+		AllocationID: "allocation-overdue", PaymentID: "payment-overdue", PaymentDate: afterDueDate,
+		Method: "bank_transfer", PaymentReference: "transfer-overdue", Cash: money.THB(10700),
+	}}
+	receipt, err := sales.NewReceipt("receipt-overdue", owner, sales.ReceiptDraft{
+		SourceInvoiceID: source.ID, AllocationIDs: []string{"allocation-overdue"}, DocumentDate: afterDueDate,
+	}, source, payments, now)
+	if err != nil {
+		t.Fatalf("NewReceipt after source due date = %v", err)
+	}
+	if !receipt.DocumentDate.Equal(afterDueDate) || !receipt.DueDate.IsZero() {
+		t.Fatalf("receipt dates = document %s, due %s", receipt.DocumentDate, receipt.DueDate)
+	}
+	if err := receipt.IssueReceipt(owner, 1, "REC-OVERDUE-1", issuer, sales.ReceiptBalanceSnapshot{}, now.Add(time.Hour)); err != nil {
+		t.Fatalf("IssueReceipt after source due date = %v", err)
+	}
+	if receipt.Status != sales.StatusIssued || !receipt.DueDate.IsZero() {
+		t.Fatalf("issued receipt = status %s, due %s", receipt.Status, receipt.DueDate)
+	}
+
+	accountant := party.Actor{UserID: "accountant", CompanyID: owner.CompanyID, Role: party.RoleApprover}
+	taxInvoice, err := sales.NewTaxInvoice("tax-overdue", accountant, sales.TaxInvoiceDraft{
+		SourceInvoiceID: source.ID, DocumentDate: afterDueDate, TaxDate: afterDueDate,
+	}, source, now)
+	if err != nil {
+		t.Fatalf("NewTaxInvoice after source due date = %v", err)
+	}
+	if !taxInvoice.DocumentDate.Equal(afterDueDate) || !taxInvoice.TaxDate.Equal(afterDueDate) || !taxInvoice.DueDate.IsZero() {
+		t.Fatalf("tax invoice dates = document %s, tax %s, due %s", taxInvoice.DocumentDate, taxInvoice.TaxDate, taxInvoice.DueDate)
+	}
+	if err := taxInvoice.Issue(owner, 1, "TAX-OVERDUE-1", issuer, now.Add(time.Hour)); err != nil {
+		t.Fatalf("Issue tax invoice after source due date = %v", err)
+	}
+	if taxInvoice.Status != sales.StatusIssued || !taxInvoice.DueDate.IsZero() {
+		t.Fatalf("issued tax invoice = status %s, due %s", taxInvoice.Status, taxInvoice.DueDate)
+	}
+}
