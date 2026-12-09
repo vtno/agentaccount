@@ -15,7 +15,7 @@ func TestRealBrowserContactsCreatePendingValidationRoleAndLink(t *testing.T) {
 	_, run := newPurchaseDraftBrowser(t)
 	run(chromedp.Navigate(server.URL+"/login"), chromedp.WaitVisible("#identity"), chromedp.SetValue("#identity", "demo-preparer"),
 		chromedp.Click("button[type=submit]"), chromedp.WaitVisible("#expense-results"))
-	run(chromedp.Click(`.nav-links a[href='/contacts']`), chromedp.WaitVisible("#contact-create-panel"), chromedp.Click("#contact-create-panel > summary"), chromedp.WaitVisible("#contact-create-form"))
+	run(chromedp.Click(`.nav-links a[href='/contacts']`), chromedp.WaitVisible("#contact-create-panel > summary"), chromedp.Click("#contact-create-panel > summary"), chromedp.WaitVisible("#contact-create-form"))
 	var key string
 	run(chromedp.Value(`#contact-create-form input[name="idempotency_key"]`, &key))
 	if key == "" {

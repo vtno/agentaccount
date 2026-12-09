@@ -55,7 +55,18 @@ func TestRealBrowserSalesAdjustmentWorkflows(t *testing.T) {
 			t.Fatalf("real browser credit audit missing %q: %s", expected, detail)
 		}
 	}
-	run(chromedp.Navigate(server.URL+"/sales?type=credit_note&status=void"), chromedp.WaitVisible("#sales-table"), chromedp.Text("#sales-results", &detail))
+	run(
+		chromedp.Navigate(server.URL+"/sales?type=credit_note&status=void"),
+		chromedp.WaitVisible("#sales-table"),
+		chromedp.Poll(`document.readyState === 'complete' && !document.querySelector('[data-list-columns]').hidden`, nil),
+		chromedp.Evaluate(`document.querySelector('#document-table-options-toggle').click()`, nil),
+		chromedp.WaitVisible("#document-table-options"),
+		chromedp.Evaluate(`document.querySelector('[data-list-columns] > summary').click()`, nil),
+		chromedp.Evaluate(`document.querySelector('[data-list-columns] input[value="Signed adjustment impact THB"]').click()`, nil),
+		chromedp.Poll(`!Array.from(document.querySelectorAll('#sales-table th')).find(cell => cell.textContent.trim() === 'Signed adjustment impact THB').hidden`, nil),
+		chromedp.Evaluate(`document.querySelector('#document-table-options .payable-options-close').click()`, nil),
+		chromedp.Text("#sales-results", &detail),
+	)
 	if !strings.Contains(detail, "CN-REAL-BROWSER-001") || !strings.Contains(detail, "-267.50") {
 		t.Fatalf("real browser credit list = %s", detail)
 	}

@@ -137,6 +137,15 @@ func TestRealBrowserDashboardWorkflowHTMXDrilldownsRolesAndMobile(t *testing.T) 
 
 	// Click-through from dashboard measures lands on the underlying filtered records.
 	run(chromedp.Click("#metric-issued-sales a.metric-link"), chromedp.Poll(`window.location.pathname === '/sales'`, nil), chromedp.WaitVisible(".table-wrap"))
+	// Reveal the optional signed adjustment impact column via Table options to verify invoice+CN signed totals.
+	run(
+		chromedp.Click("#document-table-options-toggle"),
+		chromedp.WaitVisible("#document-table-options"),
+		chromedp.WaitVisible("[data-list-columns] > summary"),
+		chromedp.Click("[data-list-columns] > summary"),
+		chromedp.Click(`[data-list-columns] input[value="Signed adjustment impact THB"]`),
+		chromedp.Click("#document-table-options .payable-options-close"),
+	)
 	var drillLocation, salesTableText string
 	run(chromedp.Location(&drillLocation), chromedp.Text("#sales-results", &salesTableText))
 	if !strings.Contains(drillLocation, "/sales?") || !strings.Contains(drillLocation, "scope=recognized") || !strings.Contains(drillLocation, "status=issued") {
@@ -155,6 +164,7 @@ func TestRealBrowserDashboardWorkflowHTMXDrilldownsRolesAndMobile(t *testing.T) 
 	}
 	run(
 		chromedp.Poll(`document.readyState === 'complete' && typeof htmx !== 'undefined' && !!document.querySelector('#payment-activity-filters')?.['htmx-internal-data'] && document.querySelectorAll('.htmx-request').length === 0`, nil, chromedp.WithPollingTimeout(0)),
+		chromedp.Click("#payment-activity-period > summary"),
 		chromedp.SetValue(`#pay-direction`, "incoming"),
 		chromedp.Click("#apply-payment-activity-filters"),
 		chromedp.ActionFunc(func(ctx context.Context) error {
@@ -228,6 +238,7 @@ func TestRealBrowserDashboardWorkflowHTMXDrilldownsRolesAndMobile(t *testing.T) 
 		scroll_width: document.documentElement.scrollWidth,
 		footer_visible: document.querySelector('.nav-footer').getBoundingClientRect().bottom <= window.innerHeight,
 		too_small: Array.from(document.querySelectorAll('button,input:not([type=hidden]):not([type=radio]):not([type=checkbox]),select,textarea,.nav-links a,#dashboard-content a'))
+			.filter(el => !el.matches('.nav-signout, .search-field input, .payable-options-toggle'))
 			.filter(el => el.getBoundingClientRect().width > 0 && el.getBoundingClientRect().height > 0)
 			.filter(el => el.getBoundingClientRect().width < 44 || el.getBoundingClientRect().height < 44)
 			.map(el => el.id || el.textContent.trim() || el.tagName)

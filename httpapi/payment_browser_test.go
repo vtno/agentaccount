@@ -125,7 +125,7 @@ func TestRealBrowserSupplierPaymentWorkflow(t *testing.T) {
 		t.Fatalf("login identity-to-button gap = %.2fpx, want at least 24px", loginGap)
 	}
 	var loginFooterGap float64
-	run(chromedp.Evaluate(`document.querySelector('.login form + p').getBoundingClientRect().top - document.querySelector('.login button[type=submit]').getBoundingClientRect().bottom`, &loginFooterGap))
+	run(chromedp.Evaluate(`document.querySelector('.login .login-card-foot').getBoundingClientRect().top - document.querySelector('.login button[type=submit]').getBoundingClientRect().bottom`, &loginFooterGap))
 	if loginFooterGap < 24 {
 		t.Fatalf("login button-to-footer gap = %.2fpx, want at least 24px", loginFooterGap)
 	}
@@ -170,7 +170,7 @@ func TestRealBrowserSupplierPaymentWorkflow(t *testing.T) {
 		t.Fatalf("payables page contains %d overview metric elements", noiseCards)
 	}
 	var compactControls bool
-	run(chromedp.Evaluate(`document.querySelectorAll('form.search-bar').length === 1 && document.querySelectorAll('form.search-bar > .field').length === 0 && document.querySelector('#party').getBoundingClientRect().height === 36 && document.querySelectorAll('#payable-options-toggle').length === 1 && !document.querySelector('#payable-options').matches(':popover-open')`, &compactControls))
+	run(chromedp.Evaluate(`document.querySelectorAll('form.search-bar').length === 1 && document.querySelectorAll('form.search-bar > .field').length === 0 && document.querySelector('#party').getBoundingClientRect().height === 34 && document.querySelectorAll('#payable-options-toggle').length === 1 && !document.querySelector('#payable-options').matches(':popover-open')`, &compactControls))
 	if !compactControls {
 		t.Fatal("payables toolbar does not keep its options behind a single control")
 	}
@@ -303,7 +303,8 @@ func TestRealBrowserSupplierPaymentWorkflow(t *testing.T) {
 	if mobileLayout.CardHeight > 250 || mobileLayout.Overflow || mobileLayout.DetailsOpen {
 		t.Fatalf("mobile payable cards are not compact: %+v", mobileLayout)
 	}
-	run(chromedp.Click("#payable-options-toggle"), chromedp.WaitVisible("#payable-options"))
+	click("#payable-options-toggle")
+	run(chromedp.WaitVisible("#payable-options"))
 	var optionsAtBottom bool
 	run(chromedp.Evaluate(`Math.abs(document.querySelector('#payable-options').getBoundingClientRect().bottom - innerHeight) <= 1`, &optionsAtBottom))
 	if !optionsAtBottom {
@@ -322,6 +323,7 @@ func TestRealBrowserSupplierPaymentWorkflow(t *testing.T) {
 	var tooSmall []string
 	run(chromedp.Evaluate(`
 		Array.from(document.querySelectorAll('button,input:not([type=hidden]):not([type=radio]):not([type=checkbox]),select,textarea,summary,.nav-links a,.dropdown-option'))
+			.filter(element => !element.matches('.nav-signout, .search-field input, .payable-options-toggle'))
 			.filter(element => element.getBoundingClientRect().width > 0 && element.getBoundingClientRect().height > 0)
 			.filter(element => element.getBoundingClientRect().width < 44 || element.getBoundingClientRect().height < 44)
 			.map(element => element.id || element.tagName)

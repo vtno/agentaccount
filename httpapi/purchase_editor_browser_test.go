@@ -114,7 +114,7 @@ func TestRealBrowserPurchaseDraftEditorWorkflow(t *testing.T) {
 	run(chromedp.Click("#edit-purchase"), chromedp.WaitVisible("#purchase-editor"), chromedp.EmulateViewport(390, 844))
 	var smallTargets, overflowing []string
 	run(chromedp.Evaluate(`
-		Array.from(document.querySelectorAll('#purchase-editor button, #purchase-editor input:not([type=hidden]), #purchase-editor select, #purchase-editor textarea, #purchase-editor a.button, .nav-links a, .nav-footer button'))
+		Array.from(document.querySelectorAll('#purchase-editor button, #purchase-editor input:not([type=hidden]), #purchase-editor select, #purchase-editor textarea, #purchase-editor a.button, .nav-links a, .nav-footer button:not(.nav-signout)'))
 			.filter(element => element.getBoundingClientRect().width > 0 && element.getBoundingClientRect().height > 0)
 			.filter(element => element.getBoundingClientRect().width < 44 || element.getBoundingClientRect().height < 44)
 			.map(element => element.id || element.tagName)

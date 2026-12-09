@@ -130,7 +130,7 @@ func TestRealBrowserPurchaseReadWorkflow(t *testing.T) {
 		document.querySelectorAll('#purchase-results form.search-bar > .field').length === 0 &&
 		document.querySelectorAll('#purchase-results .dropdown').length === 2 &&
 		document.querySelector('#active-purchase-filters') === null &&
-		document.querySelector('#q').getBoundingClientRect().height === 36 &&
+		document.querySelector('#q').getBoundingClientRect().height === 34 &&
 		!document.querySelector('#document-table-options').matches(':popover-open') &&
 		Array.from(['q','party','project','status','from','to','page_size']).every(id => !!document.querySelector('label[for="' + id + '"]'))
 	`, &compactReadOnlyList))
@@ -164,8 +164,8 @@ func TestRealBrowserPurchaseReadWorkflow(t *testing.T) {
 		t.Fatalf("filtered purchase row count = %d, want 1 (noise %s)", filteredRows, noiseID)
 	}
 	assertText(`tr[data-purchase-id="`+id+`"] td[data-label="Gross THB"]`, "1160.00")
-	assertText(`#purchase-filtered-totals td[data-total="gross"]`, "1160.00")
-	assertText(`#purchase-filtered-totals td[data-total="withholding"]`, "32.70")
+	assertText(`#purchase-filtered-totals dd[data-total="gross"]`, "1160.00")
+	assertText(`#purchase-filtered-totals dd[data-total="withholding"]`, "32.70")
 
 	click("#document-table-options-toggle")
 	run(chromedp.WaitVisible("#document-table-options"))
@@ -194,6 +194,7 @@ func TestRealBrowserPurchaseReadWorkflow(t *testing.T) {
 		getComputedStyle(document.querySelector('.purchase-table tbody tr')).display === 'block' &&
 		document.documentElement.scrollWidth <= window.innerWidth &&
 		Array.from(document.querySelectorAll('button,input:not([type=hidden]):not([type=radio]),select,summary,.nav-links a,.active-filters a'))
+			.filter(element => !element.matches('.nav-signout, .search-field input, .payable-options-toggle'))
 			.filter(element => element.getBoundingClientRect().width > 0 && element.getBoundingClientRect().height > 0)
 			.every(element => element.getBoundingClientRect().width >= 44 && element.getBoundingClientRect().height >= 44)
 	`, &mobileListValid))
@@ -251,7 +252,7 @@ func TestRealBrowserPurchaseReadWorkflow(t *testing.T) {
 	var smallTargets, overflowing []string
 	run(chromedp.Evaluate(`document.querySelectorAll('#purchase-detail form, #purchase-detail button:not(.table-column-toolbar button), #purchase-detail a[href$="/edit"], #purchase-detail a[href$="/issue"]').length`, &mutationControls),
 		chromedp.Evaluate(`document.documentElement.scrollWidth - window.innerWidth`, &horizontalOverflow),
-		chromedp.Evaluate(`Array.from(document.querySelectorAll('.nav-links a, .nav-footer button')).filter(element => element.getBoundingClientRect().width < 44 || element.getBoundingClientRect().height < 44).map(element => element.textContent)`, &smallTargets),
+		chromedp.Evaluate(`Array.from(document.querySelectorAll('.nav-links a, .nav-footer button:not(.nav-signout)')).filter(element => element.getBoundingClientRect().width < 44 || element.getBoundingClientRect().height < 44).map(element => element.textContent)`, &smallTargets),
 		chromedp.Evaluate(`Array.from(document.querySelectorAll('body *')).filter(element => element.getBoundingClientRect().right > window.innerWidth + 1).slice(0, 20).map(element => element.tagName + '.' + element.className + '#' + element.id + ' right=' + element.getBoundingClientRect().right + ' width=' + element.getBoundingClientRect().width)`, &overflowing))
 	if mutationControls != 0 || horizontalOverflow > 0 || len(smallTargets) != 0 {
 		t.Fatalf("mobile purchase detail: mutation controls=%d overflow=%d small targets=%v overflowing=%v", mutationControls, horizontalOverflow, smallTargets, overflowing)

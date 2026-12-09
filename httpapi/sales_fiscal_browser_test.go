@@ -21,7 +21,7 @@ func TestRealBrowserFiscalDocumentWorkflows(t *testing.T) {
 		chromedp.Click("button[type=submit]"), chromedp.WaitVisible("#expense-results"), chromedp.Navigate(server.URL+"/sales/"+invoiceID), chromedp.WaitVisible("#new-receipt-link"))
 	run(chromedp.Click("#new-receipt-link"), chromedp.WaitVisible("#fiscal-editor"), chromedp.WaitVisible(`[data-receipt-allocation-id="`+allocation["id"].(string)+`"]`),
 		chromedp.Evaluate(`document.querySelector('#allocation_0').click()`, nil), chromedp.Poll(`document.querySelector('#allocation_0').checked === true`, nil))
-	run(chromedp.SetValue("#reference", "BROWSER-RECEIPT-001"), chromedp.Evaluate(`document.querySelector('#fiscal-editor').requestSubmit(document.querySelector('#save-fiscal'))`, nil), chromedp.WaitVisible("#sales-detail .status-draft"))
+	run(chromedp.SetValue("#document_date", "2026-11-15"), chromedp.SetValue("#reference", "BROWSER-RECEIPT-001"), chromedp.Evaluate(`document.querySelector('#fiscal-editor').requestSubmit(document.querySelector('#save-fiscal'))`, nil), chromedp.WaitVisible("#sales-detail .status-draft"))
 	assertPurchaseDraftBrowserText(t, run, "#receipt-received-cash", "100.00")
 	var detail string
 	run(chromedp.Text("#sales-detail", &detail))
@@ -40,7 +40,7 @@ func TestRealBrowserFiscalDocumentWorkflows(t *testing.T) {
 	}
 
 	run(chromedp.Navigate(server.URL+"/sales/"+invoiceID), chromedp.WaitVisible("#new-tax-invoice-link"), chromedp.Click("#new-tax-invoice-link"),
-		chromedp.WaitVisible("#fiscal-editor"), chromedp.SetValue("#tax_date", "2026-11-15"), chromedp.SetValue("#reference", "BROWSER-TAX-001"),
+		chromedp.WaitVisible("#fiscal-editor"), chromedp.SetValue("#document_date", "2026-11-15"), chromedp.SetValue("#tax_date", "2026-11-15"), chromedp.SetValue("#reference", "BROWSER-TAX-001"),
 		chromedp.Evaluate(`document.querySelector('#fiscal-editor').requestSubmit(document.querySelector('#save-fiscal'))`, nil), chromedp.WaitVisible("#sales-detail .status-draft"))
 	run(chromedp.Text("#sales-detail", &detail))
 	for _, expected := range []string{"BROWSER-TAX-001", "2026-11-15", "user-owner", "sales.create_tax_invoice"} {

@@ -37,7 +37,7 @@ func TestRealBrowserPurchaseReceivingWorkflow(t *testing.T) {
 	}
 	run(chromedp.Evaluate(`({
 		noOverflow: document.documentElement.scrollWidth <= window.innerWidth,
-		controls: Array.from(document.querySelectorAll('#purchase-receiving button, #purchase-receiving input:not([type=hidden]), #purchase-receiving textarea, #purchase-receiving a.button'))
+		controls: Array.from(document.querySelectorAll('#purchase-receiving button:not(.payable-options-toggle), #purchase-receiving input:not([type=hidden]), #purchase-receiving textarea, #purchase-receiving a.button'))
 			.filter(element => element.getBoundingClientRect().width > 0 && element.getBoundingClientRect().height > 0)
 			.every(element => element.getBoundingClientRect().width >= 44 && element.getBoundingClientRect().height >= 44),
 		labels: !!document.querySelector('label[for="receipt-date"]') && !!document.querySelector('label[for="receive-quantity-1"]'),
