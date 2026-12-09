@@ -72,13 +72,6 @@ func (s *Server) dashboardWebRoutes(r *webRouter) {
 		return
 	}
 	r.Get("/overview", s.webDashboard).
-		Get("/dashboard", func(w http.ResponseWriter, req *http.Request, _ session) {
-			target := "/overview"
-			if req.URL.RawQuery != "" {
-				target += "?" + req.URL.RawQuery
-			}
-			http.Redirect(w, req, target, http.StatusSeeOther)
-		}).
 		Get("/payments", s.webPayments)
 }
 
