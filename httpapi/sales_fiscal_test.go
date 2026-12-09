@@ -200,3 +200,52 @@ func TestHTTPTaxInvoiceLifecyclePermissionsAndValidation(t *testing.T) {
 		t.Fatalf("receipt collection GET = %d", response.Code)
 	}
 }
+
+func TestHTTPFiscalDocumentsAfterOverdueInvoiceDueDate(t *testing.T) {
+	handler := testServer(t)
+	invoice := issueSalesActionFixture(t, handler, "fiscal-overdue-http", "invoice")
+	invoiceID := invoice["id"].(string)
+	if invoice["due_date"] != "2026-11-30" {
+		t.Fatalf("unexpected fixture due_date = %v", invoice["due_date"])
+	}
+	_, allocation := fiscalPaymentFixture(t, handler, invoiceID, "fiscal-overdue-payment", "100.00")
+	allocationID := allocation["id"].(string)
+
+	receiptBody := fmt.Sprintf(`{"source_invoice_id":%q,"allocation_ids":[%q],"document_date":"2026-12-09","reference":"RC-OVERDUE","remarks":"Paid after due date"}`, invoiceID, allocationID)
+	response, body := apiRequest(t, handler, http.MethodPost, "/api/v1/receipts", "preparer-token", "fiscal-overdue-receipt-create", receiptBody)
+	if response.Code != http.StatusCreated {
+		t.Fatalf("create overdue receipt = %d %s", response.Code, response.Body.String())
+	}
+	receipt := salesFrom(t, body)
+	if receipt["document_date"] != "2026-12-09" || receipt["due_date"] != "" {
+		t.Fatalf("overdue receipt dates = document %v, due %v", receipt["document_date"], receipt["due_date"])
+	}
+	receiptID := receipt["id"].(string)
+	response, body = apiRequest(t, handler, http.MethodPost, "/api/v1/sales/"+receiptID+"/issue", "preparer-token", "fiscal-overdue-receipt-issue", `{"expected_version":1,"number":"RC-OVERDUE-001"}`)
+	if response.Code != http.StatusOK {
+		t.Fatalf("issue overdue receipt = %d %s", response.Code, response.Body.String())
+	}
+	issuedReceipt := salesFrom(t, body)
+	if issuedReceipt["status"] != "issued" || issuedReceipt["document_date"] != "2026-12-09" || issuedReceipt["due_date"] != "" {
+		t.Fatalf("issued overdue receipt = %+v", issuedReceipt)
+	}
+
+	taxInvoiceBody := fmt.Sprintf(`{"source_invoice_id":%q,"document_date":"2026-12-09","tax_date":"2026-12-09","reference":"TX-OVERDUE","remarks":"Tax invoice after due date"}`, invoiceID)
+	response, body = apiRequest(t, handler, http.MethodPost, "/api/v1/tax-invoices", "approver-token", "fiscal-overdue-tax-create", taxInvoiceBody)
+	if response.Code != http.StatusCreated {
+		t.Fatalf("create overdue tax invoice = %d %s", response.Code, response.Body.String())
+	}
+	taxInvoice := salesFrom(t, body)
+	if taxInvoice["document_date"] != "2026-12-09" || taxInvoice["tax_date"] != "2026-12-09" || taxInvoice["due_date"] != "" {
+		t.Fatalf("overdue tax invoice dates = document %v, tax %v, due %v", taxInvoice["document_date"], taxInvoice["tax_date"], taxInvoice["due_date"])
+	}
+	taxInvoiceID := taxInvoice["id"].(string)
+	response, body = apiRequest(t, handler, http.MethodPost, "/api/v1/sales/"+taxInvoiceID+"/issue", "preparer-token", "fiscal-overdue-tax-issue", `{"expected_version":1,"number":"TX-OVERDUE-001"}`)
+	if response.Code != http.StatusOK {
+		t.Fatalf("issue overdue tax invoice = %d %s", response.Code, response.Body.String())
+	}
+	issuedTaxInvoice := salesFrom(t, body)
+	if issuedTaxInvoice["status"] != "issued" || issuedTaxInvoice["document_date"] != "2026-12-09" || issuedTaxInvoice["tax_date"] != "2026-12-09" || issuedTaxInvoice["due_date"] != "" {
+		t.Fatalf("issued overdue tax invoice = %+v", issuedTaxInvoice)
+	}
+}
