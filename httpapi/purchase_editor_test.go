@@ -14,7 +14,7 @@ func TestWebPurchaseEditorCreatePreviewLineChangesUpdateAndReplay(t *testing.T) 
 	handler := testServer(t)
 	cookie := loginWeb(t, handler, "demo-preparer")
 	list := webRequest(t, handler, http.MethodGet, "/purchases", cookie, nil)
-	assertBodyContains(t, list, `id="new-purchase" href="/purchases/new">New purchase</a>`)
+	assertBodyContains(t, list, `id="new-purchase" href="/purchases/new">Add purchase</a>`)
 
 	page := webRequest(t, handler, http.MethodGet, "/purchases/new", cookie, nil)
 	if page.Code != http.StatusOK || page.Header().Get("Cache-Control") != "no-store, max-age=0" {
@@ -393,7 +393,7 @@ func TestWebPurchaseEditorPermissionsCompanyIsolationCSRFAndControls(t *testing.
 	approver := loginWeb(t, handler, "demo-approver")
 	approverList := webRequest(t, handler, http.MethodGet, "/purchases", approver, nil)
 	if strings.Contains(approverList.Body.String(), `id="new-purchase"`) {
-		t.Fatal("approver saw New purchase")
+		t.Fatal("approver saw Add purchase")
 	}
 	if response := webRequest(t, handler, http.MethodGet, "/purchases/new", approver, nil); response.Code != http.StatusForbidden {
 		t.Fatalf("approver new = %d", response.Code)
