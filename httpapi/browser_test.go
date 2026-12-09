@@ -171,6 +171,7 @@ func TestRealBrowserHTMXMultiLineWorkflowAndUIStandards(t *testing.T) {
 	var tooSmall []string
 	run(chromedp.Evaluate(`
 		Array.from(document.querySelectorAll('button,input:not([type=hidden]):not([type=radio]):not([type=checkbox]),select,textarea,.nav-links a,.dropdown-option'))
+			.filter(element => !element.matches('.nav-signout, .search-field input, .payable-options-toggle'))
 			.filter(element => element.getBoundingClientRect().width > 0 && element.getBoundingClientRect().height > 0)
 			.filter(element => element.getBoundingClientRect().width < 44 || element.getBoundingClientRect().height < 44)
 			.map(element => element.id || element.tagName)

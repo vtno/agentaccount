@@ -59,6 +59,7 @@ func TestRealBrowserDesktopNoMetricOrTableClipping(t *testing.T) {
 		chromedp.WaitVisible("#dashboard-content"),
 		chromedp.WaitVisible("#dashboard-trend"),
 		chromedp.WaitVisible("#queue-exports"),
+		chromedp.Evaluate(`document.querySelectorAll('details.dashboard-queue').forEach(d => { d.open = true; })`, nil),
 	)
 	var overviewOverflow []string
 	run(chromedp.Evaluate(`

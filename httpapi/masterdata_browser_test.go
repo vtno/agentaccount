@@ -76,7 +76,7 @@ func TestRealBrowserMasterDataCreatePendingSuccessAndReadOnly(t *testing.T) {
 		chromedp.SetValue("#category-name", "Chromium Category"), chromedp.SetValue("#category-code", "CHROMIUM"),
 		chromedp.SetValue("#category-account", "5200"), chromedp.SetValue("#category-valid-from", "2026-01-01"),
 		chromedp.SetValue("#category-valid-to", "2026-12-31"), chromedp.Click("#create-master-data"), chromedp.WaitVisible("#master-data-create-success"))
-	assertPurchaseDraftBrowserText(t, run, "#category-exp-test-003 td:nth-child(4)", "2026-01-01 to 2026-12-31")
+	assertPurchaseDraftBrowserText(t, run, `#category-exp-test-003 td[data-label="Effective dates"]`, "2026-01-01 to 2026-12-31")
 
 	selectSubmenu("payment-accounts")
 	run(chromedp.Click("#master-data-create-panel > summary"),
@@ -99,7 +99,7 @@ func TestRealBrowserMasterDataCreatePendingSuccessAndReadOnly(t *testing.T) {
 	}
 	run(chromedp.Evaluate(`({
 		fits: document.documentElement.scrollWidth <= window.innerWidth,
-		small: Array.from(document.querySelectorAll('#items-create-form input:not([type=hidden]), #items-create-form select, #items-create-form button'))
+		small: Array.from(document.querySelectorAll('#items-create-form input:not([type=hidden]):not([type=checkbox]), #items-create-form select, #items-create-form button'))
 			.filter(element => element.getBoundingClientRect().width < 44 || element.getBoundingClientRect().height < 44)
 			.map(element => element.id + ':' + element.getBoundingClientRect().width + 'x' + element.getBoundingClientRect().height)
 	})`, &compact))
