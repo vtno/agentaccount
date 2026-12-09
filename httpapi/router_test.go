@@ -301,11 +301,13 @@ func TestAPIRouterAuthErrorsPathValueAndHead(t *testing.T) {
 			})
 		})
 
-	// Missing bearer token returns JSON 401 authentication_required.
-	unauth := httptest.NewRecorder()
-	router.ServeHTTP(unauth, httptest.NewRequest(http.MethodGet, "/api/v1/widgets", nil))
-	if unauth.Code != http.StatusUnauthorized || decodeErrorJSON(t, unauth)["code"] != "authentication_required" {
-		t.Fatalf("unauth = %d %s", unauth.Code, unauth.Body.String())
+	// Missing bearer token returns JSON 401 authentication_required (including on unknown paths).
+	for _, path := range []string{"/api/v1/widgets", "/api/v1/nope"} {
+		unauth := httptest.NewRecorder()
+		router.ServeHTTP(unauth, httptest.NewRequest(http.MethodGet, path, nil))
+		if unauth.Code != http.StatusUnauthorized || decodeErrorJSON(t, unauth)["code"] != "authentication_required" {
+			t.Fatalf("unauth GET %s = %d %s", path, unauth.Code, unauth.Body.String())
+		}
 	}
 
 	// Valid bearer token forwards actor and trimmed X-Agent-ID.
@@ -335,17 +337,19 @@ func TestAPIRouterAuthErrorsPathValueAndHead(t *testing.T) {
 		}
 	}
 
-	// Unknown path returns JSON 404 not_found.
-	notFoundReq := httptest.NewRequest(http.MethodGet, "/api/v1/unknown/path", nil)
-	notFoundReq.Header.Set("Authorization", "Bearer valid-token")
-	notFoundResp := httptest.NewRecorder()
-	router.ServeHTTP(notFoundResp, notFoundReq)
-	if notFoundResp.Code != http.StatusNotFound {
-		t.Fatalf("unknown path = %d %s", notFoundResp.Code, notFoundResp.Body.String())
-	}
-	errObj := decodeErrorJSON(t, notFoundResp)
-	if errObj["code"] != "not_found" || errObj["message"] != "API endpoint not found." {
-		t.Fatalf("unknown path error = %+v", errObj)
+	// Unknown paths and trailing-slash API paths return JSON 404 not_found.
+	for _, path := range []string{"/api/v1/unknown/path", "/api/v1/widgets/"} {
+		notFoundReq := httptest.NewRequest(http.MethodGet, path, nil)
+		notFoundReq.Header.Set("Authorization", "Bearer valid-token")
+		notFoundResp := httptest.NewRecorder()
+		router.ServeHTTP(notFoundResp, notFoundReq)
+		if notFoundResp.Code != http.StatusNotFound {
+			t.Fatalf("GET %s = %d %s", path, notFoundResp.Code, notFoundResp.Body.String())
+		}
+		errObj := decodeErrorJSON(t, notFoundResp)
+		if errObj["code"] != "not_found" || errObj["message"] != "API endpoint not found." {
+			t.Fatalf("GET %s error = %+v", path, errObj)
+		}
 	}
 
 	// Wrong method returns JSON 405 method_not_allowed with Allow omitting HEAD.
@@ -388,6 +392,7 @@ func TestAPIRouterGroupUseAndSubrouterIsolation(t *testing.T) {
 		}
 	}
 
+	subHeadCalled := false
 	router := newAPIRouter("/api/v1").
 		Use(record("root")).
 		Group("/payments", func(r *apiRouter) {
@@ -400,12 +405,17 @@ func TestAPIRouterGroupUseAndSubrouterIsolation(t *testing.T) {
 		Subrouter("/payments/incoming", func(r *apiRouter) {
 			r.Use(record("incoming")).
 				Get("/{id}", func(w http.ResponseWriter, req *http.Request, _ party.Actor) {
+					subHeadCalled = true
 					trace = append(trace, "in-get:"+req.PathValue("id"))
 					w.WriteHeader(http.StatusOK)
 				}).
 				Get("/{id}/attachments", func(w http.ResponseWriter, req *http.Request, _ party.Actor) {
+					subHeadCalled = true
 					trace = append(trace, "in-attach:"+req.PathValue("id"))
 					w.WriteHeader(http.StatusOK)
+				}).
+				Post("/{id}/attachments", func(w http.ResponseWriter, _ *http.Request, _ party.Actor) {
+					w.WriteHeader(http.StatusCreated)
 				})
 		})
 
@@ -421,6 +431,51 @@ func TestAPIRouterGroupUseAndSubrouterIsolation(t *testing.T) {
 		router.ServeHTTP(resp, httptest.NewRequest(http.MethodGet, tc.path, nil))
 		if resp.Code != http.StatusOK || strings.Join(trace, ">") != tc.want {
 			t.Fatalf("GET %s = %d trace=%q, want %q", tc.path, resp.Code, strings.Join(trace, ">"), tc.want)
+		}
+	}
+
+	// Unknown sub-path inside a Subrouter returns JSON 404 not_found.
+	subNotFound := httptest.NewRecorder()
+	router.ServeHTTP(subNotFound, httptest.NewRequest(http.MethodGet, "/api/v1/payments/incoming/in-1/unknown", nil))
+	if subNotFound.Code != http.StatusNotFound || decodeErrorJSON(t, subNotFound)["code"] != "not_found" {
+		t.Fatalf("subrouter unknown path = %d %s", subNotFound.Code, subNotFound.Body.String())
+	}
+
+	// Wrong HTTP method inside a Subrouter returns JSON 405 method_not_allowed with Allow omitting HEAD.
+	for _, tc := range []struct {
+		method, path, wantAllow string
+	}{
+		{http.MethodPost, "/api/v1/payments/incoming/in-1", "GET"},
+		{http.MethodDelete, "/api/v1/payments/incoming/in-1/attachments", "GET, POST"},
+	} {
+		resp := httptest.NewRecorder()
+		router.ServeHTTP(resp, httptest.NewRequest(tc.method, tc.path, nil))
+		if resp.Code != http.StatusMethodNotAllowed || resp.Header().Get("Allow") != tc.wantAllow {
+			t.Fatalf("%s %s = %d Allow=%q %s", tc.method, tc.path, resp.Code, resp.Header().Get("Allow"), resp.Body.String())
+		}
+		if decodeErrorJSON(t, resp)["code"] != "method_not_allowed" {
+			t.Fatalf("%s %s error = %s", tc.method, tc.path, resp.Body.String())
+		}
+	}
+
+	// HEAD on GET routes inside a Subrouter returns JSON 405 with Allow omitting HEAD and never invokes the handler.
+	for _, tc := range []struct {
+		path, wantAllow string
+	}{
+		{"/api/v1/payments/incoming/in-1", "GET"},
+		{"/api/v1/payments/incoming/in-1/attachments", "GET, POST"},
+	} {
+		subHeadCalled = false
+		resp := httptest.NewRecorder()
+		router.ServeHTTP(resp, httptest.NewRequest(http.MethodHead, tc.path, nil))
+		if resp.Code != http.StatusMethodNotAllowed || resp.Header().Get("Allow") != tc.wantAllow {
+			t.Fatalf("HEAD %s = %d Allow=%q %s", tc.path, resp.Code, resp.Header().Get("Allow"), resp.Body.String())
+		}
+		if subHeadCalled {
+			t.Fatalf("HEAD %s invoked GET handler", tc.path)
+		}
+		if decodeErrorJSON(t, resp)["code"] != "method_not_allowed" {
+			t.Fatalf("HEAD %s error = %s", tc.path, resp.Body.String())
 		}
 	}
 }
