@@ -371,10 +371,6 @@ func TestWebDashboardRenderingFiltersClickThroughsAndRedirect(t *testing.T) {
 	}
 
 	owner := loginWeb(t, handler, "demo-owner")
-	redir := webRequest(t, handler, http.MethodGet, "/dashboard?from=2026-11-01&to=2026-11-15", owner, nil)
-	if redir.Code != http.StatusSeeOther || redir.Header().Get("Location") != "/overview?from=2026-11-01&to=2026-11-15" {
-		t.Fatalf("/dashboard redirect = %d %q", redir.Code, redir.Header().Get("Location"))
-	}
 
 	page := webRequest(t, handler, http.MethodGet, "/overview?from=2026-11-01&to=2026-11-30", owner, nil)
 	if page.Code != http.StatusOK {

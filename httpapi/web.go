@@ -427,7 +427,7 @@ func (s *Server) webError(w http.ResponseWriter, r *http.Request, current sessio
 		status = http.StatusRequestEntityTooLarge
 	}
 	section := ""
-	if strings.HasPrefix(r.URL.Path, "/overview") || strings.HasPrefix(r.URL.Path, "/dashboard") {
+	if strings.HasPrefix(r.URL.Path, "/overview") {
 		section = "overview"
 	}
 	if strings.HasPrefix(r.URL.Path, "/payments") {
