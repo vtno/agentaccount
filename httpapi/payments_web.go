@@ -72,6 +72,45 @@ type paymentHistoryPage struct {
 	Payable  *payableJSON
 }
 
+func (s *Server) paymentWebRoutes(r *webRouter) {
+	if s.payments != nil {
+		r.Get("/payables", func(w http.ResponseWriter, req *http.Request, current session) {
+			s.webPayables(w, req, current, false)
+		}).Get("/payables/outstanding", func(w http.ResponseWriter, req *http.Request, current session) {
+			s.webPayables(w, req, current, true)
+		}).Group("/payments", func(r *webRouter) {
+			r.Get("/new", s.webPaymentNew).
+				Post("", s.webPaymentCreate).
+				Post("/preview", s.webPaymentPreview).
+				Post("/allocations/add", s.webPaymentAllocationAdd).
+				Post("/allocations/remove", s.webPaymentAllocationRemove).
+				Get("/{id}", s.webPaymentDetail).
+				Post("/{id}/reverse", s.webPaymentReverse)
+			if s.attachments != nil {
+				r.PostMultipart("/{id}/attachments", document.EvidenceMaxBytes+(64<<10), func(w http.ResponseWriter, req *http.Request, current session) {
+					s.webPaymentAttachmentUpload(w, req, current, req.PathValue("id"), payment.DirectionOutgoing)
+				})
+			}
+		})
+	}
+	if s.incomingPayments != nil {
+		r.Group("/payments/incoming", func(r *webRouter) {
+			r.Get("/new", s.webIncomingPaymentNew).
+				Post("", s.webIncomingPaymentCreate).
+				Post("/preview", s.webIncomingPaymentPreview).
+				Post("/allocations/add", s.webIncomingPaymentAllocationAdd).
+				Post("/allocations/remove", s.webIncomingPaymentAllocationRemove).
+				Get("/{id}", s.webIncomingPaymentDetail).
+				Post("/{id}/reverse", s.webIncomingPaymentReverse)
+			if s.attachments != nil {
+				r.PostMultipart("/{id}/attachments", document.EvidenceMaxBytes+(64<<10), func(w http.ResponseWriter, req *http.Request, current session) {
+					s.webPaymentAttachmentUpload(w, req, current, req.PathValue("id"), payment.DirectionIncoming)
+				})
+			}
+		})
+	}
+}
+
 func (s *Server) webPayables(w http.ResponseWriter, r *http.Request, current session, outstandingOnly bool) {
 	filter, err := parsePayableFilter(r)
 	if err != nil {
@@ -276,35 +315,12 @@ func (s *Server) renderPaymentForm(w http.ResponseWriter, r *http.Request, statu
 	s.render(w, status, templateName, data)
 }
 
-func (s *Server) webPayment(w http.ResponseWriter, r *http.Request, current session, remainder string) {
-	parts := strings.Split(strings.Trim(remainder, "/"), "/")
-	if len(parts) == 2 && parts[0] != "" && parts[1] == "attachments" && s.attachments != nil {
-		if r.Method != http.MethodPost {
-			w.Header().Set("Allow", http.MethodPost)
-			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
-		s.webPaymentAttachmentUpload(w, r, current, parts[0], payment.DirectionOutgoing)
-		return
-	}
-	if len(parts) != 1 && !(len(parts) == 2 && parts[1] == "reverse" && r.Method == http.MethodPost) {
-		http.NotFound(w, r)
-		return
-	}
-	id := parts[0]
-	if id == "" {
-		http.NotFound(w, r)
-		return
-	}
-	if len(parts) == 1 && r.Method == http.MethodGet {
-		s.renderPaymentDetail(w, r, http.StatusOK, current, id, "", nil)
-		return
-	}
-	if len(parts) == 1 {
-		w.Header().Set("Allow", http.MethodGet)
-		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
+func (s *Server) webPaymentDetail(w http.ResponseWriter, r *http.Request, current session) {
+	s.renderPaymentDetail(w, r, http.StatusOK, current, r.PathValue("id"), "", nil)
+}
+
+func (s *Server) webPaymentReverse(w http.ResponseWriter, r *http.Request, current session) {
+	id := r.PathValue("id")
 	if !current.actor.CanPay() {
 		http.Error(w, "An approver or owner role is required to reverse supplier payments.", http.StatusForbidden)
 		return

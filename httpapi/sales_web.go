@@ -79,6 +79,77 @@ type salesActionPage struct {
 	Key              string
 }
 
+func (s *Server) salesWebRoutes(r *webRouter) {
+	if s.sales == nil {
+		return
+	}
+	r.Get("/receipts/new", func(w http.ResponseWriter, req *http.Request, current session) {
+		s.webFiscalNew(w, req, current, sales.TypeReceipt)
+	}).Post("/receipts", func(w http.ResponseWriter, req *http.Request, current session) {
+		s.webFiscalCreate(w, req, current, sales.TypeReceipt)
+	}).Get("/tax-invoices/new", func(w http.ResponseWriter, req *http.Request, current session) {
+		s.webFiscalNew(w, req, current, sales.TypeTaxInvoice)
+	}).Post("/tax-invoices", func(w http.ResponseWriter, req *http.Request, current session) {
+		s.webFiscalCreate(w, req, current, sales.TypeTaxInvoice)
+	})
+	for _, adjustment := range []struct {
+		prefix  string
+		docType sales.Type
+	}{
+		{"/credit-notes", sales.TypeCreditNote},
+		{"/debit-notes", sales.TypeDebitNote},
+	} {
+		r.Group(adjustment.prefix, func(r *webRouter) {
+			r.Get("/new", func(w http.ResponseWriter, req *http.Request, current session) {
+				s.webAdjustmentNew(w, req, current, adjustment.docType)
+			}).Post("", func(w http.ResponseWriter, req *http.Request, current session) {
+				s.webAdjustmentCreate(w, req, current, adjustment.docType)
+			}).Post("/source", func(w http.ResponseWriter, req *http.Request, current session) {
+				s.webAdjustmentSource(w, req, current, adjustment.docType)
+			}).Post("/preview", func(w http.ResponseWriter, req *http.Request, current session) {
+				s.webAdjustmentPreview(w, req, current, adjustment.docType)
+			}).Post("/lines/add", func(w http.ResponseWriter, req *http.Request, current session) {
+				s.webAdjustmentLineChange(w, req, current, adjustment.docType, false)
+			}).Post("/lines/remove", func(w http.ResponseWriter, req *http.Request, current session) {
+				s.webAdjustmentLineChange(w, req, current, adjustment.docType, true)
+			})
+		})
+	}
+	r.Group("/sales", func(r *webRouter) {
+		r.Get("", s.webSales).
+			Get("/new", s.webSaleNew).
+			Post("", s.webSaleCreate).
+			Post("/preview", s.webSalePreview).
+			Post("/customer/select", s.webSaleCustomerSelect).
+			Post("/lines/add", s.webSaleAddLine).
+			Post("/lines/remove", s.webSaleRemoveLine).
+			Get("/{id}", s.webSaleDetail).
+			Get("/{id}/edit", func(w http.ResponseWriter, req *http.Request, current session) {
+				s.webSaleEdit(w, req, current, req.PathValue("id"))
+			}).
+			Post("/{id}/edit", func(w http.ResponseWriter, req *http.Request, current session) {
+				s.webSaleUpdate(w, req, current, req.PathValue("id"))
+			})
+		if s.salesPDFs != nil {
+			r.Get("/{id}/pdf", func(w http.ResponseWriter, req *http.Request, current session) {
+				s.webSalesPDF(w, req, current, req.PathValue("id"))
+			})
+		}
+		if s.incomingPayments != nil {
+			r.Get("/{id}/payments", func(w http.ResponseWriter, req *http.Request, current session) {
+				s.webIncomingPaymentHistory(w, req, current, req.PathValue("id"))
+			})
+		}
+		for _, action := range []string{"issue", "accept", "reject", "convert", "void"} {
+			r.Get("/{id}/"+action, func(w http.ResponseWriter, req *http.Request, current session) {
+				s.webSalesActionForm(w, req, current, req.PathValue("id"), action)
+			}).Post("/{id}/"+action, func(w http.ResponseWriter, req *http.Request, current session) {
+				s.webSalesActionSubmit(w, req, current, req.PathValue("id"), action)
+			})
+		}
+	})
+}
+
 func (s *Server) webSales(w http.ResponseWriter, r *http.Request, current session) {
 	filter, err := parseSalesFilter(r)
 	if err != nil {
@@ -237,52 +308,8 @@ func salesSortLabel(value string) string {
 	}
 }
 
-func (s *Server) webSale(w http.ResponseWriter, r *http.Request, current session, remainder string) {
-	parts := strings.Split(strings.Trim(remainder, "/"), "/")
-	if len(parts) != 1 && len(parts) != 2 || parts[0] == "" {
-		http.NotFound(w, r)
-		return
-	}
-	id := parts[0]
-	if len(parts) == 2 && parts[1] == "pdf" && s.salesPDFs != nil {
-		if r.Method != http.MethodGet {
-			w.Header().Set("Allow", http.MethodGet)
-			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
-		s.webSalesPDF(w, r, current, id)
-		return
-	}
-	if len(parts) == 2 {
-		if parts[1] == "payments" && r.Method == http.MethodGet && s.incomingPayments != nil {
-			s.webIncomingPaymentHistory(w, r, current, id)
-			return
-		}
-		if parts[1] == "edit" {
-			switch r.Method {
-			case http.MethodGet:
-				s.webSaleEdit(w, r, current, id)
-			case http.MethodPost:
-				s.webSaleUpdate(w, r, current, id)
-			default:
-				http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
-			}
-			return
-		}
-		switch parts[1] {
-		case "issue", "accept", "reject", "convert", "void":
-			if r.Method != http.MethodGet && r.Method != http.MethodPost {
-				http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
-				return
-			}
-			s.webSalesAction(w, r, current, id, parts[1])
-			return
-		}
-	}
-	if len(parts) != 1 || r.Method != http.MethodGet {
-		http.NotFound(w, r)
-		return
-	}
+func (s *Server) webSaleDetail(w http.ResponseWriter, r *http.Request, current session) {
+	id := r.PathValue("id")
 	record, err := s.sales.Get(r.Context(), current.actor, id)
 	if err != nil {
 		s.webError(w, r, current, err)
@@ -695,13 +722,20 @@ func salesEditorStatus(err error) int {
 	}
 }
 
-func (s *Server) webSalesAction(w http.ResponseWriter, r *http.Request, current session, id, action string) {
-	if (action == "issue" || action == "convert") && !current.actor.CanPrepare() {
+func authorizeSalesAction(w http.ResponseWriter, actor party.Actor, action string) bool {
+	if (action == "issue" || action == "convert") && !actor.CanPrepare() {
 		http.Error(w, "A preparer or owner role is required for this sales action.", http.StatusForbidden)
-		return
+		return false
 	}
-	if action != "issue" && action != "convert" && !current.actor.CanApprove() {
+	if action != "issue" && action != "convert" && !actor.CanApprove() {
 		http.Error(w, "An approver or owner role is required for this sales action.", http.StatusForbidden)
+		return false
+	}
+	return true
+}
+
+func (s *Server) webSalesActionForm(w http.ResponseWriter, r *http.Request, current session, id, action string) {
+	if !authorizeSalesAction(w, current.actor, action) {
 		return
 	}
 	record, err := s.sales.Get(r.Context(), current.actor, id)
@@ -709,11 +743,19 @@ func (s *Server) webSalesAction(w http.ResponseWriter, r *http.Request, current 
 		s.webError(w, r, current, err)
 		return
 	}
-	if r.Method == http.MethodGet {
-		if !salesActionValid(record, action) {
-			err = fmt.Errorf("%w: %s is not available for a %s in status %s at version %d", sales.ErrInvalidTransition, action, record.Type, record.Status, record.Version)
-		}
-		s.renderSalesAction(w, r, salesEditorStatus(err), current, record, action, salesActionForm{}, err)
+	if !salesActionValid(record, action) {
+		err = fmt.Errorf("%w: %s is not available for a %s in status %s at version %d", sales.ErrInvalidTransition, action, record.Type, record.Status, record.Version)
+	}
+	s.renderSalesAction(w, r, salesEditorStatus(err), current, record, action, salesActionForm{}, err)
+}
+
+func (s *Server) webSalesActionSubmit(w http.ResponseWriter, r *http.Request, current session, id, action string) {
+	if !authorizeSalesAction(w, current.actor, action) {
+		return
+	}
+	record, err := s.sales.Get(r.Context(), current.actor, id)
+	if err != nil {
+		s.webError(w, r, current, err)
 		return
 	}
 	input := salesActionForm{Number: r.Form.Get("number"), Reason: r.Form.Get("reason")}

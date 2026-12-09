@@ -15,26 +15,29 @@ type purchaseIssueForm struct {
 	Reason string
 }
 
-func (s *Server) webPurchaseIssue(w http.ResponseWriter, r *http.Request, current session, id string) {
+func (s *Server) webPurchaseIssueForm(w http.ResponseWriter, r *http.Request, current session, id string) {
 	if !current.actor.CanPrepare() {
 		http.Error(w, "A preparer or owner role is required to issue purchase orders.", http.StatusForbidden)
 		return
 	}
-	if r.Method == http.MethodGet {
-		record, err := s.purchases.Get(r.Context(), current.actor, id)
-		if err != nil {
-			s.webError(w, r, current, err)
-			return
-		}
-		if !record.CanIssue() {
-			s.renderPurchaseIssue(w, r, http.StatusConflict, current, record, purchaseIssueForm{},
-				fmt.Errorf("only a complete draft purchase order can be issued; current status is %s at version %d", record.Status, record.Version))
-			return
-		}
-		s.renderPurchaseIssue(w, r, http.StatusOK, current, record, purchaseIssueForm{}, nil)
+	record, err := s.purchases.Get(r.Context(), current.actor, id)
+	if err != nil {
+		s.webError(w, r, current, err)
 		return
 	}
+	if !record.CanIssue() {
+		s.renderPurchaseIssue(w, r, http.StatusConflict, current, record, purchaseIssueForm{},
+			fmt.Errorf("only a complete draft purchase order can be issued; current status is %s at version %d", record.Status, record.Version))
+		return
+	}
+	s.renderPurchaseIssue(w, r, http.StatusOK, current, record, purchaseIssueForm{}, nil)
+}
 
+func (s *Server) webPurchaseIssueSubmit(w http.ResponseWriter, r *http.Request, current session, id string) {
+	if !current.actor.CanPrepare() {
+		http.Error(w, "A preparer or owner role is required to issue purchase orders.", http.StatusForbidden)
+		return
+	}
 	input := purchaseIssueForm{Number: r.Form.Get("number"), Reason: r.Form.Get("reason")}
 	version, err := expectedVersion(r.Form.Get("version"))
 	if err != nil {

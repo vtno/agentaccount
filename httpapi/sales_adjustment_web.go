@@ -37,13 +37,6 @@ func adjustmentCollection(documentType sales.Type) string {
 	return "/credit-notes"
 }
 
-func adjustmentTypeForPath(path string) sales.Type {
-	if strings.HasPrefix(path, "/debit-notes") {
-		return sales.TypeDebitNote
-	}
-	return sales.TypeCreditNote
-}
-
 func (s *Server) webAdjustmentNew(w http.ResponseWriter, r *http.Request, current session, documentType sales.Type) {
 	if !current.actor.CanPrepare() {
 		adjustmentPermissionError(w)

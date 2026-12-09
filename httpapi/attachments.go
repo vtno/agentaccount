@@ -272,6 +272,17 @@ func openBrowserAttachment(r *http.Request) (string, io.ReadCloser, error) {
 	return header.Filename, file, nil
 }
 
+func (s *Server) attachmentWebRoutes(r *webRouter) {
+	if s.attachments == nil {
+		return
+	}
+	r.Get("/attachments/{id}", func(w http.ResponseWriter, req *http.Request, current session) {
+		s.webAttachment(w, req, current, req.PathValue("id"))
+	}).PostMultipart("/settings/company/assets/{kind}", document.AssetMaxBytes+(64<<10), func(w http.ResponseWriter, req *http.Request, current session) {
+		s.webCompanyAsset(w, req, current, req.PathValue("kind"))
+	})
+}
+
 func (s *Server) webExpenseAttachmentUpload(w http.ResponseWriter, r *http.Request, current session, expenseID string) {
 	filename, file, err := openBrowserAttachment(r)
 	if err == nil {
@@ -306,11 +317,6 @@ func (s *Server) webCompanyAsset(w http.ResponseWriter, r *http.Request, current
 	kind := document.AssetKind(strings.Trim(rawKind, "/"))
 	if !document.ValidAssetKind(kind) {
 		http.NotFound(w, r)
-		return
-	}
-	if r.Method != http.MethodPost {
-		w.Header().Set("Allow", http.MethodPost)
-		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
 	filename, file, err := openBrowserAttachment(r)

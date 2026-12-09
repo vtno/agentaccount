@@ -67,6 +67,21 @@ type paymentActivityPage struct {
 	PaymentActivityFilter accounting.PaymentActivityFilter
 }
 
+func (s *Server) dashboardWebRoutes(r *webRouter) {
+	if s.dashboard == nil {
+		return
+	}
+	r.Get("/overview", s.webDashboard).
+		Get("/dashboard", func(w http.ResponseWriter, req *http.Request, _ session) {
+			target := "/overview"
+			if req.URL.RawQuery != "" {
+				target += "?" + req.URL.RawQuery
+			}
+			http.Redirect(w, req, target, http.StatusSeeOther)
+		}).
+		Get("/payments", s.webPayments)
+}
+
 func (s *Server) webDashboard(w http.ResponseWriter, r *http.Request, current session) {
 	input := dashboardFilterFromRequest(r)
 	report, err := s.dashboard.Get(r.Context(), current.actor, input)

@@ -14,26 +14,37 @@ type purchaseTransitionForm struct {
 	Reason string
 }
 
-func (s *Server) webPurchaseTransition(w http.ResponseWriter, r *http.Request, current session, id, action string) {
+func (s *Server) loadPurchaseForTransition(w http.ResponseWriter, r *http.Request, current session, id string) (purchase.Order, bool) {
 	if !current.actor.CanApprove() {
 		http.Error(w, "An approver or owner role is required to close or void purchase orders.", http.StatusForbidden)
-		return
+		return purchase.Order{}, false
 	}
 	record, err := s.purchases.Get(r.Context(), current.actor, id)
 	if err != nil {
 		s.webError(w, r, current, err)
-		return
+		return purchase.Order{}, false
 	}
-	if r.Method == http.MethodGet {
-		if record.Status != purchase.StatusIssued {
-			s.renderPurchaseTransition(w, r, http.StatusConflict, current, record, action, purchaseTransitionForm{},
-				fmt.Errorf("only an issued purchase order can be %s; current status is %s at version %d", transitionCompleted(action), record.Status, record.Version))
-			return
-		}
-		s.renderPurchaseTransition(w, r, http.StatusOK, current, record, action, purchaseTransitionForm{}, nil)
-		return
-	}
+	return record, true
+}
 
+func (s *Server) webPurchaseTransitionForm(w http.ResponseWriter, r *http.Request, current session, id, action string) {
+	record, ok := s.loadPurchaseForTransition(w, r, current, id)
+	if !ok {
+		return
+	}
+	if record.Status != purchase.StatusIssued {
+		s.renderPurchaseTransition(w, r, http.StatusConflict, current, record, action, purchaseTransitionForm{},
+			fmt.Errorf("only an issued purchase order can be %s; current status is %s at version %d", transitionCompleted(action), record.Status, record.Version))
+		return
+	}
+	s.renderPurchaseTransition(w, r, http.StatusOK, current, record, action, purchaseTransitionForm{}, nil)
+}
+
+func (s *Server) webPurchaseTransitionSubmit(w http.ResponseWriter, r *http.Request, current session, id, action string) {
+	record, ok := s.loadPurchaseForTransition(w, r, current, id)
+	if !ok {
+		return
+	}
 	input := purchaseTransitionForm{Reason: r.Form.Get("reason")}
 	version, err := expectedVersion(r.Form.Get("version"))
 	if err != nil {

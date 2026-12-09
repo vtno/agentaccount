@@ -69,6 +69,19 @@ func exportFilterForm(r *http.Request) accounting.ExportFilter {
 	}
 }
 
+func (s *Server) exportsWebRoutes(r *webRouter) {
+	if s.exports == nil {
+		return
+	}
+	r.Group("/exports", func(r *webRouter) {
+		r.Get("", s.webExports).
+			Post("", s.webExportCreate).
+			Post("/preview", s.webExportPreview).
+			Get("/{id}", s.webExportDetail).
+			Get("/{id}/download", s.webExportDownload)
+	})
+}
+
 func (s *Server) webExports(w http.ResponseWriter, r *http.Request, current session) {
 	if !current.actor.CanExport() {
 		http.Error(w, "An owner or accountant role is required to export accounting data.", http.StatusForbidden)
@@ -148,46 +161,44 @@ func (s *Server) webExportCreate(w http.ResponseWriter, r *http.Request, current
 	redirectWeb(w, r, "/exports/"+job.ID)
 }
 
-func (s *Server) webExport(w http.ResponseWriter, r *http.Request, current session, remainder string) {
+func (s *Server) webExportDetail(w http.ResponseWriter, r *http.Request, current session) {
 	if !current.actor.CanExport() {
 		http.Error(w, "An owner or accountant role is required to export accounting data.", http.StatusForbidden)
 		return
 	}
-	parts := strings.Split(strings.Trim(remainder, "/"), "/")
-	if len(parts) == 0 || parts[0] == "" || len(parts) > 2 || r.Method != http.MethodGet {
-		http.NotFound(w, r)
-		return
-	}
+	id := r.PathValue("id")
 	actor := current.actor
 	actor.AgentID = "browser-session"
-	if len(parts) == 2 && parts[1] == "download" {
-		job, workbook, err := s.exports.Download(r.Context(), actor, parts[0])
-		if err != nil {
-			s.webError(w, r, current, err)
-			return
-		}
-		w.Header().Set("Content-Type", xlsxContentType)
-		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": job.Filename}))
-		w.Header().Set("Content-Length", strconv.Itoa(len(workbook)))
-		w.Header().Set("X-Checksum-Sha256", job.ChecksumSHA256)
-		_, _ = w.Write(workbook)
-		return
-	}
-	if len(parts) != 1 {
-		http.NotFound(w, r)
-		return
-	}
-	job, err := s.exports.Get(r.Context(), actor, parts[0])
+	job, err := s.exports.Get(r.Context(), actor, id)
 	if err != nil {
 		s.webError(w, r, current, err)
 		return
 	}
-	events, err := s.exports.Audit(r.Context(), actor, parts[0])
+	events, err := s.exports.Audit(r.Context(), actor, id)
 	if err != nil {
 		s.webError(w, r, current, err)
 		return
 	}
 	s.renderExportJob(w, r, current, job, fromAudit(events), http.StatusOK)
+}
+
+func (s *Server) webExportDownload(w http.ResponseWriter, r *http.Request, current session) {
+	if !current.actor.CanExport() {
+		http.Error(w, "An owner or accountant role is required to export accounting data.", http.StatusForbidden)
+		return
+	}
+	actor := current.actor
+	actor.AgentID = "browser-session"
+	job, workbook, err := s.exports.Download(r.Context(), actor, r.PathValue("id"))
+	if err != nil {
+		s.webError(w, r, current, err)
+		return
+	}
+	w.Header().Set("Content-Type", xlsxContentType)
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": job.Filename}))
+	w.Header().Set("Content-Length", strconv.Itoa(len(workbook)))
+	w.Header().Set("X-Checksum-Sha256", job.ChecksumSHA256)
+	_, _ = w.Write(workbook)
 }
 
 func (s *Server) renderExportJob(w http.ResponseWriter, r *http.Request, current session, job accounting.ExportJob, events []auditJSON, status int) {
