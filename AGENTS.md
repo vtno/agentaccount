@@ -33,6 +33,13 @@ Read the relevant reference docs before making non-trivial changes:
 - [references/tech-stack.md](references/tech-stack.md) — Go single-binary stack, `html/template`, htmx, plain CSS (no Node build step)
 - [references/style.md](references/style.md) — design tokens and UI guidelines
 
+## HTTP & Routing Conventions (`httpapi/`)
+
+- **Routing (`httpapi/router.go`):** Register routes on `webRouter` (browser UI) or `apiRouter` (`/api/v1/`) using `.Use(...)` for composable middleware (session/bearer auth, trailing-slash normalization, etc.), `.Mount(...)` for per-feature route modules (`*WebRoutes` / `*APIRoutes`), and `.Group(...)` / `.Subrouter(...)` for prefix scoping.
+- **Single handler per route:** Every `Get` / `Post` / `Put` / `Patch` / `PostMultipart` route must map to its own dedicated handler. Do not switch internally on `r.Method` inside handlers, and use `r.PathValue(...)` instead of manual `strings.Split` sub-routers.
+- **Per-feature page view structs:** Define each page's template view struct next to its `*_web.go` handler, embedding `basePage` (and `evidencePage` when rendering attachments). Keep `basePage` strictly to cross-cutting layout/navigation/error fields.
+- **Shared template partials:** Put reusable HTML fragments (`pagination`, `active-filters`, `filtered-totals`, `page-size-field`) in `httpapi/templates/partials.html`.
+
 ## Frontend & CSS Conventions
 
 - **No frontend build tools** — keep CSS and JS plain, browser-native, and embedded via Go `embed.FS`.
