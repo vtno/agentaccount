@@ -36,48 +36,59 @@ type itemInputJSON struct {
 	StockTracked         bool   `json:"stock_tracked"`
 }
 
-func (s *Server) apiItems(w http.ResponseWriter, r *http.Request, actor party.Actor) {
-	switch r.Method {
-	case http.MethodGet:
-		items, err := s.items.List(r.Context(), actor)
-		if err != nil {
-			s.writeServiceError(w, r, actor, "", err)
-			return
-		}
-		result := make([]itemJSON, len(items))
-		for i, item := range items {
-			result[i] = fromItem(item)
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"items": result, "count": len(result)})
-	case http.MethodPost:
-		var input itemInputJSON
-		if err := decodeJSON(r, &input); err != nil {
-			writeError(w, r, http.StatusBadRequest, "invalid_json", err.Error(), nil)
-			return
-		}
-		sellPrice, err := masterDataMoney("default_sell_price", input.DefaultSellPrice)
-		if err != nil {
-			s.writeServiceError(w, r, actor, "", err)
-			return
-		}
-		purchasePrice, err := masterDataMoney("default_purchase_price", input.DefaultPurchasePrice)
-		if err != nil {
-			s.writeServiceError(w, r, actor, "", err)
-			return
-		}
-		item, err := s.items.Create(r.Context(), actor, masterdata.Item{
-			Description: input.Description, Unit: input.Unit, DefaultSellPrice: sellPrice, DefaultPurchasePrice: purchasePrice,
-			DefaultVATTreatment: tax.VATTreatment(input.DefaultVATTreatment), StockTracked: input.StockTracked,
-		}, r.Header.Get("Idempotency-Key"))
-		if err != nil {
-			s.writeServiceError(w, r, actor, "", err)
-			return
-		}
-		writeJSON(w, http.StatusCreated, map[string]any{"item": fromItem(item)})
-	default:
-		w.Header().Set("Allow", "GET, POST")
-		writeError(w, r, http.StatusMethodNotAllowed, "method_not_allowed", "Method not allowed.", nil)
+func (s *Server) masterDataAPIRoutes(r *apiRouter) {
+	if s.items != nil {
+		r.Get("/items", s.apiListItems).Post("/items", s.apiCreateItem)
 	}
+	if s.projects != nil {
+		r.Get("/projects", s.apiListProjects).Post("/projects", s.apiCreateProject)
+	}
+	if s.categories != nil {
+		r.Get("/categories", s.apiListCategories).Post("/categories", s.apiCreateCategory)
+	}
+	if s.paymentAccounts != nil {
+		r.Get("/payment-accounts", s.apiListPaymentAccounts).Post("/payment-accounts", s.apiCreatePaymentAccount)
+	}
+}
+
+func (s *Server) apiListItems(w http.ResponseWriter, r *http.Request, actor party.Actor) {
+	items, err := s.items.List(r.Context(), actor)
+	if err != nil {
+		s.writeServiceError(w, r, actor, "", err)
+		return
+	}
+	result := make([]itemJSON, len(items))
+	for i, item := range items {
+		result[i] = fromItem(item)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": result, "count": len(result)})
+}
+
+func (s *Server) apiCreateItem(w http.ResponseWriter, r *http.Request, actor party.Actor) {
+	var input itemInputJSON
+	if err := decodeJSON(r, &input); err != nil {
+		writeError(w, r, http.StatusBadRequest, "invalid_json", err.Error(), nil)
+		return
+	}
+	sellPrice, err := masterDataMoney("default_sell_price", input.DefaultSellPrice)
+	if err != nil {
+		s.writeServiceError(w, r, actor, "", err)
+		return
+	}
+	purchasePrice, err := masterDataMoney("default_purchase_price", input.DefaultPurchasePrice)
+	if err != nil {
+		s.writeServiceError(w, r, actor, "", err)
+		return
+	}
+	item, err := s.items.Create(r.Context(), actor, masterdata.Item{
+		Description: input.Description, Unit: input.Unit, DefaultSellPrice: sellPrice, DefaultPurchasePrice: purchasePrice,
+		DefaultVATTreatment: tax.VATTreatment(input.DefaultVATTreatment), StockTracked: input.StockTracked,
+	}, r.Header.Get("Idempotency-Key"))
+	if err != nil {
+		s.writeServiceError(w, r, actor, "", err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"item": fromItem(item)})
 }
 
 func fromItem(item masterdata.Item) itemJSON {
@@ -109,35 +120,31 @@ type projectInputJSON struct {
 	Active bool   `json:"active"`
 }
 
-func (s *Server) apiProjects(w http.ResponseWriter, r *http.Request, actor party.Actor) {
-	switch r.Method {
-	case http.MethodGet:
-		projects, err := s.projects.List(r.Context(), actor)
-		if err != nil {
-			s.writeServiceError(w, r, actor, "", err)
-			return
-		}
-		result := make([]projectJSON, len(projects))
-		for i, project := range projects {
-			result[i] = fromProject(project)
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"projects": result, "count": len(result)})
-	case http.MethodPost:
-		var input projectInputJSON
-		if err := decodeJSON(r, &input); err != nil {
-			writeError(w, r, http.StatusBadRequest, "invalid_json", err.Error(), nil)
-			return
-		}
-		project, err := s.projects.Create(r.Context(), actor, masterdata.Project{Name: input.Name, Code: input.Code, Active: input.Active}, r.Header.Get("Idempotency-Key"))
-		if err != nil {
-			s.writeServiceError(w, r, actor, "", err)
-			return
-		}
-		writeJSON(w, http.StatusCreated, map[string]any{"project": fromProject(project)})
-	default:
-		w.Header().Set("Allow", "GET, POST")
-		writeError(w, r, http.StatusMethodNotAllowed, "method_not_allowed", "Method not allowed.", nil)
+func (s *Server) apiListProjects(w http.ResponseWriter, r *http.Request, actor party.Actor) {
+	projects, err := s.projects.List(r.Context(), actor)
+	if err != nil {
+		s.writeServiceError(w, r, actor, "", err)
+		return
 	}
+	result := make([]projectJSON, len(projects))
+	for i, project := range projects {
+		result[i] = fromProject(project)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"projects": result, "count": len(result)})
+}
+
+func (s *Server) apiCreateProject(w http.ResponseWriter, r *http.Request, actor party.Actor) {
+	var input projectInputJSON
+	if err := decodeJSON(r, &input); err != nil {
+		writeError(w, r, http.StatusBadRequest, "invalid_json", err.Error(), nil)
+		return
+	}
+	project, err := s.projects.Create(r.Context(), actor, masterdata.Project{Name: input.Name, Code: input.Code, Active: input.Active}, r.Header.Get("Idempotency-Key"))
+	if err != nil {
+		s.writeServiceError(w, r, actor, "", err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"project": fromProject(project)})
 }
 
 func fromProject(project masterdata.Project) projectJSON {
@@ -173,48 +180,44 @@ type categoryInputJSON struct {
 	MappingValidTo   string `json:"mapping_valid_to"`
 }
 
-func (s *Server) apiCategories(w http.ResponseWriter, r *http.Request, actor party.Actor) {
-	switch r.Method {
-	case http.MethodGet:
-		categories, err := s.categories.List(r.Context(), actor)
-		if err != nil {
-			s.writeServiceError(w, r, actor, "", err)
-			return
-		}
-		result := make([]categoryJSON, len(categories))
-		for i, category := range categories {
-			result[i] = fromCategory(category)
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"categories": result, "count": len(result)})
-	case http.MethodPost:
-		var input categoryInputJSON
-		if err := decodeJSON(r, &input); err != nil {
-			writeError(w, r, http.StatusBadRequest, "invalid_json", err.Error(), nil)
-			return
-		}
-		validFrom, err := masterDataDate("mapping_valid_from", input.MappingValidFrom)
-		if err != nil {
-			s.writeServiceError(w, r, actor, "", err)
-			return
-		}
-		validTo, err := masterDataDate("mapping_valid_to", input.MappingValidTo)
-		if err != nil {
-			s.writeServiceError(w, r, actor, "", err)
-			return
-		}
-		category, err := s.categories.Create(r.Context(), actor, masterdata.Category{
-			Name: input.Name, Code: input.Code, AccountMapping: input.AccountMapping, Active: input.Active,
-			MappingValidFrom: validFrom, MappingValidTo: validTo,
-		}, r.Header.Get("Idempotency-Key"))
-		if err != nil {
-			s.writeServiceError(w, r, actor, "", err)
-			return
-		}
-		writeJSON(w, http.StatusCreated, map[string]any{"category": fromCategory(category)})
-	default:
-		w.Header().Set("Allow", "GET, POST")
-		writeError(w, r, http.StatusMethodNotAllowed, "method_not_allowed", "Method not allowed.", nil)
+func (s *Server) apiListCategories(w http.ResponseWriter, r *http.Request, actor party.Actor) {
+	categories, err := s.categories.List(r.Context(), actor)
+	if err != nil {
+		s.writeServiceError(w, r, actor, "", err)
+		return
 	}
+	result := make([]categoryJSON, len(categories))
+	for i, category := range categories {
+		result[i] = fromCategory(category)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"categories": result, "count": len(result)})
+}
+
+func (s *Server) apiCreateCategory(w http.ResponseWriter, r *http.Request, actor party.Actor) {
+	var input categoryInputJSON
+	if err := decodeJSON(r, &input); err != nil {
+		writeError(w, r, http.StatusBadRequest, "invalid_json", err.Error(), nil)
+		return
+	}
+	validFrom, err := masterDataDate("mapping_valid_from", input.MappingValidFrom)
+	if err != nil {
+		s.writeServiceError(w, r, actor, "", err)
+		return
+	}
+	validTo, err := masterDataDate("mapping_valid_to", input.MappingValidTo)
+	if err != nil {
+		s.writeServiceError(w, r, actor, "", err)
+		return
+	}
+	category, err := s.categories.Create(r.Context(), actor, masterdata.Category{
+		Name: input.Name, Code: input.Code, AccountMapping: input.AccountMapping, Active: input.Active,
+		MappingValidFrom: validFrom, MappingValidTo: validTo,
+	}, r.Header.Get("Idempotency-Key"))
+	if err != nil {
+		s.writeServiceError(w, r, actor, "", err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"category": fromCategory(category)})
 }
 
 func fromCategory(category masterdata.Category) categoryJSON {
@@ -245,37 +248,33 @@ type paymentAccountInputJSON struct {
 	BankDetails string `json:"bank_details"`
 }
 
-func (s *Server) apiPaymentAccounts(w http.ResponseWriter, r *http.Request, actor party.Actor) {
-	switch r.Method {
-	case http.MethodGet:
-		accounts, err := s.paymentAccounts.List(r.Context(), actor)
-		if err != nil {
-			s.writeServiceError(w, r, actor, "", err)
-			return
-		}
-		result := make([]paymentAccountJSON, len(accounts))
-		for i, account := range accounts {
-			result[i] = fromPaymentAccount(account)
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"payment_accounts": result, "count": len(result)})
-	case http.MethodPost:
-		var input paymentAccountInputJSON
-		if err := decodeJSON(r, &input); err != nil {
-			writeError(w, r, http.StatusBadRequest, "invalid_json", err.Error(), nil)
-			return
-		}
-		account, err := s.paymentAccounts.Create(r.Context(), actor, masterdata.PaymentAccount{
-			DisplayName: input.DisplayName, MethodType: masterdata.PaymentMethodType(input.MethodType), BankDetails: input.BankDetails,
-		}, r.Header.Get("Idempotency-Key"))
-		if err != nil {
-			s.writeServiceError(w, r, actor, "", err)
-			return
-		}
-		writeJSON(w, http.StatusCreated, map[string]any{"payment_account": fromPaymentAccount(account)})
-	default:
-		w.Header().Set("Allow", "GET, POST")
-		writeError(w, r, http.StatusMethodNotAllowed, "method_not_allowed", "Method not allowed.", nil)
+func (s *Server) apiListPaymentAccounts(w http.ResponseWriter, r *http.Request, actor party.Actor) {
+	accounts, err := s.paymentAccounts.List(r.Context(), actor)
+	if err != nil {
+		s.writeServiceError(w, r, actor, "", err)
+		return
 	}
+	result := make([]paymentAccountJSON, len(accounts))
+	for i, account := range accounts {
+		result[i] = fromPaymentAccount(account)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"payment_accounts": result, "count": len(result)})
+}
+
+func (s *Server) apiCreatePaymentAccount(w http.ResponseWriter, r *http.Request, actor party.Actor) {
+	var input paymentAccountInputJSON
+	if err := decodeJSON(r, &input); err != nil {
+		writeError(w, r, http.StatusBadRequest, "invalid_json", err.Error(), nil)
+		return
+	}
+	account, err := s.paymentAccounts.Create(r.Context(), actor, masterdata.PaymentAccount{
+		DisplayName: input.DisplayName, MethodType: masterdata.PaymentMethodType(input.MethodType), BankDetails: input.BankDetails,
+	}, r.Header.Get("Idempotency-Key"))
+	if err != nil {
+		s.writeServiceError(w, r, actor, "", err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"payment_account": fromPaymentAccount(account)})
 }
 
 func fromPaymentAccount(account masterdata.PaymentAccount) paymentAccountJSON {

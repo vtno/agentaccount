@@ -97,35 +97,29 @@ type payableTotalsJSON struct {
 	Currency               string `json:"currency"`
 }
 
-func (s *Server) apiPayments(w http.ResponseWriter, r *http.Request, actor party.Actor) {
-	if r.Method == http.MethodGet && s.dashboard != nil {
-		s.apiPaymentActivity(w, r, actor)
-		return
-	}
+func (s *Server) paymentAPIRoutes(r *apiRouter) {
 	if s.payments == nil {
-		w.Header().Set("Allow", http.MethodGet)
-		writeError(w, r, http.StatusMethodNotAllowed, "method_not_allowed", "Method not allowed.", nil)
 		return
 	}
-	if r.Method != http.MethodPost {
-		allow := http.MethodPost
-		if s.dashboard != nil {
-			allow = "GET, POST"
+	r.Group("/payments", func(r *apiRouter) {
+		r.Post("", func(w http.ResponseWriter, req *http.Request, actor party.Actor) {
+			s.apiRecordPayment(w, req, actor, payment.KindCashPayment)
+		}).Post("/withholding-settlements", func(w http.ResponseWriter, req *http.Request, actor party.Actor) {
+			s.apiRecordPayment(w, req, actor, payment.KindWithholdingSettlement)
+		}).Get("/{id}", s.apiGetPayment).
+			Post("/{id}/reverse", s.apiReversePayment)
+		if s.attachments != nil {
+			r.Get("/{id}/attachments", func(w http.ResponseWriter, req *http.Request, actor party.Actor) {
+				s.apiListPaymentAttachments(w, req, actor, req.PathValue("id"), payment.DirectionOutgoing)
+			}).Post("/{id}/attachments", func(w http.ResponseWriter, req *http.Request, actor party.Actor) {
+				s.apiUploadPaymentAttachment(w, req, actor, req.PathValue("id"), payment.DirectionOutgoing)
+			})
 		}
-		w.Header().Set("Allow", allow)
-		writeError(w, r, http.StatusMethodNotAllowed, "method_not_allowed", "Method not allowed.", nil)
-		return
-	}
-	s.apiRecordPayment(w, r, actor, payment.KindCashPayment)
-}
-
-func (s *Server) apiWithholdingSettlements(w http.ResponseWriter, r *http.Request, actor party.Actor) {
-	if r.Method != http.MethodPost {
-		w.Header().Set("Allow", http.MethodPost)
-		writeError(w, r, http.StatusMethodNotAllowed, "method_not_allowed", "Method not allowed.", nil)
-		return
-	}
-	s.apiRecordPayment(w, r, actor, payment.KindWithholdingSettlement)
+	}).Get("/payables", func(w http.ResponseWriter, req *http.Request, actor party.Actor) {
+		s.apiPayables(w, req, actor, false)
+	}).Get("/payables/outstanding", func(w http.ResponseWriter, req *http.Request, actor party.Actor) {
+		s.apiPayables(w, req, actor, true)
+	})
 }
 
 func (s *Server) apiRecordPayment(w http.ResponseWriter, r *http.Request, actor party.Actor, kind payment.Kind) {
@@ -150,51 +144,35 @@ func (s *Server) apiRecordPayment(w http.ResponseWriter, r *http.Request, actor 
 	s.writeServiceError(w, r, actor, "", err)
 }
 
-func (s *Server) apiPayment(w http.ResponseWriter, r *http.Request, actor party.Actor, remainder string) {
-	parts := strings.Split(strings.Trim(remainder, "/"), "/")
-	if len(parts) == 0 || parts[0] == "" {
-		writeError(w, r, http.StatusNotFound, "not_found", "Payment not found.", nil)
+func (s *Server) apiGetPayment(w http.ResponseWriter, r *http.Request, actor party.Actor) {
+	id := r.PathValue("id")
+	record, err := s.payments.Get(r.Context(), actor, id)
+	if err != nil {
+		s.writeServiceError(w, r, actor, id, err)
 		return
 	}
-	id := parts[0]
-	if len(parts) == 2 && parts[1] == "attachments" && s.attachments != nil {
-		s.apiPaymentAttachments(w, r, actor, id, payment.DirectionOutgoing)
-		return
-	}
-	if len(parts) == 1 && r.Method == http.MethodGet {
-		record, err := s.payments.Get(r.Context(), actor, id)
-		if err != nil {
-			s.writeServiceError(w, r, actor, id, err)
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"payment": fromPayment(record, actor)})
-		return
-	}
-	if len(parts) == 2 && parts[1] == "reverse" && r.Method == http.MethodPost {
-		var input struct {
-			Reason string `json:"reason"`
-		}
-		if err := decodeJSON(r, &input); err != nil {
-			writeError(w, r, http.StatusBadRequest, "invalid_json", err.Error(), nil)
-			return
-		}
-		record, err := s.payments.Reverse(r.Context(), actor, id, input.Reason, r.Header.Get("Idempotency-Key"))
-		if err != nil {
-			s.writeServiceError(w, r, actor, id, err)
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"payment": fromPayment(record, actor)})
-		return
-	}
-	if len(parts) == 1 {
-		w.Header().Set("Allow", http.MethodGet)
-		writeError(w, r, http.StatusMethodNotAllowed, "method_not_allowed", "Method not allowed.", nil)
-		return
-	}
-	writeError(w, r, http.StatusNotFound, "not_found", "API endpoint not found.", nil)
+	writeJSON(w, http.StatusOK, map[string]any{"payment": fromPayment(record, actor)})
 }
 
-func (s *Server) apiPaymentHistory(w http.ResponseWriter, r *http.Request, actor party.Actor, expenseID string) {
+func (s *Server) apiReversePayment(w http.ResponseWriter, r *http.Request, actor party.Actor) {
+	id := r.PathValue("id")
+	var input struct {
+		Reason string `json:"reason"`
+	}
+	if err := decodeJSON(r, &input); err != nil {
+		writeError(w, r, http.StatusBadRequest, "invalid_json", err.Error(), nil)
+		return
+	}
+	record, err := s.payments.Reverse(r.Context(), actor, id, input.Reason, r.Header.Get("Idempotency-Key"))
+	if err != nil {
+		s.writeServiceError(w, r, actor, id, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"payment": fromPayment(record, actor)})
+}
+
+func (s *Server) apiPaymentHistory(w http.ResponseWriter, r *http.Request, actor party.Actor) {
+	expenseID := r.PathValue("id")
 	records, err := s.payments.History(r.Context(), actor, expenseID)
 	if err != nil {
 		s.writeServiceError(w, r, actor, expenseID, err)

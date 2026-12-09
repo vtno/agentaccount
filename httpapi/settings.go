@@ -71,73 +71,89 @@ type numberingUpdateJSON struct {
 	FormatVersion   uint64 `json:"format_version"`
 }
 
-func (s *Server) apiSettingsCompany(w http.ResponseWriter, r *http.Request, actor party.Actor) {
-	switch r.Method {
-	case http.MethodGet:
-		profile, err := s.settings.Profile(r.Context(), actor)
-		if err != nil {
-			s.writeSettingsError(w, r, actor, "", err)
-			return
-		}
-		writeJSON(w, http.StatusOK, companySettingsResponse(profile, actor))
-	case http.MethodPatch:
-		var input companyUpdateJSON
-		if err := decodeJSON(r, &input); err != nil {
-			writeError(w, r, http.StatusBadRequest, "invalid_json", err.Error(), nil)
-			return
-		}
-		profile, err := s.settings.UpdateProfile(r.Context(), actor, input.ExpectedVersion, party.CompanyProfile{
-			LegalName: input.LegalName, Address: input.Address, TaxID: input.TaxID, Branch: input.Branch,
-			OutputLanguage: input.OutputLanguage, Currency: input.Currency, TimeZone: input.TimeZone,
-			ContactEmail: input.ContactEmail, Website: input.Website, IncludeSignature: input.IncludeSignature,
-			IncludeStamp: input.IncludeStamp,
-		}, r.Header.Get("Idempotency-Key"))
-		if err != nil {
-			s.writeSettingsError(w, r, actor, "", err)
-			return
-		}
-		writeJSON(w, http.StatusOK, companySettingsResponse(profile, actor))
-	default:
-		w.Header().Set("Allow", "GET, PATCH")
-		writeError(w, r, http.StatusMethodNotAllowed, "method_not_allowed", "Method not allowed.", nil)
+func (s *Server) settingsAPIRoutes(r *apiRouter) {
+	if s.settings == nil {
+		return
 	}
+	r.Group("/settings", func(r *apiRouter) {
+		r.Get("/company", s.apiGetCompanySettings).
+			Patch("/company", s.apiUpdateCompanySettings).
+			Get("/numbering/{type}", s.apiGetNumberingSettings).
+			Patch("/numbering/{type}", s.apiUpdateNumberingSettings)
+	})
 }
 
-func (s *Server) apiSettingsNumbering(w http.ResponseWriter, r *http.Request, actor party.Actor, rawType string) {
+func (s *Server) apiGetCompanySettings(w http.ResponseWriter, r *http.Request, actor party.Actor) {
+	profile, err := s.settings.Profile(r.Context(), actor)
+	if err != nil {
+		s.writeSettingsError(w, r, actor, "", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, companySettingsResponse(profile, actor))
+}
+
+func (s *Server) apiUpdateCompanySettings(w http.ResponseWriter, r *http.Request, actor party.Actor) {
+	var input companyUpdateJSON
+	if err := decodeJSON(r, &input); err != nil {
+		writeError(w, r, http.StatusBadRequest, "invalid_json", err.Error(), nil)
+		return
+	}
+	profile, err := s.settings.UpdateProfile(r.Context(), actor, input.ExpectedVersion, party.CompanyProfile{
+		LegalName: input.LegalName, Address: input.Address, TaxID: input.TaxID, Branch: input.Branch,
+		OutputLanguage: input.OutputLanguage, Currency: input.Currency, TimeZone: input.TimeZone,
+		ContactEmail: input.ContactEmail, Website: input.Website, IncludeSignature: input.IncludeSignature,
+		IncludeStamp: input.IncludeStamp,
+	}, r.Header.Get("Idempotency-Key"))
+	if err != nil {
+		s.writeSettingsError(w, r, actor, "", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, companySettingsResponse(profile, actor))
+}
+
+func parseNumberingDocumentType(w http.ResponseWriter, rawType string) (document.Type, bool) {
 	documentType := document.Type(strings.TrimSpace(rawType))
 	if documentType != document.TypeExpense && documentType != document.TypePurchaseOrder {
 		writeJSON(w, http.StatusBadRequest, errorBody{Error: errorDetail{
 			Code: "validation_failed", Message: "document_type must be expense or purchase_order", Field: "document_type",
 		}})
+		return "", false
+	}
+	return documentType, true
+}
+
+func (s *Server) apiGetNumberingSettings(w http.ResponseWriter, r *http.Request, actor party.Actor) {
+	documentType, ok := parseNumberingDocumentType(w, r.PathValue("type"))
+	if !ok {
 		return
 	}
-	switch r.Method {
-	case http.MethodGet:
-		policy, err := s.settings.NumberingPolicy(r.Context(), actor, documentType)
-		if err != nil {
-			s.writeSettingsError(w, r, actor, documentType, err)
-			return
-		}
-		writeJSON(w, http.StatusOK, numberingSettingsResponse(policy, actor))
-	case http.MethodPatch:
-		var input numberingUpdateJSON
-		if err := decodeJSON(r, &input); err != nil {
-			writeError(w, r, http.StatusBadRequest, "invalid_json", err.Error(), nil)
-			return
-		}
-		policy, err := s.settings.UpdateNumberingPolicy(r.Context(), actor, input.ExpectedVersion, document.NumberingPolicy{
-			DocumentType: documentType, Prefix: input.Prefix, PeriodRule: document.NumberingPeriodRule(input.PeriodRule),
-			NextValue: input.NextValue, Format: input.Format, FormatVersion: input.FormatVersion,
-		}, r.Header.Get("Idempotency-Key"))
-		if err != nil {
-			s.writeSettingsError(w, r, actor, documentType, err)
-			return
-		}
-		writeJSON(w, http.StatusOK, numberingSettingsResponse(policy, actor))
-	default:
-		w.Header().Set("Allow", "GET, PATCH")
-		writeError(w, r, http.StatusMethodNotAllowed, "method_not_allowed", "Method not allowed.", nil)
+	policy, err := s.settings.NumberingPolicy(r.Context(), actor, documentType)
+	if err != nil {
+		s.writeSettingsError(w, r, actor, documentType, err)
+		return
 	}
+	writeJSON(w, http.StatusOK, numberingSettingsResponse(policy, actor))
+}
+
+func (s *Server) apiUpdateNumberingSettings(w http.ResponseWriter, r *http.Request, actor party.Actor) {
+	documentType, ok := parseNumberingDocumentType(w, r.PathValue("type"))
+	if !ok {
+		return
+	}
+	var input numberingUpdateJSON
+	if err := decodeJSON(r, &input); err != nil {
+		writeError(w, r, http.StatusBadRequest, "invalid_json", err.Error(), nil)
+		return
+	}
+	policy, err := s.settings.UpdateNumberingPolicy(r.Context(), actor, input.ExpectedVersion, document.NumberingPolicy{
+		DocumentType: documentType, Prefix: input.Prefix, PeriodRule: document.NumberingPeriodRule(input.PeriodRule),
+		NextValue: input.NextValue, Format: input.Format, FormatVersion: input.FormatVersion,
+	}, r.Header.Get("Idempotency-Key"))
+	if err != nil {
+		s.writeSettingsError(w, r, actor, documentType, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, numberingSettingsResponse(policy, actor))
 }
 
 func (s *Server) writeSettingsError(w http.ResponseWriter, r *http.Request, actor party.Actor, documentType document.Type, err error) {

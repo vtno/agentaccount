@@ -37,39 +37,43 @@ type contactInputJSON struct {
 	DefaultPaymentTerms string `json:"default_payment_terms"`
 }
 
-func (s *Server) apiContacts(w http.ResponseWriter, r *http.Request, actor party.Actor) {
-	switch r.Method {
-	case http.MethodGet:
-		contacts, err := s.contacts.List(r.Context(), actor)
-		if err != nil {
-			s.writeServiceError(w, r, actor, "", err)
-			return
-		}
-		result := make([]contactJSON, len(contacts))
-		for i, contact := range contacts {
-			result[i] = fromContact(contact)
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"contacts": result, "count": len(result)})
-	case http.MethodPost:
-		var input contactInputJSON
-		if err := decodeJSON(r, &input); err != nil {
-			writeError(w, r, http.StatusBadRequest, "invalid_json", err.Error(), nil)
-			return
-		}
-		contact, err := s.contacts.Create(r.Context(), actor, party.Contact{
-			Role: party.ContactRole(input.Role), LegalName: input.LegalName, DisplayName: input.DisplayName,
-			TaxID: input.TaxID, Branch: input.Branch, Address: input.Address, Email: input.Email, Phone: input.Phone,
-			DefaultPaymentTerms: input.DefaultPaymentTerms,
-		}, r.Header.Get("Idempotency-Key"))
-		if err != nil {
-			s.writeServiceError(w, r, actor, "", err)
-			return
-		}
-		writeJSON(w, http.StatusCreated, map[string]any{"contact": fromContact(contact)})
-	default:
-		w.Header().Set("Allow", "GET, POST")
-		writeError(w, r, http.StatusMethodNotAllowed, "method_not_allowed", "Method not allowed.", nil)
+func (s *Server) contactsAPIRoutes(r *apiRouter) {
+	if s.contacts == nil {
+		return
 	}
+	r.Get("/contacts", s.apiListContacts).
+		Post("/contacts", s.apiCreateContact)
+}
+
+func (s *Server) apiListContacts(w http.ResponseWriter, r *http.Request, actor party.Actor) {
+	contacts, err := s.contacts.List(r.Context(), actor)
+	if err != nil {
+		s.writeServiceError(w, r, actor, "", err)
+		return
+	}
+	result := make([]contactJSON, len(contacts))
+	for i, contact := range contacts {
+		result[i] = fromContact(contact)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"contacts": result, "count": len(result)})
+}
+
+func (s *Server) apiCreateContact(w http.ResponseWriter, r *http.Request, actor party.Actor) {
+	var input contactInputJSON
+	if err := decodeJSON(r, &input); err != nil {
+		writeError(w, r, http.StatusBadRequest, "invalid_json", err.Error(), nil)
+		return
+	}
+	contact, err := s.contacts.Create(r.Context(), actor, party.Contact{
+		Role: party.ContactRole(input.Role), LegalName: input.LegalName, DisplayName: input.DisplayName,
+		TaxID: input.TaxID, Branch: input.Branch, Address: input.Address, Email: input.Email, Phone: input.Phone,
+		DefaultPaymentTerms: input.DefaultPaymentTerms,
+	}, r.Header.Get("Idempotency-Key"))
+	if err != nil {
+		s.writeServiceError(w, r, actor, "", err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"contact": fromContact(contact)})
 }
 
 func fromContact(contact party.Contact) contactJSON {

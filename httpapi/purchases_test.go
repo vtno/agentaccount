@@ -46,12 +46,13 @@ func TestPurchaseResponseNextActionsRejectAggregateOverflow(t *testing.T) {
 			"preparer-token": {UserID: "user-preparer", CompanyID: "company-test", Role: party.RolePreparer},
 		}),
 	}
+	handler := server.Handler()
 	get := func(id string) purchaseOrderJSON {
 		t.Helper()
 		request := httptest.NewRequest(http.MethodGet, "/api/v1/purchase-orders/"+id, nil)
 		request.Header.Set("Authorization", "Bearer preparer-token")
 		response := httptest.NewRecorder()
-		server.handleAPI(response, request)
+		handler.ServeHTTP(response, request)
 		if response.Code != http.StatusOK {
 			t.Fatalf("GET purchase order status = %d, body = %s", response.Code, response.Body.String())
 		}

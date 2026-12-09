@@ -3,7 +3,6 @@ package httpapi
 import (
 	"fmt"
 	"net/http"
-	"strings"
 	"time"
 
 	"agentaccount/accounting"
@@ -76,12 +75,29 @@ type invoiceBalanceJSON struct {
 	NextActions            []actionJSON `json:"next_actions"`
 }
 
-func (s *Server) apiIncomingPayments(w http.ResponseWriter, r *http.Request, actor party.Actor) {
-	if r.Method != http.MethodPost {
-		w.Header().Set("Allow", http.MethodPost)
-		writeError(w, r, http.StatusMethodNotAllowed, "method_not_allowed", "Method not allowed.", nil)
+func (s *Server) incomingPaymentAPIRoutes(r *apiRouter) {
+	if s.incomingPayments == nil {
 		return
 	}
+	r.Subrouter("/payments/incoming", func(r *apiRouter) {
+		r.Post("", s.apiIncomingPayments).
+			Post("/preview", s.apiIncomingPaymentPreview).
+			Get("/{id}", s.apiGetIncomingPayment).
+			Post("/{id}/reverse", s.apiReverseIncomingPayment)
+		if s.attachments != nil {
+			r.Get("/{id}/attachments", func(w http.ResponseWriter, req *http.Request, actor party.Actor) {
+				s.apiListPaymentAttachments(w, req, actor, req.PathValue("id"), payment.DirectionIncoming)
+			}).Post("/{id}/attachments", func(w http.ResponseWriter, req *http.Request, actor party.Actor) {
+				s.apiUploadPaymentAttachment(w, req, actor, req.PathValue("id"), payment.DirectionIncoming)
+			})
+		}
+	}).Group("/invoices", func(r *apiRouter) {
+		r.Get("/{id}/payments", s.apiIncomingPaymentHistory).
+			Get("/{id}/balance", s.apiInvoiceBalance)
+	})
+}
+
+func (s *Server) apiIncomingPayments(w http.ResponseWriter, r *http.Request, actor party.Actor) {
 	var input incomingPaymentInputJSON
 	if err := decodeJSON(r, &input); err != nil {
 		writeError(w, r, http.StatusBadRequest, "invalid_json", err.Error(), nil)
@@ -100,11 +116,6 @@ func (s *Server) apiIncomingPayments(w http.ResponseWriter, r *http.Request, act
 }
 
 func (s *Server) apiIncomingPaymentPreview(w http.ResponseWriter, r *http.Request, actor party.Actor) {
-	if r.Method != http.MethodPost {
-		w.Header().Set("Allow", http.MethodPost)
-		writeError(w, r, http.StatusMethodNotAllowed, "method_not_allowed", "Method not allowed.", nil)
-		return
-	}
 	var input incomingPaymentAllocationInputJSON
 	if err := decodeJSON(r, &input); err != nil {
 		writeError(w, r, http.StatusBadRequest, "invalid_json", err.Error(), nil)
@@ -122,67 +133,35 @@ func (s *Server) apiIncomingPaymentPreview(w http.ResponseWriter, r *http.Reques
 	s.writeServiceError(w, r, actor, "", err)
 }
 
-func (s *Server) apiIncomingPayment(w http.ResponseWriter, r *http.Request, actor party.Actor, remainder string) {
-	parts := strings.Split(strings.Trim(remainder, "/"), "/")
-	if len(parts) == 0 || parts[0] == "" {
-		writeError(w, r, http.StatusNotFound, "not_found", "Payment not found.", nil)
+func (s *Server) apiGetIncomingPayment(w http.ResponseWriter, r *http.Request, actor party.Actor) {
+	id := r.PathValue("id")
+	record, err := s.incomingPayments.Get(r.Context(), actor, id)
+	if err != nil {
+		s.writeServiceError(w, r, actor, id, err)
 		return
 	}
-	id := parts[0]
-	if len(parts) == 2 && parts[1] == "attachments" && s.attachments != nil {
-		s.apiPaymentAttachments(w, r, actor, id, payment.DirectionIncoming)
-		return
-	}
-	if len(parts) == 1 && r.Method == http.MethodGet {
-		record, err := s.incomingPayments.Get(r.Context(), actor, id)
-		if err != nil {
-			s.writeServiceError(w, r, actor, id, err)
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"payment": fromIncomingPayment(record, actor)})
-		return
-	}
-	if len(parts) == 2 && parts[1] == "reverse" && r.Method == http.MethodPost {
-		var input struct {
-			Reason string `json:"reason"`
-		}
-		if err := decodeJSON(r, &input); err != nil {
-			writeError(w, r, http.StatusBadRequest, "invalid_json", err.Error(), nil)
-			return
-		}
-		record, err := s.incomingPayments.Reverse(r.Context(), actor, id, input.Reason, r.Header.Get("Idempotency-Key"))
-		if err != nil {
-			s.writeServiceError(w, r, actor, id, err)
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"payment": fromIncomingPayment(record, actor)})
-		return
-	}
-	if len(parts) == 1 {
-		w.Header().Set("Allow", http.MethodGet)
-		writeError(w, r, http.StatusMethodNotAllowed, "method_not_allowed", "Method not allowed.", nil)
-		return
-	}
-	writeError(w, r, http.StatusNotFound, "not_found", "API endpoint not found.", nil)
+	writeJSON(w, http.StatusOK, map[string]any{"payment": fromIncomingPayment(record, actor)})
 }
 
-func (s *Server) apiInvoiceIncomingPayments(w http.ResponseWriter, r *http.Request, actor party.Actor, remainder string) {
-	parts := strings.Split(strings.Trim(remainder, "/"), "/")
-	if len(parts) != 2 || parts[0] == "" || r.Method != http.MethodGet {
-		writeError(w, r, http.StatusNotFound, "not_found", "API endpoint not found.", nil)
+func (s *Server) apiReverseIncomingPayment(w http.ResponseWriter, r *http.Request, actor party.Actor) {
+	id := r.PathValue("id")
+	var input struct {
+		Reason string `json:"reason"`
+	}
+	if err := decodeJSON(r, &input); err != nil {
+		writeError(w, r, http.StatusBadRequest, "invalid_json", err.Error(), nil)
 		return
 	}
-	switch parts[1] {
-	case "payments":
-		s.apiIncomingPaymentHistory(w, r, actor, parts[0])
-	case "balance":
-		s.apiInvoiceBalance(w, r, actor, parts[0])
-	default:
-		writeError(w, r, http.StatusNotFound, "not_found", "API endpoint not found.", nil)
+	record, err := s.incomingPayments.Reverse(r.Context(), actor, id, input.Reason, r.Header.Get("Idempotency-Key"))
+	if err != nil {
+		s.writeServiceError(w, r, actor, id, err)
+		return
 	}
+	writeJSON(w, http.StatusOK, map[string]any{"payment": fromIncomingPayment(record, actor)})
 }
 
-func (s *Server) apiIncomingPaymentHistory(w http.ResponseWriter, r *http.Request, actor party.Actor, invoiceID string) {
+func (s *Server) apiIncomingPaymentHistory(w http.ResponseWriter, r *http.Request, actor party.Actor) {
+	invoiceID := r.PathValue("id")
 	records, err := s.incomingPayments.History(r.Context(), actor, invoiceID)
 	if err != nil {
 		s.writeServiceError(w, r, actor, invoiceID, err)
@@ -195,7 +174,8 @@ func (s *Server) apiIncomingPaymentHistory(w http.ResponseWriter, r *http.Reques
 	writeJSON(w, http.StatusOK, map[string]any{"payments": result, "count": len(result)})
 }
 
-func (s *Server) apiInvoiceBalance(w http.ResponseWriter, r *http.Request, actor party.Actor, invoiceID string) {
+func (s *Server) apiInvoiceBalance(w http.ResponseWriter, r *http.Request, actor party.Actor) {
+	invoiceID := r.PathValue("id")
 	balance, err := s.incomingPayments.InvoiceBalance(r.Context(), actor, invoiceID)
 	if err != nil {
 		s.writeServiceError(w, r, actor, invoiceID, err)

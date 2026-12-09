@@ -8,15 +8,152 @@ import (
 	"strings"
 
 	"agentaccount/document"
+	"agentaccount/party"
 )
 
 type middleware func(http.Handler) http.Handler
 
 type webHandler func(http.ResponseWriter, *http.Request, session)
 
-type webMiddleware func(webHandler) webHandler
+type apiHandler func(http.ResponseWriter, *http.Request, party.Actor)
 
 type webSessionKey struct{}
+
+type apiActorKey struct{}
+
+type apiSubrouter struct {
+	prefix string
+	router *apiRouter
+}
+
+type apiRouter struct {
+	mux        *http.ServeMux
+	prefix     string
+	methods    map[string][]string
+	subrouters *[]apiSubrouter
+	routerMW   []middleware
+	groupMW    []middleware
+	isGroup    bool
+}
+
+func newAPIRouter(prefix string) *apiRouter {
+	subs := []apiSubrouter{}
+	return &apiRouter{
+		mux:        http.NewServeMux(),
+		prefix:     prefix,
+		methods:    map[string][]string{},
+		subrouters: &subs,
+	}
+}
+
+func (r *apiRouter) Use(mw ...middleware) *apiRouter {
+	if r.isGroup {
+		r.groupMW = append(r.groupMW, mw...)
+	} else {
+		r.routerMW = append(r.routerMW, mw...)
+	}
+	return r
+}
+
+func (r *apiRouter) Mount(fn func(*apiRouter)) *apiRouter {
+	fn(r)
+	return r
+}
+
+func (r *apiRouter) Group(prefix string, fn func(*apiRouter)) *apiRouter {
+	fn(&apiRouter{
+		mux:        r.mux,
+		prefix:     r.prefix + prefix,
+		methods:    r.methods,
+		subrouters: r.subrouters,
+		groupMW:    slices.Clone(r.groupMW),
+		isGroup:    true,
+	})
+	return r
+}
+
+func (r *apiRouter) Subrouter(prefix string, fn func(*apiRouter)) *apiRouter {
+	fullPrefix := r.prefix + prefix
+	sub := newAPIRouter(fullPrefix)
+	sub.groupMW = slices.Clone(r.groupMW)
+	sub.isGroup = true
+	fn(sub)
+	*r.subrouters = append(*r.subrouters, apiSubrouter{prefix: fullPrefix, router: sub})
+	return r
+}
+
+func (r *apiRouter) handle(method, path string, fn apiHandler) *apiRouter {
+	fullPath := r.prefix + path
+	if !slices.Contains(r.methods[fullPath], method) {
+		r.methods[fullPath] = append(r.methods[fullPath], method)
+	}
+	handler := chainMiddleware(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		fn(w, req, apiActorFrom(req))
+	}), r.groupMW...)
+	if method == http.MethodGet {
+		inner := handler
+		handler = http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			if req.Method != http.MethodGet {
+				w.Header().Set("Allow", r.allowHeader(fullPath))
+				writeError(w, req, http.StatusMethodNotAllowed, "method_not_allowed", "Method not allowed.", nil)
+				return
+			}
+			inner.ServeHTTP(w, req)
+		})
+	}
+	r.mux.Handle(method+" "+fullPath, handler)
+	return r
+}
+
+func (r *apiRouter) allowHeader(fullPath string) string {
+	allowed := slices.Clone(r.methods[fullPath])
+	slices.Sort(allowed)
+	return strings.Join(allowed, ", ")
+}
+
+func (r *apiRouter) Get(path string, fn apiHandler) *apiRouter {
+	return r.handle(http.MethodGet, path, fn)
+}
+
+func (r *apiRouter) Post(path string, fn apiHandler) *apiRouter {
+	return r.handle(http.MethodPost, path, fn)
+}
+
+func (r *apiRouter) Put(path string, fn apiHandler) *apiRouter {
+	return r.handle(http.MethodPut, path, fn)
+}
+
+func (r *apiRouter) Patch(path string, fn apiHandler) *apiRouter {
+	return r.handle(http.MethodPatch, path, fn)
+}
+
+func (r *apiRouter) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+	chainMiddleware(http.HandlerFunc(r.dispatch), r.routerMW...).ServeHTTP(w, req)
+}
+
+func (r *apiRouter) dispatch(w http.ResponseWriter, req *http.Request) {
+	for _, sub := range *r.subrouters {
+		if req.URL.Path == sub.prefix || strings.HasPrefix(req.URL.Path, sub.prefix+"/") {
+			sub.router.dispatch(w, req)
+			return
+		}
+	}
+	h, pattern := r.mux.Handler(req)
+	if pattern != "" {
+		r.mux.ServeHTTP(w, req)
+		return
+	}
+	probe := &muxFallbackProbe{header: make(http.Header)}
+	h.ServeHTTP(probe, req)
+	if probe.code == http.StatusMethodNotAllowed {
+		if allow := stripHeadFromAllow(probe.header.Get("Allow")); allow != "" {
+			w.Header().Set("Allow", allow)
+		}
+		writeError(w, req, http.StatusMethodNotAllowed, "method_not_allowed", "Method not allowed.", nil)
+		return
+	}
+	writeError(w, req, http.StatusNotFound, "not_found", "API endpoint not found.", nil)
+}
 
 type webRouter struct {
 	server   *Server
@@ -182,6 +319,27 @@ func (s *Server) requireCSRF(next webHandler) webHandler {
 	}
 }
 
+func (s *Server) requireAPIAuth(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.auth == nil {
+			writeError(w, r, http.StatusUnauthorized, "authentication_required", "A valid bearer token is required.", nil)
+			return
+		}
+		actor, ok := s.auth.Actor(bearerToken(r.Header.Get("Authorization")))
+		if !ok {
+			writeError(w, r, http.StatusUnauthorized, "authentication_required", "A valid bearer token is required.", nil)
+			return
+		}
+		actor.AgentID = strings.TrimSpace(r.Header.Get("X-Agent-ID"))
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), apiActorKey{}, actor)))
+	})
+}
+
+func apiActorFrom(r *http.Request) party.Actor {
+	actor, _ := r.Context().Value(apiActorKey{}).(party.Actor)
+	return actor
+}
+
 func webSessionFrom(r *http.Request) session {
 	current, _ := r.Context().Value(webSessionKey{}).(session)
 	return current
@@ -198,17 +356,34 @@ type stripHeadAllowWriter struct {
 func (w stripHeadAllowWriter) WriteHeader(code int) {
 	if code == http.StatusMethodNotAllowed {
 		if allow := w.Header().Get("Allow"); allow != "" {
-			parts := strings.Split(allow, ",")
-			filtered := make([]string, 0, len(parts))
-			for _, part := range parts {
-				if method := strings.TrimSpace(part); method != "" && method != http.MethodHead {
-					filtered = append(filtered, method)
-				}
-			}
-			w.Header().Set("Allow", strings.Join(filtered, ", "))
+			w.Header().Set("Allow", stripHeadFromAllow(allow))
 		}
 	}
 	w.ResponseWriter.WriteHeader(code)
+}
+
+func stripHeadFromAllow(allow string) string {
+	parts := strings.Split(allow, ",")
+	filtered := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if method := strings.TrimSpace(part); method != "" && method != http.MethodHead {
+			filtered = append(filtered, method)
+		}
+	}
+	return strings.Join(filtered, ", ")
+}
+
+type muxFallbackProbe struct {
+	header http.Header
+	code   int
+}
+
+func (p *muxFallbackProbe) Header() http.Header         { return p.header }
+func (p *muxFallbackProbe) Write(b []byte) (int, error) { return len(b), nil }
+func (p *muxFallbackProbe) WriteHeader(code int) {
+	if p.code == 0 {
+		p.code = code
+	}
 }
 
 func (w stripHeadAllowWriter) Unwrap() http.ResponseWriter {

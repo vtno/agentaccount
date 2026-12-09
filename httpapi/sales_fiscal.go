@@ -30,11 +30,6 @@ type fiscalDraftDecodeJSON struct {
 }
 
 func (s *Server) apiCreateFiscal(w http.ResponseWriter, r *http.Request, actor party.Actor, documentType sales.Type) {
-	if r.Method != http.MethodPost {
-		w.Header().Set("Allow", http.MethodPost)
-		writeError(w, r, http.StatusMethodNotAllowed, "method_not_allowed", "Method not allowed.", nil)
-		return
-	}
 	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
 	if key == "" {
 		s.writeServiceError(w, r, actor, "", sales.NewValidationError(-1, "idempotency_key", fmt.Errorf("%w: idempotency key is required", sales.ErrInvalid)))
